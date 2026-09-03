@@ -1,0 +1,1417 @@
+
+const	SETTINGS = {
+	smooth_on_zoom: false,
+	freeze_pages: true,
+	hold_to_activate: 1000,
+	paste_html_as_page: false,
+	zoom_speed: 0.002,
+	history_limit: 200,
+	watch_inspector: true,
+	pixel_grid: true,
+	pixel_grid_min_cell: 8,
+	pixel_grid_color: "255, 255, 255",
+	pixel_grid_alpha: 0.16,
+	fit_padding: 64,
+	fit_zoom_max: 1,
+	simplify_while_interacting: true,
+	radius_inset: 14,
+	radius_size: 4,
+	interact_release: 140,
+	snap_distance: 6,
+	drag_threshold: 3,
+	handle_size: 8,
+	edge_grab: 6
+};
+
+
+const	workspace = {
+	dom: DOM.GET.ID("workspace"),
+	content: DOM.GET.ID("content"),
+	pixels: DOM.GET.ID("pixels"),
+	viewport: DOM.GET.ID("viewport"),
+	camera: {
+		x: 0,
+		y: 0,
+		zoom: 1
+	},
+	zoom_min: 0.02,
+	zoom_max: 256,
+	is_panning: false,
+	pan_pointer_id: null,
+	pan_start_x: 0,
+	pan_start_y: 0,
+	camera_start_x: 0,
+	camera_start_y: 0,
+	scroll_speed: 0.4,
+	dpr: 1,
+	baked_zoom: 1,
+	bake_timer: null,
+	bake_delay: 120,
+	pixels_image: "",
+	painting: false,
+	interacting: false,
+	interact_timer: null,
+	space: false,
+	space_held: false,
+	next_id: 1,
+	objects: []
+};
+
+
+function
+	workspace_snap(value)
+{
+	return (Math.round(value * workspace.dpr) / workspace.dpr);
+}
+
+function
+	workspace_snap_bake(value)
+{
+	return (workspace_smoothing() ? workspace_snap(value) : value);
+}
+
+function
+	workspace_zoom_percent()
+{
+	return (workspace.camera.zoom * (workspace.dpr || 1) * 100);
+}
+
+function
+	workspace_zoom_set(zoom)
+{
+	workspace.camera.zoom = Math.max(
+		workspace.zoom_min, Math.min(zoom, workspace.zoom_max)
+	);
+
+	return (workspace.camera.zoom);
+}
+
+function
+	workspace_zoom_snap()
+{
+	const	dpr = workspace.dpr || 1;
+	const	device = workspace.camera.zoom * dpr;
+
+	if (device >= 1)
+		workspace_zoom_set(Math.max(1, Math.round(device)) / dpr);
+	else
+		workspace_zoom_set(1 / (Math.max(2, Math.round(1 / device)) * dpr));
+
+	workspace_update();
+
+	return (workspace.camera.zoom);
+}
+
+function
+	workspace_dpr_watch()
+{
+	workspace.dpr = window.devicePixelRatio || 1;
+
+	if (window.matchMedia)
+		window.matchMedia(
+			"(resolution: " + workspace.dpr + "dppx)"
+		).addEventListener(
+			"change",
+			function ()
+			{
+				workspace_dpr_watch();
+
+				if (workspace_smoothing())
+					workspace_bake(workspace.camera.zoom);
+				else
+					workspace_update();
+			},
+			{once: true}
+		);
+}
+
+
+function
+	workspace_grid_step(zoom, min_cell)
+{
+	let	step = 1;
+
+	while (step * zoom < min_cell)
+	{
+		const	lead = step / Math.pow(10, Math.floor(Math.log10(step)));
+
+		if (lead < 1.5)
+			step *= 2;
+		else if (lead < 3.5)
+			step *= 2.5;
+		else
+			step *= 2;
+	}
+
+	while (step * zoom > min_cell * 8 && step > 1)
+	{
+		const	lead = step / Math.pow(10, Math.floor(Math.log10(step)));
+
+		if (lead > 4.5)
+			step /= 2.5;
+		else
+			step /= 2;
+	}
+
+	return (step);
+}
+
+const	PAGE_STYLE =
+	"html,body{width:100%;height:100%;margin:0;padding:0}#viewport{width:100%" +
+	";height:100%;overflow:hidden;position:relative;background-color:#161616;" +
+	"touch-action:none;overscroll-behavior:none}#viewport.is_panning,#viewport" +
+	".is_panning *{cursor:grabbing}#workspace{width:100%;height:100%;position:" +
+	"relative;overflow:hidden;background-size:20px 20px;background-image:" +
+	"radial-gradient(#474747 1px,transparent 1px)}#workspace > *{position:absolute" +
+	"}#content{position:absolute;left:0;top:0;width:0;height:0;transform-origin:" +
+	"0 0;will-change:transform}#pixels{position:absolute;left:0;top:0;width:100%;" +
+	"height:100%;display:none;pointer-events:none}#workspace iframe{border:none;contain" +
+	":paint;overflow:hidden;background:#fff;will-change:transform;pointer-events:none}" +
+	"#workspace p,#workspace span,#workspace a,#workspace h1,#workspace h2,#workspace h3,#workspace h4" +
+	",#workspace h5,#workspace h6{word-break:break-word;white-space:pre-wrap;pointer-events:none}" +
+	"#workspace p.is_editing,#workspace span.is_editing,#workspace a.is_editing,#workspace h1.is_editing," +
+	"#workspace h2.is_editing,#workspace h3.is_editing,#workspace h4.is_editing,#workspace h5.is_editing," +
+	"#workspace h6.is_editing{cursor:text;outline:none;caret-color:#0d66ff;user-select:text;pointer" +
+	"-events:auto;-webkit-user-select:text}::selection{background:#0d66ff47}#workspace img,#workspace " +
+	"video{display:block;object-fit:fill;image-rendering:pixelated}#workspace video{pointer-events:auto" +
+	"}#workspace audio{display:block;pointer-events:auto}";
+
+/*
+	"html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;" +
+	"background:#ffffff;font-family:sans-serif;}" +
+	".obj{position:absolute;box-sizing:border-box;margin:0;" +
+	"transform-origin:50% 50%;user-select:none;-webkit-user-select:none;}" +
+	".obj_page{border:none;background:#fff;overflow:hidden;}" +
+	".obj_text{white-space:pre-wrap;word-break:break-word;}" +
+	".is_editing{outline:none;cursor:text;user-select:text;" +
+	"-webkit-user-select:text;caret-color:#0d66ff;}" +
+	".obj_image,.obj_video{image-rendering:pixelated;display:block;object-fit:fill;}" +
+	".obj_audio{display:block;}" +
+	".obj_media{pointer-events:auto;}" +
+	"::selection{background:rgba(13,102,255,0.28);}";
+*/
+
+const	FREEZE_STYLE =
+	"*,*::before,*::after{animation-play-state:paused !important;" +
+	"transition:none !important;}";
+
+
+function
+	workspace_page_freeze(page, frozen)
+{
+	if (!page || page.type !== "page" || page.live)
+		return (false);
+
+	let	doc = null;
+
+	try
+	{
+		doc = page.dom.contentDocument;
+	}
+	catch (error)
+	{
+		doc = null;
+	}
+
+	if (doc && !doc.documentElement)
+		doc = null;
+
+	let	tag = doc ? doc.getElementById("editor_freeze") : null;
+
+	if (page.frozen === frozen && (!doc || !!tag === frozen))
+		return (false);
+
+	page.frozen = frozen;
+
+	if (doc)
+	{
+
+		if (frozen && !tag)
+		{
+			tag = doc.createElement("style");
+			tag.id = "editor_freeze";
+			tag.textContent = FREEZE_STYLE;
+
+			const	host = doc.head || doc.documentElement;
+
+			if (host)
+				host.appendChild(tag);
+		}
+		else if (!frozen && tag)
+			tag.parentNode.removeChild(tag);
+
+		const	media = doc.querySelectorAll("video,audio");
+
+		for (const element of media)
+		{
+			if (frozen && !element.paused)
+			{
+				element.__resume = true;
+				element.pause();
+			}
+			else if (!frozen && element.__resume)
+			{
+				element.__resume = false;
+				element.play().catch(function () {});
+			}
+		}
+	}
+
+	page.dom.style.willChange = frozen ? "auto" : "transform";
+
+	return (true);
+}
+
+function
+	workspace_pages_freeze(awake)
+{
+	if (!SETTINGS.freeze_pages)
+		return ;
+
+	workspace_walk(workspace.objects, function (object)
+	{
+		if (object.type === "page")
+			workspace_page_freeze(object, awake.indexOf(object) < 0);
+	});
+}
+
+
+const	PAGE_DOCUMENT =
+	"<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
+	"<style id=\"editor_style\">" +
+	PAGE_STYLE + "</style></head><body></body></html>";
+
+function
+	workspace_page_host(object)
+{
+	if (object.src)
+		return (null);
+
+	let	doc = null;
+
+	try
+	{
+		doc = object.dom.contentDocument;
+	}
+	catch (error)
+	{
+		return (null);
+	}
+
+	if (!doc)
+		return (null);
+
+	if (object.host && object.host === doc.body)
+		return (object.host);
+
+	if (object.written && doc.body)
+	{
+		object.host = doc.body;
+		object.doc = doc;
+
+		return (object.host);
+	}
+
+	if (!object.written)
+	{
+		try
+		{
+			doc.open();
+			doc.write(PAGE_DOCUMENT);
+			doc.close();
+		}
+		catch (error)
+		{
+			return (null);
+		}
+
+		object.written = true;
+	}
+
+	object.host = doc.body;
+	object.doc = doc;
+
+	return (object.host || null);
+}
+
+
+function
+	workspace_node_create(object)
+{
+	let	node = null;
+
+	if (object.type === "page")
+	{
+		node = document.createElement("iframe");
+		node.setAttribute("frameborder", "0");
+		node.setAttribute("scrolling", "auto");
+	}
+	else if (object.type === "text")
+	{
+		node = document.createElement("p");
+	}
+	else if (object.type === "image")
+	{
+		node = document.createElement("img");
+	}
+	else if (object.type === "video")
+	{
+		node = document.createElement("video");
+		node.playsInline = true;
+	}
+	else if (object.type === "audio")
+	{
+		node = document.createElement("audio");
+		node.controls = true;
+		node.preload = "metadata";
+	}
+	else if (object.type === "pdf")
+	{
+		node = document.createElement("iframe");
+		node.setAttribute("frameborder", "0");
+		node.setAttribute("scrolling", "auto");
+	}
+	else
+	{
+		node = document.createElement("div");
+	}
+
+	node.style.position = "absolute";
+
+	return (node);
+}
+
+
+function
+	workspace_host_of(parent)
+{
+	if (!parent)
+		return (workspace.content);
+
+	if (parent.type === "page")
+		return (workspace_page_host(parent));
+
+	return (parent.dom);
+}
+
+
+function
+	workspace_object_attach(object, parent, index)
+{
+	const	host = workspace_host_of(parent);
+
+	if (!host || !object || !object.dom)
+		return (false);
+
+	object.parent = parent || null;
+
+	const	list = parent ? parent.children : workspace.objects;
+
+	if (index === undefined || index === null || index > list.length)
+		index = list.length;
+
+	list.splice(index, 0, object);
+
+	const	settled = object.flow && object.dom.parentNode &&
+		host.ownerDocument === object.dom.ownerDocument &&
+		host.contains(object.dom);
+
+	if (!settled && object.dom.parentNode !== host &&
+		typeof import_carry === "function")
+		import_carry(
+			object, object.dom.ownerDocument, host.ownerDocument
+		);
+
+	if (!settled && object.dom.parentNode !== host)
+	{
+		const	after = list[index + 1];
+
+		if (after && after.dom && after.dom.parentNode === host)
+			host.insertBefore(object.dom, after.dom);
+		else
+			host.appendChild(object.dom);
+	}
+
+	workspace.painting = true;
+
+	if (object.dom.style.display === "none")
+		object.dom.style.display = "";
+
+	if (object.watcher)
+		object.watcher.takeRecords();
+
+	workspace.painting = false;
+
+	object.detached = false;
+
+	if (object.pages && typeof editor_page_restore === "function")
+	{
+		editor_page_restore(object.pages);
+
+		object.pages = null;
+	}
+
+	return (true);
+}
+
+
+function
+	workspace_object_release(object, force)
+{
+	if (!object || (!object.detached && !force))
+		return (false);
+
+	for (const child of object.children)
+		workspace_object_release(child, true);
+
+	if (object.watcher)
+	{
+		object.watcher.disconnect();
+		object.watcher = null;
+	}
+
+	if (object.sizer)
+	{
+		object.sizer.disconnect();
+		object.sizer = null;
+	}
+
+	if (object.dom && object.dom.parentNode)
+		object.dom.parentNode.removeChild(object.dom);
+
+	if (object.dom && object.dom.tagName === "IFRAME")
+		object.dom.removeAttribute("src");
+
+	object.dom = null;
+	object.pages = null;
+	object.released = true;
+
+	return (true);
+}
+
+function
+	workspace_object_detach(object)
+{
+	if (!object || !object.dom)
+		return (-1);
+
+	const	list = object.parent ? object.parent.children : workspace.objects;
+	const	index = list.indexOf(object);
+
+	if (index >= 0)
+		list.splice(index, 1);
+
+	workspace.painting = true;
+
+	if (typeof editor_page_snapshot === "function")
+		object.pages = editor_page_snapshot(object);
+
+	if (object.dom.parentNode)
+		object.dom.parentNode.removeChild(object.dom);
+
+	if (object.watcher)
+		object.watcher.takeRecords();
+
+	workspace.painting = false;
+
+	object.detached = true;
+
+	return (index);
+}
+
+
+function
+	workspace_object_create(type, props, parent, index)
+{
+	const	object = {
+		id: workspace.next_id++,
+		type: type,
+		x: 0,
+		y: 0,
+		width: 100,
+		height: 100,
+		rotation: 0,
+		children: [],
+		parent: null,
+		host: null,
+		doc: null,
+		detached: false
+	};
+
+	for (const key in props)
+		object[key] = props[key];
+
+	object.dom = workspace_node_create(object);
+	object.dom.__obj = object;
+
+	if (typeof layout_watch === "function")
+		layout_watch(object);
+
+	if (!object.css)
+		object.css = layout_default(
+			object.x, object.y, object.width, object.height
+		);
+
+	if (object.type === "text")
+	{
+		if (object.font_size === undefined)
+			object.font_size = 16;
+
+		object.dom.textContent = object.text !== undefined ? object.text : "";
+	}
+
+	if (object.color)
+		object.dom.style.background = object.color;
+
+	if (object.src)
+		object.dom.src = object.src;
+
+	if (object.style)
+		for (const key in object.style)
+			object.dom.style[key] = object.style[key];
+
+	workspace_object_attach(object, parent || null, index);
+
+	return (object);
+}
+
+function
+	workspace_object_wrap(node, type, props, parent, index)
+{
+	const	object = {
+		id: workspace.next_id++,
+		type: type,
+		x: 0, y: 0, width: 100, height: 100,
+		rotation: 0,
+		children: [],
+		parent: null,
+		host: null,
+		doc: null,
+		imported: true,
+		detached: false
+	};
+
+	for (const key in props)
+		object[key] = props[key];
+
+	object.dom = node;
+	node.__obj = object;
+
+	if (typeof layout_watch === "function")
+		layout_watch(object);
+
+	if (!object.flow && !object.css)
+		object.css = layout_default(
+			object.x, object.y, object.width, object.height
+		);
+
+	workspace_object_attach(object, parent || null, index);
+
+	return (object);
+}
+
+
+function
+	workspace_walk(list, callback)
+{
+	for (const object of list)
+	{
+		callback(object);
+
+		if (object.children.length)
+			workspace_walk(object.children, callback);
+	}
+}
+
+
+function
+	workspace_absolute(object)
+{
+	let	x = 0;
+	let	y = 0;
+	let	node = object;
+
+	while (node)
+	{
+		x += node.x;
+		y += node.y;
+		node = node.parent;
+	}
+
+	return ({x: x, y: y});
+}
+
+function
+	workspace_measure(object)
+{
+	const	node = object.dom;
+
+	if (!node || !node.getBoundingClientRect)
+		return (false);
+
+	const	parent = object.parent;
+
+	const	host = parent
+		? (parent.type === "page" ? parent.host : parent.dom)
+		: workspace.content;
+
+	if (!host || !host.getBoundingClientRect)
+		return (false);
+
+	const	box = node.getBoundingClientRect();
+	const	frame = host.getBoundingClientRect();
+
+	if (!box.width && !box.height)
+		return (false);
+
+	const	scale = host.ownerDocument === document
+		? (workspace.camera.zoom || 1)
+		: (workspace.baked_zoom || 1);
+
+	const	view = host.ownerDocument.defaultView;
+	const	style = view ? view.getComputedStyle(host) : null;
+
+	const	edge = function (width, drawn)
+	{
+		if (!style)
+			return (0);
+
+		const	kind = style.getPropertyValue(drawn);
+
+		if (!kind || kind === "none" || kind === "hidden")
+			return (0);
+
+		return (parseFloat(style.getPropertyValue(width)) || 0);
+	};
+
+	const	edge_x = edge("border-left-width", "border-left-style");
+	const	edge_y = edge("border-top-width", "border-top-style");
+
+	object.x = (box.left - frame.left) / scale - edge_x;
+	object.y = (box.top - frame.top) / scale - edge_y;
+	object.width = Math.max(1, box.width / scale);
+	object.height = Math.max(1, box.height / scale);
+
+	return (true);
+}
+
+
+function
+	workspace_is_frame(object)
+{
+	return (object.type === "page" || object.type === "pdf");
+}
+
+function
+	workspace_bake_one(object, index, zoom, world_x, world_y, base_x, base_y)
+{
+	if (!object.dom)
+		return (null);
+
+	if (object.flow)
+	{
+		workspace_measure(object);
+
+		const	fx = world_x + object.x;
+		const	fy = world_y + object.y;
+
+		return ({
+			ax: fx, ay: fy,
+			x0: workspace_snap_bake(fx * zoom),
+			y0: workspace_snap_bake(fy * zoom)
+		});
+	}
+
+	const	ax = world_x + object.x;
+	const	ay = world_y + object.y;
+
+	const	x0 = workspace_snap_bake(ax * zoom);
+	const	y0 = workspace_snap_bake(ay * zoom);
+	const	x1 = workspace_snap_bake((ax + object.width)  * zoom);
+	const	y1 = workspace_snap_bake((ay + object.height) * zoom);
+
+	const	edge = el_margins(object.dom);
+	const	css = object.css || {};
+	const	style = object.dom.style;
+
+	const	pinned = function (start, end)
+	{
+		return (css[end] !== undefined && css[end] !== null &&
+			(css[start] === undefined || css[start] === null));
+	};
+
+	const	parent_w = object.parent ? object.parent.width : 0;
+	const	parent_h = object.parent ? object.parent.height : 0;
+
+	if (pinned("left", "right"))
+	{
+		style.removeProperty("left");
+		style.right = (parent_w * zoom - (x1 - base_x) - edge.right * zoom)
+			+ "px";
+	}
+	else
+	{
+		style.removeProperty("right");
+		style.left = (x0 - base_x - edge.left * zoom) + "px";
+	}
+
+	if (pinned("top", "bottom"))
+	{
+		style.removeProperty("top");
+		style.bottom = (parent_h * zoom - (y1 - base_y) - edge.bottom * zoom)
+			+ "px";
+	}
+	else
+	{
+		style.removeProperty("bottom");
+		style.top = (y0 - base_y - edge.top * zoom) + "px";
+	}
+
+	style.zIndex = index;
+
+	const	spin = object.rotation
+		? "rotate(" + object.rotation + "deg)"
+		: "";
+
+	if (workspace_is_frame(object) && zoom !== 1)
+	{
+		object.dom.style.width  = object.width + "px";
+		object.dom.style.height = object.height + "px";
+		object.dom.style.transformOrigin = "0 0";
+
+		const	cx = object.width * zoom / 2;
+		const	cy = object.height * zoom / 2;
+
+		object.dom.style.transform = object.rotation
+			? "translate(" + cx + "px, " + cy + "px) " +
+				"rotate(" + object.rotation + "deg) " +
+				"translate(" + (-cx) + "px, " + (-cy) + "px) " +
+				"scale(" + zoom + ")"
+			: "scale(" + zoom + ")";
+	}
+	else
+	{
+		object.dom.style.width  = (x1 - x0) + "px";
+		object.dom.style.height = (y1 - y0) + "px";
+
+		if (workspace_is_frame(object))
+			object.dom.style.transformOrigin = "";
+
+		object.dom.style.transform = spin;
+	}
+
+	if (object.font_size !== undefined)
+		object.dom.style.fontSize =
+			workspace_snap_bake(object.font_size * zoom) + "px";
+
+	if (object.radius_corners)
+	{
+		const	c = object.radius_corners;
+		const	px = function (value)
+		{
+			return (workspace_snap_bake((value || 0) * zoom) + "px");
+		};
+
+		object.dom.style.borderRadius =
+			px(c.nw) + " " + px(c.ne) + " " + px(c.se) + " " + px(c.sw);
+	}
+	else if (object.radius !== undefined)
+		object.dom.style.borderRadius =
+			workspace_snap_bake(object.radius * zoom) + "px";
+
+	return ({ax: ax, ay: ay, x0: x0, y0: y0});
+}
+
+function
+	workspace_smoothing()
+{
+	return (SETTINGS.smooth_on_zoom && workspace.camera.zoom > 1);
+}
+
+function
+	workspace_bake_list(list, zoom, world_x, world_y, base_x, base_y)
+{
+	for (let i = 0; i < list.length; i++)
+	{
+		const	object = list[i];
+
+		const	placed = workspace_bake_one(
+			object, i, zoom, world_x, world_y, base_x, base_y
+		);
+
+		if (!placed || !object.children.length)
+			continue ;
+
+		if (object.type === "page" && !workspace_page_host(object))
+			continue ;
+
+		if (object.type === "page")
+		{
+			workspace_bake_list(object.children, 1, 0, 0, 0, 0);
+			continue ;
+		}
+
+		workspace_bake_list(
+			object.children, zoom,
+			placed.ax, placed.ay, placed.x0, placed.y0
+		);
+	}
+}
+
+
+function
+	workspace_drain(list)
+{
+	for (const object of list)
+	{
+		if (object.watcher)
+			object.watcher.takeRecords();
+
+		if (object.children.length)
+			workspace_drain(object.children);
+	}
+}
+
+function
+	workspace_bake_subtree(object)
+{
+	const	zoom = workspace.baked_zoom;
+	const	parent = object.parent;
+
+	let	wx = 0;
+	let	wy = 0;
+	let	node = parent;
+
+	while (node)
+	{
+		wx += node.x;
+		wy += node.y;
+		node = node.parent;
+	}
+
+	layout_resolve(
+		object,
+		parent ? parent.width : 0,
+		parent ? parent.height : 0
+	);
+
+	if (object.children.length)
+		layout_resolve_list(object.children, object.width, object.height);
+
+	const	list = parent ? parent.children : workspace.objects;
+	const	index = list.indexOf(object);
+
+	workspace.painting = true;
+
+	const	placed = workspace_bake_one(
+		object, index, zoom, wx, wy,
+		workspace_snap_bake(wx * zoom), workspace_snap_bake(wy * zoom)
+	);
+
+	if (placed && object.children.length &&
+		!(object.type === "page" && !workspace_page_host(object)))
+	{
+		if (object.type === "page")
+			workspace_bake_list(object.children, 1, 0, 0, 0, 0);
+		else
+			workspace_bake_list(
+				object.children, zoom,
+				placed.ax, placed.ay, placed.x0, placed.y0
+			);
+	}
+
+	workspace_drain([object]);
+
+	workspace.painting = false;
+}
+
+function
+	workspace_bake_objects(objects)
+{
+	for (const object of objects)
+		workspace_bake_subtree(object);
+
+	workspace_update();
+}
+
+
+function
+	workspace_bake(zoom)
+{
+	if (zoom === undefined)
+		zoom = workspace_smoothing()
+			? workspace.camera.zoom
+			: workspace.baked_zoom;
+
+	if (!workspace_smoothing())
+		zoom = 1;
+
+	workspace.baked_zoom = zoom;
+
+	layout_resolve_list(workspace.objects, 0, 0);
+
+	workspace.painting = true;
+	workspace_bake_list(workspace.objects, zoom, 0, 0, 0, 0);
+
+	workspace_drain(workspace.objects);
+
+	workspace.painting = false;
+
+	workspace_update();
+}
+
+
+function
+	workspace_bake_cancel()
+{
+	if (workspace.bake_timer === null)
+		return ;
+
+	clearTimeout(workspace.bake_timer);
+
+	workspace.bake_timer = null;
+}
+
+
+function
+	workspace_bake_schedule()
+{
+	workspace_bake_cancel();
+
+	workspace.bake_timer = setTimeout(
+		function ()
+		{
+			workspace.bake_timer = null;
+			workspace_bake(workspace.camera.zoom);
+		},
+		workspace.bake_delay
+	);
+}
+
+
+function
+	workspace_bounds()
+{
+	let	min_x =  Infinity;
+	let	min_y =  Infinity;
+	let	max_x = -Infinity;
+	let	max_y = -Infinity;
+	let	found = false;
+
+	for (const object of workspace.objects)
+	{
+		if (object.helper)
+			continue ;
+
+		min_x = Math.min(min_x, object.x);
+		min_y = Math.min(min_y, object.y);
+		max_x = Math.max(max_x, object.x + object.width);
+		max_y = Math.max(max_y, object.y + object.height);
+
+		found = true;
+	}
+
+	if (!found)
+		return (null);
+
+	return ({min_x: min_x, min_y: min_y, max_x: max_x, max_y: max_y});
+}
+
+function
+	workspace_fit()
+{
+	const	view_w = workspace.viewport.clientWidth;
+	const	view_h = workspace.viewport.clientHeight;
+
+	if (view_w <= 0 || view_h <= 0)
+	{
+		requestAnimationFrame(workspace_fit);
+		return ;
+	}
+
+	const	bounds = workspace_bounds();
+
+	if (bounds === null)
+	{
+		workspace.camera.x    = -view_w / 2;
+		workspace.camera.y    = -view_h / 2;
+
+		workspace_zoom_set(1);
+
+		workspace_bake(workspace.camera.zoom);
+		return ;
+	}
+
+	const	world_w = bounds.max_x - bounds.min_x;
+	const	world_h = bounds.max_y - bounds.min_y;
+	const	avail_w = Math.max(1, view_w - SETTINGS.fit_padding * 2);
+	const	avail_h = Math.max(1, view_h - SETTINGS.fit_padding * 2);
+	const	zoom_w = world_w > 0 ? avail_w / world_w : Infinity;
+	const	zoom_h = world_h > 0 ? avail_h / world_h : Infinity;
+
+	let	zoom = Math.min(zoom_w, zoom_h);
+
+	if (!isFinite(zoom))
+		zoom = 1;
+
+	zoom = Math.min(zoom, SETTINGS.fit_zoom_max);
+	zoom = workspace_zoom_set(zoom);
+
+	const	center_x = (bounds.min_x + bounds.max_x) / 2;
+	const	center_y = (bounds.min_y + bounds.max_y) / 2;
+
+	workspace.camera.x = center_x - (view_w / 2) / zoom;
+	workspace.camera.y = center_y - (view_h / 2) / zoom;
+
+	workspace_bake(workspace.camera.zoom);
+}
+
+
+function
+	workspace_wheel_delta(event)
+{
+	let	scale = 1;
+
+	if (event.deltaMode === 1)
+		scale = 16;
+	else if (event.deltaMode === 2)
+		scale = workspace.viewport.clientHeight;
+
+	return ({x: event.deltaX * scale, y: event.deltaY * scale});
+}
+
+function
+	workspace_screen_to_world(client_x, client_y)
+{
+	const	rect = workspace.viewport.getBoundingClientRect();
+
+	return ({
+		x: workspace.camera.x + (client_x - rect.left) / workspace.camera.zoom,
+		y: workspace.camera.y + (client_y - rect.top)  / workspace.camera.zoom
+	});
+}
+
+function
+	workspace_world_to_screen(world_x, world_y)
+{
+	const	zoom = workspace.camera.zoom;
+	const	baked = workspace.baked_zoom || zoom;
+	const	scale = zoom / baked;
+
+	return ({
+		x: workspace_snap(-workspace.camera.x * zoom) +
+			workspace_snap_bake(world_x * baked) * scale,
+		y: workspace_snap(-workspace.camera.y * zoom) +
+			workspace_snap_bake(world_y * baked) * scale
+	});
+}
+
+
+function
+	workspace_zoom_at(client_x, client_y, factor)
+{
+	const	rect = workspace.viewport.getBoundingClientRect();
+	const	mouse_x = client_x - rect.left;
+	const	mouse_y = client_y - rect.top;
+
+	const	world = workspace_screen_to_world(client_x, client_y);
+
+	workspace_zoom_set(workspace.camera.zoom * factor);
+
+	workspace.camera.x = world.x - mouse_x / workspace.camera.zoom;
+	workspace.camera.y = world.y - mouse_y / workspace.camera.zoom;
+
+	workspace_interact(true);
+	workspace_update();
+
+	if (workspace_smoothing())
+		workspace_bake_schedule();
+}
+
+
+function
+	workspace_pan_start(event)
+{
+	if (event.button !== 1 && !(event.button === 0 && workspace.space))
+		return ;
+
+	event.preventDefault();
+
+	workspace.is_panning     = true;
+	workspace.pan_pointer_id = event.pointerId;
+
+	workspace.pan_start_x = event.clientX;
+	workspace.pan_start_y = event.clientY;
+
+	workspace.camera_start_x = workspace.camera.x;
+	workspace.camera_start_y = workspace.camera.y;
+
+	workspace.viewport.style.cursor = "";
+	workspace.viewport.classList.add("is_panning");
+
+	if (workspace.viewport.setPointerCapture)
+		workspace.viewport.setPointerCapture(event.pointerId);
+}
+
+
+function
+	workspace_pan_move(event)
+{
+	if (!workspace.is_panning)
+		return ;
+
+	const	dx = event.clientX - workspace.pan_start_x;
+	const	dy = event.clientY - workspace.pan_start_y;
+
+	workspace.camera.x = workspace.camera_start_x - dx / workspace.camera.zoom;
+	workspace.camera.y = workspace.camera_start_y - dy / workspace.camera.zoom;
+
+	workspace_interact(true);
+	workspace_update();
+}
+
+
+function
+	workspace_pan_end(event)
+{
+	if (!workspace.is_panning)
+		return ;
+
+	workspace.is_panning = false;
+
+	workspace.viewport.classList.remove("is_panning");
+
+	if (workspace.viewport.releasePointerCapture &&
+		workspace.pan_pointer_id !== null &&
+		workspace.viewport.hasPointerCapture(workspace.pan_pointer_id))
+		workspace.viewport.releasePointerCapture(workspace.pan_pointer_id);
+
+	workspace.pan_pointer_id = null;
+}
+
+
+workspace.viewport.addEventListener("pointerdown",   workspace_pan_start);
+workspace.viewport.addEventListener("pointermove",   workspace_pan_move);
+workspace.viewport.addEventListener("pointerup",     workspace_pan_end);
+workspace.viewport.addEventListener("pointercancel", workspace_pan_end);
+
+workspace.viewport.addEventListener(
+	"auxclick",
+	function (event)
+	{
+		if (event.button === 1)
+			event.preventDefault();
+	}
+);
+
+
+function
+	workspace_wheel(event)
+{
+	event.preventDefault();
+
+	if (workspace.is_panning)
+		return ;
+
+	const	delta = workspace_wheel_delta(event);
+
+	if (event.ctrlKey || event.metaKey)
+	{
+		workspace_zoom_at(
+			event.clientX,
+			event.clientY,
+			Math.exp(-delta.y * SETTINGS.zoom_speed)
+		);
+		return ;
+	}
+
+	let	dx = delta.x;
+	let	dy = delta.y;
+
+	if (event.shiftKey && dx === 0)
+	{
+		dx = dy;
+		dy = 0;
+	}
+
+	if (typeof editor_scroll_at === "function" &&
+		editor_scroll_at(event.clientX, event.clientY, dx, dy))
+		return ;
+
+	workspace.camera.x += dx * workspace.scroll_speed / workspace.camera.zoom;
+	workspace.camera.y += dy * workspace.scroll_speed / workspace.camera.zoom;
+
+	workspace_interact(true);
+	workspace_update();
+}
+
+
+workspace.viewport.addEventListener("wheel", workspace_wheel, {passive: false});
+
+
+function
+	workspace_pixels_update(zoom, tx, ty)
+{
+	const	cell = zoom;
+	const	min  = SETTINGS.pixel_grid_min_cell;
+
+	if (!SETTINGS.pixel_grid || cell < min)
+	{
+		workspace.pixels.style.display = "none";
+		return ;
+	}
+
+	workspace.pixels.style.display = "block";
+
+	const	ramp  = Math.min(1, (cell - min) / min);
+	const	line  = 1 / workspace.dpr;
+	const	color = "rgba(" + SETTINGS.pixel_grid_color + ", " +
+		(SETTINGS.pixel_grid_alpha * ramp).toFixed(3) + ")";
+
+	const	image =
+		"linear-gradient(to right, " + color + " 0px, " + color + " " +
+			line + "px, transparent " + line + "px), " +
+		"linear-gradient(to bottom, " + color + " 0px, " + color + " " +
+			line + "px, transparent " + line + "px)";
+
+	if (image !== workspace.pixels_image)
+	{
+		workspace.pixels.style.backgroundImage = image;
+		workspace.pixels_image = image;
+	}
+
+	workspace.pixels.style.backgroundSize = cell + "px " + cell + "px";
+	workspace.pixels.style.backgroundPosition =
+		(tx % cell) + "px " + (ty % cell) + "px";
+}
+
+
+function
+	workspace_update()
+{
+	const	zoom = workspace.camera.zoom;
+	const	step = workspace_grid_step(zoom, 12);
+	const	grid_size = step * zoom;
+	const	scale = zoom / workspace.baked_zoom;
+	const	tx = workspace_snap(-workspace.camera.x * zoom);
+	const	ty = workspace_snap(-workspace.camera.y * zoom);
+
+	workspace.dom.style.backgroundSize     = grid_size + "px " + grid_size + "px";
+	workspace.dom.style.backgroundPosition =
+		(tx % grid_size) + "px " + (ty % grid_size) + "px";
+
+	workspace.content.style.transform =
+		"translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
+
+	workspace_pixels_update(zoom, tx, ty);
+
+	if (typeof editor_notify === "function")
+		editor_notify();
+}
+
+function
+	workspace_interact(active)
+{
+	if (workspace.interact_timer !== null)
+	{
+		clearTimeout(workspace.interact_timer);
+		workspace.interact_timer = null;
+	}
+
+	if (active)
+	{
+		if (!workspace.interacting && SETTINGS.simplify_while_interacting)
+		{
+			workspace.interacting = true;
+			workspace.viewport.classList.add("is_interacting");
+		}
+
+		workspace.interact_timer = setTimeout(
+			function () { workspace_interact(false); },
+			SETTINGS.interact_release
+		);
+
+		return ;
+	}
+
+	if (!workspace.interacting)
+		return ;
+
+	workspace.interacting = false;
+	workspace.viewport.classList.remove("is_interacting");
+}
+
+
+function
+	workspace_space_apply(active)
+{
+	if (workspace.space === active)
+		return ;
+
+	workspace.space = active;
+	workspace.viewport.style.cursor = "";
+
+	if (active)
+		workspace.viewport.classList.add("is_space");
+	else
+		workspace.viewport.classList.remove("is_space");
+}
+
+
+function
+	workspace_space_busy()
+{
+	if (typeof editor === "undefined")
+		return (false);
+
+	return (!!editor.editing_text || editor.mode !== "idle" ||
+		editor.pointer_id !== null);
+}
+
+function
+	workspace_space_sync()
+{
+	workspace_space_apply(workspace.space_held && !workspace_space_busy());
+}
+
+
+function
+	workspace_space_down(event)
+{
+	if (event.code !== "Space")
+		return ;
+
+	if (typeof editor !== "undefined" && editor.editing_text)
+		return ;
+
+	event.preventDefault();
+
+	workspace.space_held = true;
+
+	workspace_space_sync();
+}
+
+
+function
+	workspace_space_up(event)
+{
+	if (event.code !== "Space")
+		return ;
+
+	workspace.space_held = false;
+
+	workspace_space_apply(false);
+}
+
+
+window.addEventListener("keydown", workspace_space_down);
+window.addEventListener("keyup", workspace_space_up);
+window.addEventListener("blur", function ()
+{
+	workspace.space_held = false;
+	workspace_space_apply(false);
+});
+
+window.addEventListener("resize", workspace_update);
+
+workspace_dpr_watch();

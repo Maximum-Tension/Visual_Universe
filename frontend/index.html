@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html id="html">
+ <head>
+  <meta charset="utf-8"/>
+  <meta http-equiv="content-type" content="text/html; charset=utf-8"/>
+  <meta http-equiv="content-language" content="en"/>
+  <meta http-equiv="x-ua-compatible" content="ie=11"/>
+  <link id="favicon" rel="icon" type="image/x-icon" href="favicon.ico"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <!--[if ie]>
+   <script type="text/javascript" src="js/ie.js"></script>
+  <![endif]-->
+  <!--[if !ie]>-->
+   <script type="text/javascript" src="js/js.js"></script>
+  <!--<![endif]-->
+  <link rel="stylesheet" href="style.css"/>
+  <link rel="stylesheet" href="editor.css"/>
+ </head>
+ <body id="body">
+  <div class="left_platform">
+  </div>
+  <div class="top_platform">
+  </div>
+  <div class="bottom_platform">
+  </div>
+  <div class="right_platform">
+  </div>
+  <div id="viewport">
+   <div id="workspace">
+    <div id="content">
+    </div>
+    <div id="pixels">
+    </div>
+   </div>
+   <div id="overlay">
+   </div>
+  </div>
+  <script type="text/javascript" src="dom.js"></script>
+  <script type="text/javascript" src="script.js"></script>
+  <script type="text/javascript" src="layout.js"></script>
+  <script type="text/javascript" src="editor.js"></script>
+  <script type="text/javascript" src="import.js"></script>
+  <script type="text/javascript" src="overlay.js"></script>
+  <script type="text/javascript">
+function
+    demo_build()
+{
+    const   page = workspace_object_create(
+        "page",
+        {x: 0, y: 0, width: 1200, height: 800},
+        null
+    );
+
+    if (!workspace_page_host(page))
+    {
+        requestAnimationFrame(demo_build);
+        return ;
+    }
+
+    workspace_object_create(
+        "group",
+        {x: 0, y: 0, width: 1200, height: 96, color: "#1f2933"},
+        page
+    );
+
+    workspace_object_create(
+        "text",
+        {
+            x: 40, y: 34, width: 320, height: 32,
+            text: "Nested inside the page",
+            font_size: 22,
+            style: {color: "#ffffff"}
+        },
+        page
+    );
+
+    const   card = workspace_object_create(
+        "group",
+        {x: 80, y: 180, width: 440, height: 300, color: "#e8edf2", radius: 8},
+        page
+    );
+
+    workspace_object_create(
+        "group",
+        {x: 24, y: 24, width: 392, height: 160, color: "#3d6fd8", radius: 4},
+        card
+    );
+
+    workspace_object_create(
+        "text",
+        {
+            x: 24, y: 208, width: 360, height: 60,
+            text: "Group inside a group inside a page.",
+            font_size: 18,
+            style: {color: "#1f2933"}
+        },
+        card
+    );
+
+    workspace_object_create(
+        "group",
+        {x: 640, y: 180, width: 200, height: 140, color: "#c8543d", radius: 4},
+        page
+    );
+
+    workspace_object_create(
+        "group",
+        {x: 640, y: 360, width: 200, height: 120, color: "#3da06a", radius: 4},
+        page
+    );
+
+    workspace_object_create(
+        "group",
+        {x: 900, y: 180, width: 200, height: 300, color: "#8a5bc4", radius: 4},
+        page
+    );
+
+    workspace_object_create(
+        "group",
+        {x: -520, y: 0, width: 360, height: 220, color: "#3d6fd8", radius: 4},
+        null
+    );
+
+    workspace_object_create(
+        "group",
+        {x: -520, y: 280, width: 360, height: 140, color: "#c8543d", radius: 4},
+        null
+    );
+
+    const   outside = workspace_object_create(
+        "group",
+        {x: -520, y: 480, width: 360, height: 200},
+        null
+    );
+
+    workspace_object_create(
+        "group",
+        {x: 0, y: 0, width: 170, height: 200, color: "#3da06a", radius: 4},
+        outside
+    );
+
+    workspace_object_create(
+        "group",
+        {x: 190, y: 0, width: 170, height: 200, color: "#8a5bc4", radius: 4},
+        outside
+    );
+
+    workspace_object_create(
+        "text",
+        {
+            x: -520, y: -120, width: 460, height: 44,
+            text: "Root level objects",
+            font_size: 32,
+            style: {color: "#e0e0e0"}
+        },
+        null
+    );
+
+    const site = workspace_object_create(
+        "page", {x: 1400, y: 0, width: 1440, height: 900}, null
+    );
+
+    import_load_url(site, "https://melodyway.app/").then(function (ok) {
+        if (ok) import_pick(site);
+    });
+
+    const site2 = workspace_object_create(
+        "page", {x: 1400, y: 1000, width: 1440, height: 900}, null
+    );
+
+    import_load_url(site2, "https://copy.sh/v86/").then(function (ok) {
+        if (ok) import_pick(site);
+    });
+
+    workspace_fit();
+}
+
+
+demo_build();
+  </script>
+ </body>
+</html>

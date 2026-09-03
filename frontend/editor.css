@@ -1,0 +1,180 @@
+
+#overlay,
+#overlay *
+{
+	box-sizing: border-box;
+}
+
+#overlay
+{
+	      position: absolute;
+	          left: 0;
+	           top: 0;
+	         width: 100%;
+	        height: 100%;
+	      overflow: hidden;
+	pointer-events: none;
+	        z-index: 5;
+}
+
+.ov_pick
+{
+	outline-offset: -1px;
+	  position: absolute;
+	    outline: 2px solid #ff8a00;
+	background: rgba(255, 138, 0, 0.14);
+}
+
+.ov_drop
+{
+	outline-offset: -1px;
+	  position: absolute;
+	    outline: 2px solid #0d66ff;
+	background: rgba(13, 102, 255, 0.10);
+}
+
+.ov_hover
+{
+	outline-offset: -1px;
+	        position: absolute;
+	          outline: 2px solid #0d66ff;
+	         opacity: 0.55;
+	transform-origin: 0 0;
+}
+
+.ov_rect
+{
+	outline-offset: -1px;
+	        position: absolute;
+	          outline: 2px solid #0d66ff;
+	transform-origin: 0 0;
+}
+
+.ov_frame
+{
+	outline-offset: -1px;
+	        position: absolute;
+	          outline: 2px solid #0d66ff;
+	transform-origin: 0 0;
+}
+
+.ov_radius
+{
+	     position: absolute;
+	   background: #ffffff;
+	       border: 2px solid #0d66ff;
+	border-radius: 50%;
+	   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.ov_handle
+{
+	        position: absolute;
+	      background: #ffffff;
+	          border: 1px solid #0d66ff;
+	   border-radius: 1px;
+	transform-origin: 50% 50%;
+	      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.ov_guide
+{
+	  position: absolute;
+	background: #ff3b6b;
+}
+
+.ov_guide_x
+{
+	width: 1px;
+}
+
+.ov_guide_y
+{
+	height: 1px;
+}
+
+.ov_marquee
+{
+	outline-offset: -1px;
+	  position: absolute;
+	    outline: 1px solid #0d66ff;
+	background: rgba(13, 102, 255, 0.12);
+}
+
+.ov_scope
+{
+	outline-offset: -1px;
+	position: absolute;
+	  outline: 1px dashed rgba(13, 102, 255, 0.6);
+}
+
+.ov_label
+{
+	   position: absolute;
+	 background: #0d66ff;
+	      color: #ffffff;
+	       font: 11px/1 sans-serif;
+	    padding: 3px 6px;
+	border-radius: 2px;
+	 white-space: nowrap;
+	  transform: translate(-50%, 0);
+}
+
+.ov_measure
+{
+	  position: absolute;
+	background: #ff3b6b;
+}
+
+.ov_measure_cap
+{
+	  position: absolute;
+	background: #ff3b6b;
+}
+
+.ov_measure_label
+{
+	     position: absolute;
+	   background: #ff3b6b;
+	        color: #ffffff;
+	         font: 10px/1 sans-serif;
+	      padding: 2px 5px;
+	border-radius: 2px;
+	  white-space: nowrap;
+	    transform: translate(-50%, -50%);
+}
+
+#viewport.is_interacting .obj
+{
+	     box-shadow: none !important;
+	         filter: none !important;
+	backdrop-filter: none !important;
+}
+
+.ov_margin
+{
+	position: absolute;
+	transform-origin: 0 0;
+	pointer-events: none;
+	background: rgba(246, 178, 107, 0.28);
+	outline: 1px dashed rgba(246, 178, 107, 0.55);
+	outline-offset: -1px;
+}
+
+.ov_using
+{
+	position: absolute;
+	transform-origin: 0 0;
+	pointer-events: none;
+	border: 2px solid #2ECC71;
+	box-shadow: 0 0 0 1px rgba(46, 204, 113, 0.35);
+	box-sizing: border-box;
+}
+
+.ov_measure_dash
+{
+	      position: absolute;
+	pointer-events: none;
+	    background: none;
+	       opacity: 0.6;
+}

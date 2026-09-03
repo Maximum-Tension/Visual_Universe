@@ -1,0 +1,680 @@
+
+const	LAYOUT_AXES = [
+	{start: "left", end: "right",  size: "width"},
+	{start: "top",  end: "bottom", size: "height"}
+];
+
+
+function
+	layout_unit(value)
+{
+	const	text = String(value).trim();
+	const	match = text.match(/^-?[\d.]+([a-z%]*)$/i);
+
+	return (match ? (match[1] || "px").toLowerCase() : null);
+}
+
+function
+	layout_scale(element, property, unit, parent_size)
+{
+	if (unit === "%")
+		return (parent_size / 100);
+
+	if (unit === "px" || unit === "")
+		return (1);
+
+	if (!element || typeof css_unit_scale !== "function")
+		return (null);
+
+	return (css_unit_scale(element, property, unit));
+}
+
+function
+	layout_parse(value, parent_size, element, property)
+{
+	if (value === undefined || value === null || value === "auto")
+		return (null);
+
+	const	text = String(value).trim();
+
+	const	calc = text.match(
+		/^calc\(\s*(-?[\d.]+)%\s*([+-])\s*(-?[\d.]+)px\s*\)$/i
+	);
+
+	if (calc)
+	{
+		const	percent = parseFloat(calc[1]);
+		const	offset = parseFloat(calc[3]) * (calc[2] === "-" ? -1 : 1);
+
+		return (percent / 100 * parent_size + offset);
+	}
+
+	const	unit = layout_unit(text);
+	const	number = parseFloat(text);
+
+	if (isNaN(number))
+		return (null);
+
+	if (unit === null)
+		return (null);
+
+	const	scale = layout_scale(element, property, unit, parent_size);
+
+	if (scale === null || scale === undefined)
+		return (number);
+
+	return (number * scale);
+}
+
+
+function
+	layout_format(template, value, parent_size, element, property)
+{
+	const	text = template === undefined || template === null
+		? ""
+		: String(template).trim();
+
+	const	calc = text.match(
+		/^calc\(\s*(-?[\d.]+)%\s*([+-])\s*(-?[\d.]+)px\s*\)$/i
+	);
+
+	if (calc)
+	{
+		const	percent = parseFloat(calc[1]);
+		const	offset = value - percent / 100 * parent_size;
+		const	sign = offset < 0 ? "-" : "+";
+
+		return ("calc(" + percent + "% " + sign + " " +
+			Math.abs(Math.round(offset * 100) / 100) + "px)");
+	}
+
+	const	unit = layout_unit(text);
+
+	if (unit === null || unit === "px" || unit === "")
+		return ((Math.round(value * 100) / 100) + "px");
+
+	const	scale = layout_scale(element, property, unit, parent_size);
+
+	if (scale === null || scale === undefined)
+		return ((Math.round(value * 10000) / 10000) + unit);
+
+	if (!scale)
+		return (unit === "%" ? "0%" : "0" + unit);
+
+	return ((Math.round(value / scale * 10000) / 10000) + unit);
+}
+
+
+function
+	layout_resolve_axis(css, axis, parent_size, fallback, element)
+{
+	const	start = layout_parse(css[axis.start], parent_size, element, axis.start);
+	const	end = layout_parse(css[axis.end], parent_size, element, axis.end);
+	const	size = layout_parse(css[axis.size], parent_size, element, axis.size);
+
+	if (size !== null && start !== null)
+		return ({position: start, size: size});
+
+	if (size !== null && end !== null)
+		return ({position: parent_size - end - size, size: size});
+
+	if (start !== null && end !== null)
+		return ({position: start, size: parent_size - start - end});
+
+	if (size !== null)
+		return ({position: 0, size: size});
+
+	if (start !== null)
+		return ({position: start, size: fallback});
+
+	if (end !== null)
+		return ({position: parent_size - end - fallback, size: fallback});
+
+	return ({position: 0, size: fallback});
+}
+
+
+function
+	layout_resolve(object, parent_width, parent_height)
+{
+	if (!object.css)
+		return ;
+
+	const	x = layout_resolve_axis(
+		object.css, LAYOUT_AXES[0], parent_width, object.width, object.dom
+	);
+
+	const	y = layout_resolve_axis(
+		object.css, LAYOUT_AXES[1], parent_height, object.height, object.dom
+	);
+
+	const	margin = object.dom
+		? el_margins(object.dom)
+		: {left: 0, top: 0};
+
+	object.x = x.position + margin.left;
+	object.y = y.position + margin.top;
+	object.width = Math.max(1, x.size);
+	object.height = Math.max(1, y.size);
+}
+
+
+function
+	layout_resolve_list(list, parent_width, parent_height)
+{
+	for (const object of list)
+	{
+		layout_resolve(object, parent_width, parent_height);
+
+		if (object.children.length)
+			layout_resolve_list(object.children, object.width, object.height);
+	}
+}
+
+
+function
+	layout_commit_axis(css, axis, position, size, parent_size, element)
+{
+	const	has_start = css[axis.start] !== undefined && css[axis.start] !== null;
+	const	has_end = css[axis.end] !== undefined && css[axis.end] !== null;
+
+	const	has_size = css[axis.size] !== undefined &&
+		css[axis.size] !== null && css[axis.size] !== "auto";
+
+	if (has_start)
+		css[axis.start] = layout_format(
+			css[axis.start], position, parent_size, element, axis.start
+		);
+
+	if (has_end)
+		css[axis.end] = layout_format(
+			css[axis.end], parent_size - (position + size), parent_size,
+			element, axis.end
+		);
+
+	if (has_size)
+		css[axis.size] = layout_format(
+			css[axis.size], size, parent_size, element, axis.size
+		);
+
+	if (!has_start && !has_end)
+		css[axis.start] = layout_format(
+			null, position, parent_size, element, axis.start
+		);
+
+	if (!has_size && !(has_start && has_end))
+		css[axis.size] = layout_format(
+			null, size, parent_size, element, axis.size
+		);
+}
+
+
+function
+	layout_commit(object)
+{
+	if (!object.css)
+		return ;
+
+	const	parent = object.parent;
+	const	parent_width = parent ? parent.width : 0;
+	const	parent_height = parent ? parent.height : 0;
+
+	const	margin = object.dom
+		? el_margins(object.dom)
+		: {left: 0, top: 0};
+
+	layout_commit_axis(
+		object.css, LAYOUT_AXES[0],
+		object.x - margin.left, object.width, parent_width, object.dom
+	);
+
+	layout_commit_axis(
+		object.css, LAYOUT_AXES[1],
+		object.y - margin.top, object.height, parent_height, object.dom
+	);
+}
+
+
+function
+	layout_commit_tree(object)
+{
+	layout_commit(object);
+
+	for (const child of object.children)
+		layout_commit_tree(child);
+}
+
+
+function
+	layout_default(x, y, width, height)
+{
+	return ({
+		left: x + "px",
+		top: y + "px",
+		width: width + "px",
+		height: height + "px"
+	});
+}
+
+
+function
+	layout_declarations(object)
+{
+	const	rules = {position: "absolute"};
+
+	if (!object.css)
+		return ("");
+
+	for (const key of ["left", "top", "right", "bottom", "width", "height"])
+		if (object.css[key] !== undefined && object.css[key] !== null)
+			rules[key] = object.css[key];
+
+	if (object.rotation)
+		rules.transform = "rotate(" + object.rotation + "deg)";
+
+	if (object.color)
+		rules.background = object.color;
+
+	if (object.font_size !== undefined)
+		rules["font-size"] = object.font_size + "px";
+
+	if (object.radius)
+		rules["border-radius"] = object.radius + "px";
+
+	if (object.style)
+		for (const key in object.style)
+			rules[key.replace(/[A-Z]/g, function (c)
+			{
+				return ("-" + c.toLowerCase());
+			})] = object.style[key];
+
+	const	parts = [];
+
+	for (const key in rules)
+		parts.push(key + ": " + rules[key]);
+
+	return (parts.join("; "));
+}
+
+
+function
+	layout_export_node(object, depth)
+{
+	const	pad = new Array(depth + 1).join("  ");
+	const	style = layout_declarations(object);
+
+	if (object.imported && object.dom && object.dom.cloneNode)
+	{
+		const	clone = object.dom.cloneNode(true);
+
+		clone.classList.remove("obj");
+		clone.classList.remove("obj_" + object.type);
+
+		if (object.flow)
+			return (pad + clone.outerHTML);
+
+		for (const key of LAYOUT_GEOMETRY)
+			clone.style.removeProperty(key);
+
+		const	own = clone.getAttribute("style") || "";
+
+		clone.setAttribute("style", style + (own ? "; " + own : ""));
+
+		return (pad + clone.outerHTML);
+	}
+
+	if (object.type === "image")
+		return (pad + '<img src="' + (object.src || "") +
+			'" style="' + style + '">');
+
+	if (object.type === "video")
+		return (pad + '<video src="' + (object.src || "") +
+			'" style="' + style + '"></video>');
+
+	const	tag = object.type === "text" ? "p" : "div";
+
+	if (object.type === "text")
+		return (pad + "<" + tag + ' style="' + style + '">' +
+			object.dom.innerHTML + "</" + tag + ">");
+
+	const	inner = [];
+
+	for (const child of object.children)
+		inner.push(layout_export_node(child, depth + 1));
+
+	if (!inner.length)
+		return (pad + "<div style=\"" + style + "\"></div>");
+
+	return (pad + '<div style="' + style + '">\n' +
+		inner.join("\n") + "\n" + pad + "</div>");
+}
+
+
+function
+	layout_export(object)
+{
+	if (object.type !== "page")
+		return (layout_export_node(object, 0));
+
+	const	inner = [];
+
+	for (const child of object.children)
+		inner.push(layout_export_node(child, 3));
+
+	return ('<!DOCTYPE html>\n<html>\n<head>\n  <meta charset="utf-8">\n' +
+		'  <style>html,body{margin:0;padding:0;width:100%;height:100%;}</style>\n' +
+		"</head>\n<body>\n" + inner.join("\n") + "\n</body>\n</html>");
+}
+
+
+const	LAYOUT_MODES = ["start", "end", "stretch", "center", "scale"];
+
+
+function
+	layout_axis_of(name)
+{
+	return (name === "y" ? LAYOUT_AXES[1] : LAYOUT_AXES[0]);
+}
+
+
+function
+	layout_mode(object, name)
+{
+	const	axis = layout_axis_of(name);
+	const	css = object.css || {};
+
+	const	start = css[axis.start];
+	const	end = css[axis.end];
+	const	size = css[axis.size];
+
+	const	pct = function (value)
+	{
+		return (typeof value === "string" && value.slice(-1) === "%");
+	};
+
+	const	calc = function (value)
+	{
+		return (typeof value === "string" && value.indexOf("calc(") === 0);
+	};
+
+	if (start !== undefined && end !== undefined &&
+		(size === undefined || size === "auto"))
+		return ("stretch");
+
+	if (calc(start))
+		return ("center");
+
+	if (pct(start) || pct(size))
+		return ("scale");
+
+	if (end !== undefined && start === undefined)
+		return ("end");
+
+	return ("start");
+}
+
+
+function
+	layout_set_mode(object, name, mode)
+{
+	if (!object.css || LAYOUT_MODES.indexOf(mode) < 0)
+		return ;
+
+	const	axis = layout_axis_of(name);
+	const	parent = object.parent;
+
+	const	parent_size = parent
+		? (name === "y" ? parent.height : parent.width)
+		: 0;
+
+	const	position = name === "y" ? object.y : object.x;
+	const	size = name === "y" ? object.height : object.width;
+	const	trailing = parent_size - (position + size);
+
+	delete object.css[axis.start];
+	delete object.css[axis.end];
+	delete object.css[axis.size];
+
+	if (mode === "start")
+	{
+		object.css[axis.start] = position + "px";
+		object.css[axis.size] = size + "px";
+	}
+	else if (mode === "end")
+	{
+		object.css[axis.end] = trailing + "px";
+		object.css[axis.size] = size + "px";
+	}
+	else if (mode === "stretch")
+	{
+		object.css[axis.start] = position + "px";
+		object.css[axis.end] = trailing + "px";
+	}
+	else if (mode === "center")
+	{
+		const	offset = position - parent_size / 2;
+		const	sign = offset < 0 ? "-" : "+";
+
+		object.css[axis.start] = "calc(50% " + sign + " " +
+			Math.abs(Math.round(offset * 100) / 100) + "px)";
+
+		object.css[axis.size] = size + "px";
+	}
+	else
+	{
+		object.css[axis.start] = parent_size
+			? (Math.round(position / parent_size * 10000) / 100) + "%"
+			: "0%";
+
+		object.css[axis.size] = parent_size
+			? (Math.round(size / parent_size * 10000) / 100) + "%"
+			: size + "px";
+	}
+}
+
+
+const	LAYOUT_GEOMETRY = [
+	"left", "top", "right", "bottom", "width", "height",
+	"position", "z-index", "font-size", "transform", "transform-origin",
+	"border-radius"
+];
+
+
+function
+	layout_absorb(object)
+{
+	if (!object.dom || !object.dom.style)
+		return (false);
+
+	if (object.flow)
+		return (false);
+
+	const	zoom = workspace.baked_zoom || 1;
+	const	size_zoom = el_size_scale(object.dom);
+	const	style = object.dom.style;
+
+	const	number = function (value, divisor)
+	{
+		if (!value || String(value).slice(-2) !== "px")
+			return (null);
+
+		return (parseFloat(value) / divisor);
+	};
+
+	const	width = number(style.width, size_zoom);
+	const	height = number(style.height, size_zoom);
+
+	let	left = number(style.left, zoom);
+	let	top = number(style.top, zoom);
+
+	const	parent = object.parent;
+
+	if (left === null && style.right)
+	{
+		const	right = number(style.right, zoom);
+
+		if (right !== null && width !== null)
+			left = (parent ? parent.width : 0) - right - width;
+	}
+
+	if (top === null && style.bottom)
+	{
+		const	bottom = number(style.bottom, zoom);
+
+		if (bottom !== null && height !== null)
+			top = (parent ? parent.height : 0) - bottom - height;
+	}
+
+	const	edge = el_margins(object.dom);
+
+	if (left !== null)
+		object.x = Math.round(left + edge.left);
+
+	if (top !== null)
+		object.y = Math.round(top + edge.top);
+
+	if (width !== null)
+		object.width = Math.max(1, Math.round(width));
+
+	if (height !== null)
+		object.height = Math.max(1, Math.round(height));
+
+	layout_commit(object);
+
+	if (object.imported)
+		return (true);
+
+	if (!object.style)
+		object.style = {};
+
+	for (const rule of String(style.cssText).split(";"))
+	{
+		const	split = rule.indexOf(":");
+
+		if (split < 0)
+			continue ;
+
+		const	key = rule.slice(0, split).trim();
+		const	value = rule.slice(split + 1).trim();
+
+		if (!key || LAYOUT_GEOMETRY.indexOf(key) >= 0)
+			continue ;
+
+		object.style[key] = value;
+	}
+
+	return (true);
+}
+
+
+function
+	layout_watch(object)
+{
+	if (!window.MutationObserver || object.watcher)
+		return ;
+
+	object.watcher = new MutationObserver(function ()
+	{
+		if (workspace.painting)
+			return ;
+
+		if (typeof editor !== "undefined" && editor.mode !== "idle")
+			return ;
+
+		if (!layout_absorb(object))
+			return ;
+
+		workspace_bake_subtree(object);
+		workspace_update();
+	});
+
+	object.watcher.observe(object.dom, {
+		attributes: true,
+		attributeFilter: ["style", "class"]
+	});
+
+	if (window.ResizeObserver && !object.sizer)
+	{
+		object.sizer = new ResizeObserver(function ()
+		{
+			if (workspace.painting)
+				return ;
+
+			if (typeof editor !== "undefined" && editor.mode !== "idle")
+				return ;
+
+			if (layout_sync(object))
+				workspace_update();
+		});
+
+		object.sizer.observe(object.dom);
+	}
+}
+
+function
+	layout_sync(object)
+{
+	if (!object.dom || !object.dom.ownerDocument || object.flow)
+		return (false);
+
+	if (!object.dom.isConnected)
+		return (false);
+
+	const	live = el_local(object.dom);
+
+	if (!live.width && !live.height)
+		return (false);
+
+	const	same = Math.abs(live.x - object.x) < 0.5 &&
+		Math.abs(live.y - object.y) < 0.5 &&
+		Math.abs(live.width - object.width) < 0.5 &&
+		Math.abs(live.height - object.height) < 0.5;
+
+	if (same)
+		return (false);
+
+	object.x = live.x;
+	object.y = live.y;
+	object.width = live.width;
+	object.height = live.height;
+
+	layout_commit(object);
+
+	if (typeof editor_notify === "function")
+		editor_notify();
+
+	return (true);
+}
+
+function
+	layout_poll()
+{
+	if (!SETTINGS.watch_inspector)
+		return ;
+
+	if (workspace.painting)
+		return ;
+
+	if (typeof editor === "undefined" || editor.mode !== "idle")
+		return ;
+
+	const	seen = [];
+
+	for (const object of editor.selection)
+		seen.push(object);
+
+	if (editor.hover && seen.indexOf(editor.hover) < 0)
+		seen.push(editor.hover);
+
+	let	changed = false;
+
+	for (const object of seen)
+		if (layout_sync(object))
+			changed = true;
+
+	if (changed)
+		workspace_update();
+}
+
+if (typeof window !== "undefined")
+	window.setInterval(layout_poll, 250);

@@ -1,0 +1,266 @@
+
+const	overlay = {
+	dom: DOM.GET.ID("overlay"),
+	pools: {}
+};
+
+
+function
+	overlay_pool(name, className)
+{
+	if (!overlay.pools[name])
+		overlay.pools[name] = {nodes: [], used: 0, className: className};
+
+	return (overlay.pools[name]);
+}
+
+
+function
+	overlay_take(name, className)
+{
+	const	pool = overlay_pool(name, className);
+
+	let	node = pool.nodes[pool.used];
+
+	if (!node)
+	{
+		node = document.createElement("div");
+		node.className = className;
+		overlay.dom.appendChild(node);
+		pool.nodes.push(node);
+	}
+
+	node.style.display = "";
+	pool.used++;
+
+	return (node);
+}
+
+
+function
+	overlay_reset()
+{
+	for (const name in overlay.pools)
+		overlay.pools[name].used = 0;
+}
+
+
+function
+	overlay_trim()
+{
+	for (const name in overlay.pools)
+	{
+		const	pool = overlay.pools[name];
+
+		for (let i = pool.used; i < pool.nodes.length; i++)
+			pool.nodes[i].style.display = "none";
+	}
+}
+
+
+function
+	overlay_box(node, x, y, width, height, angle)
+{
+	node.style.left = x + "px";
+	node.style.top = y + "px";
+	node.style.width = Math.max(0, width) + "px";
+	node.style.height = Math.max(0, height) + "px";
+	node.style.transform = angle ? "rotate(" + angle + "deg)" : "";
+}
+
+
+function
+	overlay_render()
+{
+	const	data = editor_overlay();
+
+	overlay_reset();
+
+	if (data.scope)
+	{
+		const	node = overlay_take("scope", "ov_scope");
+
+		overlay_box(node, data.scope.x, data.scope.y,
+			data.scope.width, data.scope.height, 0);
+	}
+
+	if (data.pick)
+	{
+		const	node = overlay_take("pick", "ov_pick");
+
+		overlay_box(node, data.pick.x, data.pick.y,
+			data.pick.width, data.pick.height, 0);
+	}
+
+	if (data.drop)
+	{
+		const	node = overlay_take("drop", "ov_drop");
+
+		overlay_box(node, data.drop.x, data.drop.y,
+			data.drop.width, data.drop.height, 0);
+	}
+
+	if (data.hover && !data.editing)
+	{
+		const	node = overlay_take("hover", "ov_hover");
+
+		node.style.transformOrigin = "0 0";
+
+		overlay_box(node, data.hover.x, data.hover.y,
+			data.hover.width, data.hover.height, data.hover.angle);
+	}
+
+	if (!data.editing)
+		for (const rect of data.rects)
+		{
+			const	node = overlay_take("rect", "ov_rect");
+
+			overlay_box(node, rect.x, rect.y, rect.width, rect.height, rect.angle);
+		}
+
+	if (data.margins && !data.editing)
+		for (const band of data.margins)
+		{
+			const	node = overlay_take("margin", "ov_margin");
+
+			overlay_box(node, band.x, band.y, band.width, band.height,
+				band.angle);
+		}
+
+	if (data.frame)
+	{
+		const	node = overlay_take(
+			data.using ? "using" : "frame",
+			data.using ? "ov_using" : "ov_frame"
+		);
+
+		overlay_box(node, data.frame.x, data.frame.y,
+			data.frame.width, data.frame.height, data.frame.angle);
+	}
+
+	if (data.frame && !data.editing && !data.using)
+	{
+		for (const handle of data.handles)
+		{
+			const	dot = overlay_take("handle", "ov_handle");
+
+			dot.style.left = handle.x + "px";
+			dot.style.top = handle.y + "px";
+			dot.style.width = handle.width + "px";
+			dot.style.height = handle.height + "px";
+			dot.style.transform = data.frame.angle
+				? "rotate(" + data.frame.angle + "deg)"
+				: "";
+		}
+
+		for (const zone of data.radii)
+		{
+			const	dot = overlay_take("radius", "ov_radius");
+
+			dot.style.left = (zone.cx - zone.radius) + "px";
+			dot.style.top = (zone.cy - zone.radius) + "px";
+			dot.style.width = (zone.radius * 2) + "px";
+			dot.style.height = (zone.radius * 2) + "px";
+			dot.style.transform = "";
+		}
+
+		const	label = overlay_take("label", "ov_label");
+
+		label.textContent = data.mode === "rotate"
+			? Math.round(data.rotation) + "\u00b0"
+			: (data.mode === "radius"
+				? "Radius " + Math.round(data.radius)
+				: Math.round(data.frame.world_width) + " \u00d7 " +
+					Math.round(data.frame.world_height));
+
+		label.style.left = data.frame.cx + "px";
+		label.style.top = (data.frame.bottom + 8) + "px";
+	}
+
+	for (const guide of data.guides)
+	{
+		const	node = overlay_take(
+			"guide", "ov_guide ov_guide_" + guide.axis
+		);
+
+		if (guide.axis === "x")
+		{
+			node.style.left = guide.at + "px";
+			node.style.top = Math.min(guide.from, guide.to) + "px";
+			node.style.width = "1px";
+			node.style.height = Math.abs(guide.to - guide.from) + "px";
+		}
+		else
+		{
+			node.style.left = Math.min(guide.from, guide.to) + "px";
+			node.style.top = guide.at + "px";
+			node.style.width = Math.abs(guide.to - guide.from) + "px";
+			node.style.height = "1px";
+		}
+
+		node.style.transform = "";
+	}
+
+	for (const measure of data.measures)
+	{
+		const	line = overlay_take(
+			measure.dashed ? "measure_dash" : "measure",
+			measure.dashed ? "ov_measure_dash" : "ov_measure"
+		);
+		const	horizontal = Math.abs(measure.x2 - measure.x1) >=
+			Math.abs(measure.y2 - measure.y1);
+
+		const	x = Math.min(measure.x1, measure.x2);
+		const	y = Math.min(measure.y1, measure.y2);
+
+		line.style.left = x + "px";
+		line.style.top = y + "px";
+		line.style.width = (horizontal ? Math.abs(measure.x2 - measure.x1) : 1) + "px";
+		line.style.height = (horizontal ? 1 : Math.abs(measure.y2 - measure.y1)) + "px";
+		line.style.transform = "";
+
+		if (measure.dashed)
+		{
+			line.style.borderTop = horizontal
+				? "1px dashed #FF3B30" : "none";
+			line.style.borderLeft = horizontal
+				? "none" : "1px dashed #FF3B30";
+
+			continue ;
+		}
+
+		const	caps = [[measure.x1, measure.y1], [measure.x2, measure.y2]];
+
+		for (const cap of caps)
+		{
+			const	node = overlay_take("cap", "ov_measure_cap");
+
+			node.style.left = (cap[0] - (horizontal ? 0 : 3)) + "px";
+			node.style.top = (cap[1] - (horizontal ? 3 : 0)) + "px";
+			node.style.width = (horizontal ? 1 : 7) + "px";
+			node.style.height = (horizontal ? 7 : 1) + "px";
+			node.style.transform = "";
+		}
+
+		const	label = overlay_take("measure_label", "ov_measure_label");
+
+		label.textContent = measure.value;
+		label.style.left = ((measure.x1 + measure.x2) / 2) + "px";
+		label.style.top = ((measure.y1 + measure.y2) / 2 +
+			(horizontal ? -9 : 0)) + "px";
+	}
+
+	if (data.marquee)
+	{
+		const	node = overlay_take("marquee", "ov_marquee");
+
+		overlay_box(node, data.marquee.x, data.marquee.y,
+			data.marquee.width, data.marquee.height, 0);
+	}
+
+	overlay_trim();
+}
+
+
+editor_on_change(overlay_render);
+overlay_render();
