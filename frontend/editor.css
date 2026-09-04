@@ -109,18 +109,20 @@
 
 .ov_guide_cross::before
 {
-	   left: 3px;
-	    top: 0;
-	  width: 1px;
-	 height: 7px;
+	     left: 3px;
+	      top: 0;
+	    width: 1px;
+	   height: 7px;
+	transform: rotate(45deg);
 }
 
 .ov_guide_cross::after
 {
-	   left: 0;
-	    top: 3px;
-	  width: 7px;
-	 height: 1px;
+	     left: 3px;
+	      top: 0;
+	    width: 1px;
+	   height: 7px;
+	transform: rotate(-45deg);
 }
 
 .ov_guide_x

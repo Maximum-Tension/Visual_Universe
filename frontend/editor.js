@@ -34,6 +34,8 @@ const	editor = {
 	move_base: null,
 	move_alt: false,
 	last_world: null,
+	last_client_x: 0,
+	last_client_y: 0,
 	marquee: null,
 	guides: [],
 	editing_text: null,
@@ -3700,6 +3702,30 @@ function
 }
 
 function
+	editor_replay_pointer()
+{
+	if (editor.pointer_id === null)
+		return (false);
+
+	if (editor.mode !== "move" && editor.mode !== "resize" &&
+		editor.mode !== "rotate")
+		return (false);
+
+	editor_pointer_move({
+		pointerId: editor.pointer_id,
+		clientX: editor.last_client_x,
+		clientY: editor.last_client_y,
+		altKey: editor.alt,
+		shiftKey: editor.shift,
+		ctrlKey: editor.ctrl,
+		metaKey: editor.ctrl,
+		preventDefault: function () {}
+	});
+
+	return (true);
+}
+
+function
 	editor_pointer_move(event)
 {
 	if (editor.pointer_id === null || event.pointerId !== editor.pointer_id)
@@ -3804,6 +3830,8 @@ function
 	const	world = workspace_screen_to_world(event.clientX, event.clientY);
 
 	editor.last_world = world;
+	editor.last_client_x = event.clientX;
+	editor.last_client_y = event.clientY;
 
 	const	dist = Math.abs(event.clientX - editor.start_client_x) +
 		Math.abs(event.clientY - editor.start_client_y);
@@ -3994,7 +4022,16 @@ function
 		);
 
 		if (snap.dx || snap.dy)
+		{
 			place(snap.dx, snap.dy);
+
+			const	settled = editor_model_aabb(editor.selection);
+
+			editor_snap_rect(
+				settled, editor.selection,
+				event.shiftKey && dx === 0, event.shiftKey && dy === 0, false
+			);
+		}
 
 		editor_commit_selection();
 		workspace_bake_objects(editor.selection);
@@ -4065,6 +4102,16 @@ function
 				object.y = Math.round(object.y);
 				object.width = Math.max(1, Math.round(object.width));
 				object.height = Math.max(1, Math.round(object.height));
+
+				if (snap.dx || snap.dy)
+				{
+					const	settled = editor_model_aabb(editor.selection);
+
+					editor_snap_rect(
+						settled, editor.selection,
+						edges.x === null, edges.y === null, true, edges
+					);
+				}
 			}
 			else
 			{
@@ -4684,13 +4731,19 @@ function
 		if (!down && typeof import_probe === "function")
 			IMPORT.rect = null;
 
+		editor_replay_pointer();
 		editor_notify();
 		return ;
 	}
 
 	if (event.key === "Shift")
 	{
+		if (editor.shift === down)
+			return ;
+
 		editor.shift = down;
+
+		editor_replay_pointer();
 		return ;
 	}
 
@@ -4717,6 +4770,7 @@ function
 		workspace_bake_objects(editor.selection);
 	}
 
+	editor_replay_pointer();
 	editor_notify();
 }
 
