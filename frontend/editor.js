@@ -15,6 +15,7 @@ const	editor = {
 	radius_value: 0,
 	radius_grab: 0,
 	radius_single: false,
+	radius_hover: null,
 	media: null,
 	media_wheel: null,
 	media_keys: null,
@@ -231,6 +232,20 @@ function
 
 		if (!parent)
 			break ;
+
+		if (walker.ownerDocument !== document &&
+			parent.tagName === "IFRAME")
+		{
+			const	view = walker.ownerDocument.defaultView;
+			const	sx = view ? (view.pageXOffset || 0) : 0;
+			const	sy = view ? (view.pageYOffset || 0) : 0;
+
+			if (sx || sy)
+				out = out.map(function (point)
+				{
+					return ({x: point.x - sx, y: point.y - sy});
+				});
+		}
 
 		const	frame = el_local(parent);
 
@@ -899,7 +914,52 @@ function
 }
 
 function
-	editor_snap_candidates(moving, include_children)
+	editor_snap_child_mask(child, edges)
+{
+	const	mask = {x_min: false, x_max: false, y_min: false, y_max: false};
+
+	if (!edges)
+		return (mask);
+
+	const	mode_x = typeof layout_mode === "function"
+		? layout_mode(child, "left")
+		: "start";
+	const	mode_y = typeof layout_mode === "function"
+		? layout_mode(child, "top")
+		: "start";
+
+	const	tracks = function (mode, edge)
+	{
+		if (mode === "stretch" || mode === "scale" || mode === "center")
+			return (true);
+
+		if (edge === "min")
+			return (mode === "start");
+
+		if (edge === "max")
+			return (mode === "end");
+
+		return (false);
+	};
+
+	if (edges.x === "min" && tracks(mode_x, "min"))
+		mask.x_min = true;
+
+	if (edges.x === "max" && tracks(mode_x, "max"))
+		mask.x_max = true;
+
+	if (edges.y === "min" && tracks(mode_y, "min"))
+		mask.y_min = true;
+
+	if (edges.y === "max" && tracks(mode_y, "max"))
+		mask.y_max = true;
+
+	return (mask);
+}
+
+
+function
+	editor_snap_candidates(moving, include_children, edges)
 {
 	const	scope = editor.selection.length
 		? editor_page_scope(editor.selection[0])
@@ -917,28 +977,29 @@ function
 	const	list = [];
 	const	root = scope ? scope.children : workspace.objects;
 
-	const	collect = function (items)
+	const	collect = function (items, mask)
 	{
 		for (const object of items)
 		{
 			if (skip.indexOf(object) >= 0)
 				continue ;
 
-			list.push(editor_rect(object));
+			list.push({rect: editor_rect(object), mask: mask});
 
 			if (object.type !== "page" && object.children.length)
-				collect(object.children);
+				collect(object.children, mask);
 		}
 	};
 
-	collect(root);
+	collect(root, null);
 
 	if (include_children)
 		for (const object of moving)
-			collect(object.children);
+			for (const child of object.children)
+				collect([child], editor_snap_child_mask(child, edges));
 
 	if (scope)
-		list.push(editor_rect(scope));
+		list.push({rect: editor_rect(scope), mask: null});
 
 	return (list);
 }
@@ -968,19 +1029,31 @@ function
 	editor_snap_rect(rect, moving, lock_x, lock_y, include_children, edges)
 {
 	const	threshold = SETTINGS.snap_distance / workspace.camera.zoom;
-	const	candidates = editor_snap_candidates(moving, include_children);
+	const	candidates = editor_snap_candidates(moving, include_children, edges);
 
 	const	xs = [];
 	const	ys = [];
 
-	for (const candidate of candidates)
+	for (const entry of candidates)
 	{
-		xs.push({at: candidate.x, rect: candidate});
+		const	candidate = entry.rect;
+		const	mask = entry.mask;
+
+		if (!mask || !mask.x_min)
+			xs.push({at: candidate.x, rect: candidate});
+
 		xs.push({at: candidate.x + candidate.width / 2, rect: candidate});
-		xs.push({at: candidate.x + candidate.width, rect: candidate});
-		ys.push({at: candidate.y, rect: candidate});
+
+		if (!mask || !mask.x_max)
+			xs.push({at: candidate.x + candidate.width, rect: candidate});
+
+		if (!mask || !mask.y_min)
+			ys.push({at: candidate.y, rect: candidate});
+
 		ys.push({at: candidate.y + candidate.height / 2, rect: candidate});
-		ys.push({at: candidate.y + candidate.height, rect: candidate});
+
+		if (!mask || !mask.y_max)
+			ys.push({at: candidate.y + candidate.height, rect: candidate});
 	}
 
 	const	guides = [];
@@ -2351,11 +2424,16 @@ function
 		const	sx = name.indexOf("w") >= 0 ? step : axes.width - step;
 		const	sy = name.indexOf("n") >= 0 ? step : axes.height - step;
 
+		const	flip_x = name.indexOf("w") >= 0 ? 1 : -1;
+
 		out.push({
 			name: name,
 			cx: axes.origin.x + axes.ux.x * sx + axes.uy.x * sy,
 			cy: axes.origin.y + axes.ux.y * sx + axes.uy.y * sy,
-			radius: SETTINGS.radius_size
+			radius: SETTINGS.radius_size,
+			value: value,
+			label_dx: axes.ux.x * flip_x - axes.uy.x,
+			label_dy: axes.ux.y * flip_x - axes.uy.y
 		});
 	}
 
@@ -2727,12 +2805,58 @@ function
 		scope = {x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y};
 	}
 
+	const	radii = frame ? editor_radius_zones(frame) : [];
+
+	const	label_point = function (zone)
+	{
+		const	len = Math.hypot(zone.label_dx, zone.label_dy) || 1;
+		const	clear = zone.radius + SETTINGS.radius_label_gap;
+
+		return ({
+			x: zone.cx + (zone.label_dx / len) * clear,
+			y: zone.cy + (zone.label_dy / len) * clear,
+			dir_x: zone.label_dx / len,
+			dir_y: zone.label_dy / len
+		});
+	};
+
+	let	radius_hover = null;
+
+	if (editor.mode === "radius")
+	{
+		for (const zone of radii)
+			if (zone.name === editor.handle)
+			{
+				const	point = label_point(zone);
+
+				radius_hover = {
+					x: point.x, y: point.y,
+					dir_x: point.dir_x, dir_y: point.dir_y,
+					value: editor.radius_value
+				};
+			}
+	}
+	else if (editor.radius_hover)
+	{
+		for (const zone of radii)
+			if (zone.name === editor.radius_hover.name)
+			{
+				const	point = label_point(zone);
+
+				radius_hover = {
+					x: point.x, y: point.y,
+					dir_x: point.dir_x, dir_y: point.dir_y,
+					value: zone.value
+				};
+			}
+	}
+
 	return ({
 		frame: screen_frame,
 		rects: rects,
 		handles: frame ? editor_handle_rects(frame) : [],
 		rotates: frame ? editor_rotate_zones(frame) : [],
-		radii: frame ? editor_radius_zones(frame) : [],
+		radii: radii,
 		margins: margins,
 		guides: guides,
 		measures: measures,
@@ -2746,6 +2870,7 @@ function
 			? editor.selection[0].rotation
 			: editor.rotate_value,
 		radius: editor.radius_value,
+		radius_hover: radius_hover,
 		editing: editor.editing_text ? editor.editing_text.object : null,
 		using: editor.media ? true : false
 	});
@@ -3459,6 +3584,19 @@ function
 		const	rotate = (handle || corner)
 			? null
 			: editor_rotate_at(event.clientX, event.clientY);
+
+		const	hover_name = corner ? corner.name : null;
+		const	was_hover_name = editor.radius_hover ? editor.radius_hover.name : null;
+
+		if (hover_name !== was_hover_name)
+		{
+			editor.radius_hover = corner;
+			dirty = true;
+		}
+		else if (corner)
+		{
+			editor.radius_hover = corner;
+		}
 
 		workspace.viewport.style.cursor = handle
 			? HANDLE_CURSOR[handle]

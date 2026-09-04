@@ -168,13 +168,24 @@ function
 
 		label.textContent = data.mode === "rotate"
 			? Math.round(data.rotation) + "\u00b0"
-			: (data.mode === "radius"
-				? "Radius " + Math.round(data.radius)
-				: Math.round(data.frame.world_width) + " \u00d7 " +
-					Math.round(data.frame.world_height));
+			: Math.round(data.frame.world_width) + " \u00d7 " +
+				Math.round(data.frame.world_height);
 
 		label.style.left = data.frame.cx + "px";
 		label.style.top = (data.frame.bottom + 8) + "px";
+	}
+
+	if (data.radius_hover && !data.editing && !data.using)
+	{
+		const	label = overlay_take("radius_label", "ov_radius_label");
+		const	hover = data.radius_hover;
+
+		label.textContent = "Radius " + Math.round(hover.value);
+		label.style.left = hover.x + "px";
+		label.style.top = hover.y + "px";
+		label.style.transform =
+			"translate(" + (hover.dir_x >= 0 ? "0%" : "-100%") + ", " +
+			(hover.dir_y >= 0 ? "0%" : "-100%") + ")";
 	}
 
 	for (const guide of data.guides)

@@ -16,6 +16,7 @@ const	SETTINGS = {
 	simplify_while_interacting: true,
 	radius_inset: 14,
 	radius_size: 4,
+	radius_label_gap: 14,
 	interact_release: 140,
 	snap_distance: 6,
 	drag_threshold: 3,
@@ -743,28 +744,75 @@ function
 	const	parent_w = object.parent ? object.parent.width : 0;
 	const	parent_h = object.parent ? object.parent.height : 0;
 
-	if (pinned("left", "right"))
+	const	verbatim = zoom === 1 && base_x === 0 && base_y === 0 &&
+		!workspace_is_frame(object);
+
+	const	non_px = function (value)
 	{
-		style.removeProperty("left");
-		style.right = (parent_w * zoom - (x1 - base_x) - edge.right * zoom)
-			+ "px";
-	}
-	else
+		return (typeof value === "string" && value !== "auto" &&
+			value.slice(-2) !== "px" &&
+			/[a-z%]$/i.test(value));
+	};
+
+	const	auto_axis = function (start)
 	{
-		style.removeProperty("right");
-		style.left = (x0 - base_x - edge.left * zoom) + "px";
+		return (css.auto && css.auto[start]);
+	};
+
+	const	emit = function (start, end, size, x_a, x_b, parent_size, m0, m1)
+	{
+		if (verbatim && auto_axis(start))
+		{
+			style.removeProperty(start);
+			style.removeProperty(end);
+			return (true);
+		}
+
+		if (verbatim && pinned(start, end) && non_px(css[end]))
+		{
+			style.removeProperty(start);
+			style[end] = css[end];
+			return (true);
+		}
+
+		if (verbatim && !pinned(start, end) && non_px(css[start]))
+		{
+			style.removeProperty(end);
+			style[start] = css[start];
+			return (true);
+		}
+
+		return (false);
+	};
+
+	if (!emit("left", "right", "width", x0, x1, parent_w))
+	{
+		if (pinned("left", "right"))
+		{
+			style.removeProperty("left");
+			style.right =
+				(parent_w * zoom - (x1 - base_x) - edge.right * zoom) + "px";
+		}
+		else
+		{
+			style.removeProperty("right");
+			style.left = (x0 - base_x - edge.left * zoom) + "px";
+		}
 	}
 
-	if (pinned("top", "bottom"))
+	if (!emit("top", "bottom", "height", y0, y1, parent_h))
 	{
-		style.removeProperty("top");
-		style.bottom = (parent_h * zoom - (y1 - base_y) - edge.bottom * zoom)
-			+ "px";
-	}
-	else
-	{
-		style.removeProperty("bottom");
-		style.top = (y0 - base_y - edge.top * zoom) + "px";
+		if (pinned("top", "bottom"))
+		{
+			style.removeProperty("top");
+			style.bottom =
+				(parent_h * zoom - (y1 - base_y) - edge.bottom * zoom) + "px";
+		}
+		else
+		{
+			style.removeProperty("bottom");
+			style.top = (y0 - base_y - edge.top * zoom) + "px";
+		}
 	}
 
 	style.zIndex = index;
@@ -791,8 +839,15 @@ function
 	}
 	else
 	{
-		object.dom.style.width  = (x1 - x0) + "px";
-		object.dom.style.height = (y1 - y0) + "px";
+		if (verbatim && non_px(css.width))
+			object.dom.style.width = css.width;
+		else
+			object.dom.style.width = (x1 - x0) + "px";
+
+		if (verbatim && non_px(css.height))
+			object.dom.style.height = css.height;
+		else
+			object.dom.style.height = (y1 - y0) + "px";
 
 		if (workspace_is_frame(object))
 			object.dom.style.transformOrigin = "";

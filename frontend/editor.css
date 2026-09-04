@@ -120,6 +120,17 @@
 	  transform: translate(-50%, 0);
 }
 
+.ov_radius_label
+{
+	   position: absolute;
+	 background: #0d66ff;
+	      color: #ffffff;
+	       font: 11px/1 sans-serif;
+	    padding: 3px 6px;
+	border-radius: 2px;
+	 white-space: nowrap;
+}
+
 .ov_measure
 {
 	  position: absolute;

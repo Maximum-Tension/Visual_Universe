@@ -181,6 +181,18 @@ function
 	const	has_size = css[axis.size] !== undefined &&
 		css[axis.size] !== null && css[axis.size] !== "auto";
 
+	const	auto = css.auto && css.auto[axis.start];
+
+	if (auto && !has_start && !has_end)
+	{
+		if (!has_size)
+			css[axis.size] = layout_format(
+				null, size, parent_size, element, axis.size
+			);
+
+		return ;
+	}
+
 	if (has_start)
 		css[axis.start] = layout_format(
 			css[axis.start], position, parent_size, element, axis.start
@@ -481,6 +493,44 @@ const	LAYOUT_GEOMETRY = [
 
 
 function
+	layout_adopt_axis(css, axis, style)
+{
+	const	dom_start = style.getPropertyValue(axis.start).trim();
+	const	dom_end = style.getPropertyValue(axis.end).trim();
+	const	dom_size = style.getPropertyValue(axis.size).trim();
+
+	const	live = function (value)
+	{
+		return (value !== "" && value !== "auto" ? value : null);
+	};
+
+	const	start = live(dom_start);
+	const	end = live(dom_end);
+	const	size = live(dom_size);
+
+	if (start !== null)
+		css[axis.start] = dom_start;
+	else
+		delete css[axis.start];
+
+	if (end !== null)
+		css[axis.end] = dom_end;
+	else
+		delete css[axis.end];
+
+	if (dom_size === "auto")
+		delete css[axis.size];
+	else if (size !== null)
+		css[axis.size] = dom_size;
+
+	if (!css.auto)
+		css.auto = {};
+
+	css.auto[axis.start] = start === null && end === null;
+}
+
+
+function
 	layout_absorb(object)
 {
 	if (!object.dom || !object.dom.style)
@@ -489,55 +539,21 @@ function
 	if (object.flow)
 		return (false);
 
-	const	zoom = workspace.baked_zoom || 1;
-	const	size_zoom = el_size_scale(object.dom);
 	const	style = object.dom.style;
 
-	const	number = function (value, divisor)
-	{
-		if (!value || String(value).slice(-2) !== "px")
-			return (null);
-
-		return (parseFloat(value) / divisor);
-	};
-
-	const	width = number(style.width, size_zoom);
-	const	height = number(style.height, size_zoom);
-
-	let	left = number(style.left, zoom);
-	let	top = number(style.top, zoom);
-
-	const	parent = object.parent;
-
-	if (left === null && style.right)
-	{
-		const	right = number(style.right, zoom);
-
-		if (right !== null && width !== null)
-			left = (parent ? parent.width : 0) - right - width;
-	}
-
-	if (top === null && style.bottom)
-	{
-		const	bottom = number(style.bottom, zoom);
-
-		if (bottom !== null && height !== null)
-			top = (parent ? parent.height : 0) - bottom - height;
-	}
-
+	const	live = el_local(object.dom);
 	const	edge = el_margins(object.dom);
 
-	if (left !== null)
-		object.x = Math.round(left + edge.left);
+	if (!object.css)
+		object.css = {};
 
-	if (top !== null)
-		object.y = Math.round(top + edge.top);
+	layout_adopt_axis(object.css, LAYOUT_AXES[0], style);
+	layout_adopt_axis(object.css, LAYOUT_AXES[1], style);
 
-	if (width !== null)
-		object.width = Math.max(1, Math.round(width));
-
-	if (height !== null)
-		object.height = Math.max(1, Math.round(height));
+	object.x = live.x + edge.left;
+	object.y = live.y + edge.top;
+	object.width = Math.max(1, live.width);
+	object.height = Math.max(1, live.height);
 
 	layout_commit(object);
 
