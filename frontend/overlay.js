@@ -118,6 +118,14 @@ function
 			overlay_box(node, rect.x, rect.y, rect.width, rect.height, rect.angle);
 		}
 
+	if (!data.editing)
+		for (const flat of data.flats)
+		{
+			const	node = overlay_take("flat", "ov_flat");
+
+			overlay_box(node, flat.x, flat.y, flat.width, flat.height, 0);
+		}
+
 	if (data.margins && !data.editing)
 		for (const band of data.margins)
 		{
@@ -210,6 +218,23 @@ function
 		}
 
 		node.style.transform = "";
+
+		const	ends = guide.axis === "x"
+			? [{x: guide.at, y: guide.from}, {x: guide.at, y: guide.to}]
+			: [{x: guide.from, y: guide.at}, {x: guide.to, y: guide.at}];
+
+		for (const value of (guide.crossings || []))
+			ends.push(guide.axis === "x"
+				? {x: guide.at, y: value}
+				: {x: value, y: guide.at});
+
+		for (const end of ends)
+		{
+			const	cross = overlay_take("guide_cross", "ov_guide_cross");
+
+			cross.style.left = end.x + "px";
+			cross.style.top = end.y + "px";
+		}
 	}
 
 	for (const measure of data.measures)

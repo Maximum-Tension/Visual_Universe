@@ -30,6 +30,10 @@ const	editor = {
 	origin_geometry: null,
 	origin_angle: 0,
 	duplicated: null,
+	clone_sources: null,
+	move_base: null,
+	move_alt: false,
+	last_world: null,
 	marquee: null,
 	guides: [],
 	editing_text: null,
@@ -1013,7 +1017,7 @@ function
 	for (const value of values)
 		for (const candidate of candidates)
 		{
-			const	diff = candidate.at - value;
+			const	diff = candidate.at - value.at;
 
 			if (Math.abs(diff) > threshold)
 				continue ;
@@ -1040,20 +1044,20 @@ function
 		const	mask = entry.mask;
 
 		if (!mask || !mask.x_min)
-			xs.push({at: candidate.x, rect: candidate});
+			xs.push({at: candidate.x, rect: candidate, kind: "min"});
 
-		xs.push({at: candidate.x + candidate.width / 2, rect: candidate});
+		xs.push({at: candidate.x + candidate.width / 2, rect: candidate, kind: "mid"});
 
 		if (!mask || !mask.x_max)
-			xs.push({at: candidate.x + candidate.width, rect: candidate});
+			xs.push({at: candidate.x + candidate.width, rect: candidate, kind: "max"});
 
 		if (!mask || !mask.y_min)
-			ys.push({at: candidate.y, rect: candidate});
+			ys.push({at: candidate.y, rect: candidate, kind: "min"});
 
-		ys.push({at: candidate.y + candidate.height / 2, rect: candidate});
+		ys.push({at: candidate.y + candidate.height / 2, rect: candidate, kind: "mid"});
 
 		if (!mask || !mask.y_max)
-			ys.push({at: candidate.y + candidate.height, rect: candidate});
+			ys.push({at: candidate.y + candidate.height, rect: candidate, kind: "max"});
 	}
 
 	const	guides = [];
@@ -1062,16 +1066,26 @@ function
 	let	dy = 0;
 
 	const	pick_x = !edges
-		? [rect.x, rect.x + rect.width / 2, rect.x + rect.width]
+		? [{at: rect.x, kind: "min"}, {at: rect.x + rect.width / 2, kind: "mid"},
+			{at: rect.x + rect.width, kind: "max"}]
 		: (edges.x === "min"
-			? [rect.x]
-			: (edges.x === "max" ? [rect.x + rect.width] : []));
+			? [{at: rect.x, kind: "min"}]
+			: (edges.x === "max" ? [{at: rect.x + rect.width, kind: "max"}] : []));
 
 	const	pick_y = !edges
-		? [rect.y, rect.y + rect.height / 2, rect.y + rect.height]
+		? [{at: rect.y, kind: "min"}, {at: rect.y + rect.height / 2, kind: "mid"},
+			{at: rect.y + rect.height, kind: "max"}]
 		: (edges.y === "min"
-			? [rect.y]
-			: (edges.y === "max" ? [rect.y + rect.height] : []));
+			? [{at: rect.y, kind: "min"}]
+			: (edges.y === "max" ? [{at: rect.y + rect.height, kind: "max"}] : []));
+
+	const	span = function (a_min, a_max, b_min, b_max)
+	{
+		const	center_a = (a_min + a_max) / 2;
+		const	far_b = center_a <= (b_min + b_max) / 2 ? b_max : b_min;
+
+		return ({from: Math.min(center_a, far_b), to: Math.max(center_a, far_b)});
+	};
 
 	if (!lock_x && pick_x.length)
 	{
@@ -1081,12 +1095,25 @@ function
 		{
 			dx = best.diff;
 
+			const	extent = span(
+				rect.y, rect.y + rect.height,
+				best.rect.y, best.rect.y + best.rect.height);
+
+			const	crossings = [];
+
+			for (const edge of [rect.y, rect.y + rect.height,
+				best.rect.y, best.rect.y + best.rect.height])
+				if (edge > Math.min(extent.from, extent.to) + 0.5 &&
+					edge < Math.max(extent.from, extent.to) - 0.5)
+					crossings.push(edge);
+
 			guides.push({
 				axis: "x",
 				at: best.at,
 				rect: best.rect,
-				from: Math.min(rect.y, best.rect.y),
-				to: Math.max(rect.y + rect.height, best.rect.y + best.rect.height)
+				from: extent.from,
+				to: extent.to,
+				crossings: crossings
 			});
 		}
 	}
@@ -1099,12 +1126,25 @@ function
 		{
 			dy = best.diff;
 
+			const	extent = span(
+				rect.x, rect.x + rect.width,
+				best.rect.x, best.rect.x + best.rect.width);
+
+			const	crossings = [];
+
+			for (const edge of [rect.x, rect.x + rect.width,
+				best.rect.x, best.rect.x + best.rect.width])
+				if (edge > Math.min(extent.from, extent.to) + 0.5 &&
+					edge < Math.max(extent.from, extent.to) - 0.5)
+					crossings.push(edge);
+
 			guides.push({
 				axis: "y",
 				at: best.at,
 				rect: best.rect,
-				from: Math.min(rect.x, best.rect.x),
-				to: Math.max(rect.x + rect.width, best.rect.x + best.rect.width)
+				from: extent.from,
+				to: extent.to,
+				crossings: crossings
 			});
 		}
 	}
@@ -2204,16 +2244,48 @@ function
 }
 
 function
+	editor_needs_flat_highlight(object)
+{
+	if (Math.abs(editor_world_angle(object)) > 0.001)
+		return (true);
+
+	const	corners = object.radius_corners || editor_radius_read(object);
+
+	if (corners)
+		for (const name in corners)
+			if (corners[name] > 0)
+				return (true);
+
+	return (!!object.radius && object.radius > 0);
+}
+
+function
+	editor_measure_target()
+{
+	if (!editor.selection.length)
+		return (null);
+
+	if (editor.mode === "move" && editor.clone_sources &&
+		editor.clone_sources.length)
+		return (editor.clone_sources);
+
+	if (editor.alt && editor.hover &&
+		editor.selection.indexOf(editor.hover) < 0)
+		return ([editor.hover]);
+
+	return (null);
+}
+
+function
 	editor_measures()
 {
-	if (!editor.alt || !editor.hover || !editor.selection.length)
-		return ([]);
+	const	target = editor_measure_target();
 
-	if (editor.selection.indexOf(editor.hover) >= 0)
+	if (!target)
 		return ([]);
 
 	const	a = editor_aabb(editor.selection);
-	const	b = editor_aabb([editor.hover]);
+	const	b = editor_aabb(target);
 
 	const	a2x = a.x + a.width;
 	const	a2y = a.y + a.height;
@@ -2636,6 +2708,29 @@ function
 		});
 	}
 
+	const	flats = [];
+	const	compare_target = editor_measure_target();
+
+	if (compare_target)
+	{
+		const	flat_objects = editor.selection.concat(compare_target);
+
+		for (const object of flat_objects)
+		{
+			if (!editor_needs_flat_highlight(object))
+				continue ;
+
+			const	box = editor_aabb([object]);
+			const	a = workspace_world_to_screen(box.x, box.y);
+			const	b = workspace_world_to_screen(box.x + box.width, box.y + box.height);
+
+			flats.push({
+				x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+				width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y)
+			});
+		}
+	}
+
 	let	screen_frame = null;
 
 	if (frame)
@@ -2677,15 +2772,23 @@ function
 		{
 			const	a = workspace_world_to_screen(guide.at, guide.from);
 			const	b = workspace_world_to_screen(guide.at, guide.to);
+			const	crossings = (guide.crossings || []).map(function (value)
+			{
+				return (workspace_world_to_screen(guide.at, value).y);
+			});
 
-			guides.push({axis: "x", at: a.x, from: a.y, to: b.y});
+			guides.push({axis: "x", at: a.x, from: a.y, to: b.y, crossings: crossings});
 		}
 		else
 		{
 			const	a = workspace_world_to_screen(guide.from, guide.at);
 			const	b = workspace_world_to_screen(guide.to, guide.at);
+			const	crossings = (guide.crossings || []).map(function (value)
+			{
+				return (workspace_world_to_screen(value, guide.at).x);
+			});
 
-			guides.push({axis: "y", at: a.y, from: a.x, to: b.x});
+			guides.push({axis: "y", at: a.y, from: a.x, to: b.x, crossings: crossings});
 		}
 	}
 
@@ -2854,6 +2957,7 @@ function
 	return ({
 		frame: screen_frame,
 		rects: rects,
+		flats: flats,
 		handles: frame ? editor_handle_rects(frame) : [],
 		rotates: frame ? editor_rotate_zones(frame) : [],
 		radii: radii,
@@ -3291,12 +3395,12 @@ function
 			for (const copy of editor.duplicated)
 				workspace_object_detach(copy);
 
-			editor.selection = objects.filter(
-				function (object)
-				{
-					return (editor.duplicated.indexOf(object) < 0);
-				}
-			);
+			editor.selection = editor.clone_sources
+				? editor.clone_sources.slice()
+				: objects.filter(function (object)
+					{
+						return (editor.duplicated.indexOf(object) < 0);
+					});
 		}
 	}
 
@@ -3307,6 +3411,8 @@ function
 
 	editor.pointer_id = null;
 	editor.duplicated = null;
+	editor.clone_sources = null;
+	editor.move_base = null;
 	editor.marquee = null;
 	editor.drop_target = null;
 	editor.guides = [];
@@ -3535,6 +3641,65 @@ function
 
 
 function
+	editor_move_toggle_alt(alt_key)
+{
+	if (editor.mode !== "move" || alt_key === editor.move_alt)
+		return (false);
+
+	if (!alt_key)
+	{
+		const	originals = editor.clone_sources;
+
+		for (const copy of editor.duplicated)
+			workspace_object_detach(copy);
+
+		editor.selection = originals;
+		editor.duplicated = null;
+		editor.clone_sources = null;
+		editor_capture_origin();
+	}
+	else
+	{
+		for (let i = 0; i < editor.selection.length; i++)
+			editor_restore(editor.selection[i], editor.move_base[i]);
+
+		workspace_bake_objects(editor.selection);
+
+		const	sources = editor.selection.slice();
+		const	copies = [];
+
+		for (const object of sources)
+			copies.push(editor_clone(object, object.parent, undefined));
+
+		editor.duplicated = copies;
+		editor.clone_sources = sources;
+		editor.selection = copies;
+		editor_capture_origin();
+	}
+
+	editor.move_alt = alt_key;
+
+	const	dx = Math.round(editor.last_world.x - editor.start_world.x);
+	const	dy = Math.round(editor.last_world.y - editor.start_world.y);
+
+	for (let i = 0; i < editor.selection.length; i++)
+	{
+		const	object = editor.selection[i];
+		const	start = editor.origin_world[i];
+		const	local = editor_to_local(object.parent, start.x + dx, start.y + dy);
+
+		object.x = Math.round(local.x);
+		object.y = Math.round(local.y);
+	}
+
+	editor_commit_selection();
+	workspace_bake_objects(editor.selection);
+	editor_notify();
+
+	return (true);
+}
+
+function
 	editor_pointer_move(event)
 {
 	if (editor.pointer_id === null || event.pointerId !== editor.pointer_id)
@@ -3637,6 +3802,9 @@ function
 	workspace_interact(true);
 
 	const	world = workspace_screen_to_world(event.clientX, event.clientY);
+
+	editor.last_world = world;
+
 	const	dist = Math.abs(event.clientX - editor.start_client_x) +
 		Math.abs(event.clientY - editor.start_client_y);
 
@@ -3755,6 +3923,9 @@ function
 		editor_pin_selection();
 		editor_capture_origin();
 
+		editor.move_base = editor.selection.map(editor_capture);
+		editor.move_alt = event.altKey;
+
 		if (event.altKey)
 		{
 			const	copies = [];
@@ -3763,6 +3934,7 @@ function
 				copies.push(editor_clone(object, object.parent, undefined));
 
 			editor.duplicated = copies;
+			editor.clone_sources = editor.selection.slice();
 			editor.selection = copies;
 			editor_capture_origin();
 		}
@@ -3770,6 +3942,8 @@ function
 
 	if (editor.mode === "move")
 	{
+		editor_move_toggle_alt(event.altKey);
+
 		let	dx = world.x - editor.start_world.x;
 		let	dy = world.y - editor.start_world.y;
 
@@ -4027,6 +4201,8 @@ function
 		if (!before || objects.length !== before.length)
 		{
 			editor.duplicated = null;
+			editor.clone_sources = null;
+			editor.move_base = null;
 			editor.marquee = null;
 			editor.drop_target = null;
 			editor.guides = [];
@@ -4112,6 +4288,8 @@ function
 	editor_hold_cancel();
 	editor.activated = false;
 	editor.duplicated = null;
+	editor.clone_sources = null;
+	editor.move_base = null;
 	editor.marquee = null;
 	editor.drop_target = null;
 	editor.guides = [];
@@ -4526,6 +4704,9 @@ function
 
 	editor.alt = down;
 
+	if (editor_move_toggle_alt(down))
+		return ;
+
 	if (down && editor.mode === "radius")
 	{
 		editor.radius_single = !editor.radius_single;
@@ -4545,6 +4726,8 @@ window.addEventListener("keydown", editor_alt_track);
 window.addEventListener("keyup", editor_alt_track);
 window.addEventListener("blur", function ()
 {
+	editor_move_toggle_alt(false);
+
 	editor.alt = false;
 	editor.ctrl = false;
 	editor.shift = false;
