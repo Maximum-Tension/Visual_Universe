@@ -532,11 +532,49 @@ function
 }
 
 function
+	editor_spatial_ordered(list, wx, wy, pad)
+{
+	const	parent = list.length ? list[0].parent : null;
+
+	const	candidates = spatial_query(
+		parent, wx - pad, wy - pad, wx + pad, wy + pad
+	);
+
+	const	indices = new Map();
+
+	for (let i = 0; i < list.length; i++)
+		indices.set(list[i], i);
+
+	const	found = new Set(candidates);
+
+	for (const object of list)
+		if (!object.spatial_cells && !found.has(object))
+		{
+			candidates.push(object);
+			found.add(object);
+		}
+
+	const	ordered = candidates.filter(function (object)
+	{
+		return (indices.has(object));
+	});
+
+	ordered.sort(function (a, b)
+	{
+		return (indices.get(a) - indices.get(b));
+	});
+
+	return (ordered);
+}
+
+function
 	editor_hit_list(list, wx, wy)
 {
-	for (let i = list.length - 1; i >= 0; i--)
+	const	ordered = editor_spatial_ordered(list, wx, wy, 4);
+
+	for (let i = ordered.length - 1; i >= 0; i--)
 	{
-		const	object = list[i];
+		const	object = ordered[i];
 
 		if (object.locked)
 			continue ;
@@ -576,9 +614,11 @@ function
 
 	const	walk = function (list)
 	{
-		for (let i = list.length - 1; i >= 0; i--)
+		const	ordered = editor_spatial_ordered(list, wx, wy, 4);
+
+		for (let i = ordered.length - 1; i >= 0; i--)
 		{
-			const	object = list[i];
+			const	object = ordered[i];
 			const	inside = editor_inside_object(object, wx, wy);
 
 			if (!inside || object.locked || skip.indexOf(object) >= 0)
@@ -965,7 +1005,7 @@ function
 
 
 function
-	editor_snap_candidates(moving, include_children, edges)
+	editor_snap_candidates(moving, include_children, edges, region)
 {
 	const	scope = editor.selection.length
 		? editor_page_scope(editor.selection[0])
@@ -983,9 +1023,27 @@ function
 	const	list = [];
 	const	root = scope ? scope.children : workspace.objects;
 
+	const	nearby = function (items)
+	{
+		if (!region || !items.length)
+			return (items);
+
+		const	parent = items[0].parent;
+		const	found = spatial_query(
+			parent, region.min_x, region.min_y, region.max_x, region.max_y
+		);
+		const	set = new Set(found);
+
+		for (const object of items)
+			if (!object.spatial_cells)
+				set.add(object);
+
+		return (items.filter(function (object) { return (set.has(object)); }));
+	};
+
 	const	collect = function (items, mask)
 	{
-		for (const object of items)
+		for (const object of nearby(items))
 		{
 			if (skip.indexOf(object) >= 0)
 				continue ;
@@ -1035,7 +1093,10 @@ function
 	editor_snap_rect(rect, moving, lock_x, lock_y, include_children, edges)
 {
 	const	threshold = SETTINGS.snap_distance / workspace.camera.zoom;
-	const	candidates = editor_snap_candidates(moving, include_children, edges);
+	const	region = workspace_visible_bounds(SETTINGS.snap_view_margin);
+	const	candidates = editor_snap_candidates(
+		moving, include_children, edges, region
+	);
 
 	const	xs = [];
 	const	ys = [];

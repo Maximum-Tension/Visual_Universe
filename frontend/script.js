@@ -21,7 +21,9 @@ const	SETTINGS = {
 	snap_distance: 6,
 	drag_threshold: 3,
 	handle_size: 8,
-	edge_grab: 6
+	edge_grab: 6,
+	spatial_cell_size: 256,
+	snap_view_margin: 200
 };
 
 
@@ -396,6 +398,243 @@ function
 }
 
 
+const	SPATIAL = {
+	levels: new Map()
+};
+
+function
+	spatial_key_of(parent)
+{
+	return (parent || SPATIAL);
+}
+
+function
+	spatial_level(parent)
+{
+	const	key = spatial_key_of(parent);
+
+	let	level = SPATIAL.levels.get(key);
+
+	if (!level)
+	{
+		level = {
+			cells: new Map(),
+			cell_size: SETTINGS.spatial_cell_size,
+			size_total: 0,
+			size_count: 0
+		};
+		SPATIAL.levels.set(key, level);
+	}
+
+	return (level);
+}
+
+function
+	spatial_note_size(level, width, height)
+{
+	level.size_total += Math.max(1, Math.max(width, height));
+	level.size_count++;
+
+	if (level.size_count < 32 || level.size_count % 64 !== 0)
+		return ;
+
+	spatial_rebalance(level);
+
+	level.size_total = 0;
+	level.size_count = 0;
+}
+
+function
+	spatial_rebalance(level)
+{
+	let	max_bucket = 0;
+	let	bucket_count = 0;
+
+	for (const bucket of level.cells.values())
+	{
+		bucket_count++;
+
+		if (bucket.length > max_bucket)
+			max_bucket = bucket.length;
+	}
+
+	if (!bucket_count)
+		return ;
+
+	const	target_max = 24;
+	const	average_size = level.size_count
+		? level.size_total / level.size_count
+		: SETTINGS.spatial_cell_size;
+	const	floor = Math.max(16, average_size);
+
+	let	new_size = level.cell_size;
+
+	if (max_bucket > target_max * 2)
+		new_size = Math.max(floor, level.cell_size / 2);
+	else if (max_bucket < target_max / 4 && level.cell_size < SETTINGS.spatial_cell_size)
+		new_size = Math.min(SETTINGS.spatial_cell_size, level.cell_size * 2);
+
+	if (new_size === level.cell_size)
+		return ;
+
+	spatial_relayer(level, new_size);
+}
+
+function
+	spatial_relayer(level, new_size)
+{
+	const	objects = new Set();
+
+	for (const bucket of level.cells.values())
+		for (const object of bucket)
+			objects.add(object);
+
+	level.cells.clear();
+	level.cell_size = new_size;
+
+	for (const object of objects)
+	{
+		const	ids = spatial_cells_for_size(
+			object.spatial_box.min_x, object.spatial_box.min_y,
+			object.spatial_box.max_x, object.spatial_box.max_y,
+			new_size
+		);
+
+		for (const id of ids)
+		{
+			let	bucket = level.cells.get(id);
+
+			if (!bucket)
+			{
+				bucket = [];
+				level.cells.set(id, bucket);
+			}
+
+			bucket.push(object);
+		}
+
+		object.spatial_cells = ids;
+	}
+}
+
+function
+	spatial_cell_id(cx, cy)
+{
+	return (cx + "," + cy);
+}
+
+function
+	spatial_cells_for_size(min_x, min_y, max_x, max_y, size)
+{
+	const	cx0 = Math.floor(min_x / size);
+	const	cy0 = Math.floor(min_y / size);
+	const	cx1 = Math.floor(max_x / size);
+	const	cy1 = Math.floor(max_y / size);
+	const	out = [];
+
+	for (let cy = cy0; cy <= cy1; cy++)
+		for (let cx = cx0; cx <= cx1; cx++)
+			out.push(spatial_cell_id(cx, cy));
+
+	return (out);
+}
+
+function
+	spatial_remove(object)
+{
+	if (!object.spatial_level || !object.spatial_cells)
+		return ;
+
+	const	level = object.spatial_level;
+
+	for (const id of object.spatial_cells)
+	{
+		const	bucket = level.cells.get(id);
+
+		if (!bucket)
+			continue ;
+
+		const	index = bucket.indexOf(object);
+
+		if (index >= 0)
+			bucket.splice(index, 1);
+
+		if (!bucket.length)
+			level.cells.delete(id);
+	}
+
+	object.spatial_level = null;
+	object.spatial_cells = null;
+	object.spatial_box = null;
+}
+
+function
+	spatial_update(object, min_x, min_y, max_x, max_y)
+{
+	spatial_remove(object);
+
+	const	level = spatial_level(object.parent);
+	const	ids = spatial_cells_for_size(
+		min_x, min_y, max_x, max_y, level.cell_size
+	);
+
+	for (const id of ids)
+	{
+		let	bucket = level.cells.get(id);
+
+		if (!bucket)
+		{
+			bucket = [];
+			level.cells.set(id, bucket);
+		}
+
+		bucket.push(object);
+	}
+
+	object.spatial_level = level;
+	object.spatial_cells = ids;
+	object.spatial_box = {
+		min_x: min_x, min_y: min_y, max_x: max_x, max_y: max_y
+	};
+
+	spatial_note_size(level, max_x - min_x, max_y - min_y);
+}
+
+function
+	spatial_query(parent, min_x, min_y, max_x, max_y)
+{
+	const	level = SPATIAL.levels.get(spatial_key_of(parent));
+
+	if (!level)
+		return ([]);
+
+	const	ids = spatial_cells_for_size(
+		min_x, min_y, max_x, max_y, level.cell_size
+	);
+	const	seen = new Set();
+	const	out = [];
+
+	for (const id of ids)
+	{
+		const	bucket = level.cells.get(id);
+
+		if (!bucket)
+			continue ;
+
+		for (const object of bucket)
+		{
+			if (seen.has(object))
+				continue ;
+
+			seen.add(object);
+			out.push(object);
+		}
+	}
+
+	return (out);
+}
+
+
 function
 	workspace_object_attach(object, parent, index)
 {
@@ -403,6 +642,8 @@ function
 
 	if (!host || !object || !object.dom)
 		return (false);
+
+	spatial_remove(object);
 
 	object.parent = parent || null;
 
@@ -462,6 +703,8 @@ function
 	if (!object || (!object.detached && !force))
 		return (false);
 
+	spatial_remove(object);
+
 	for (const child of object.children)
 		workspace_object_release(child, true);
 
@@ -495,6 +738,8 @@ function
 {
 	if (!object || !object.dom)
 		return (-1);
+
+	spatial_remove(object);
 
 	const	list = object.parent ? object.parent.children : workspace.objects;
 	const	index = list.indexOf(object);
@@ -704,6 +949,23 @@ function
 }
 
 function
+	spatial_world_aabb(x, y, width, height, rotation)
+{
+	if (!rotation)
+		return ({min_x: x, min_y: y, max_x: x + width, max_y: y + height});
+
+	const	cx = x + width / 2;
+	const	cy = y + height / 2;
+	const	rad = rotation * Math.PI / 180;
+	const	cos = Math.abs(Math.cos(rad));
+	const	sin = Math.abs(Math.sin(rad));
+	const	hw = (width * cos + height * sin) / 2;
+	const	hh = (width * sin + height * cos) / 2;
+
+	return ({min_x: cx - hw, min_y: cy - hh, max_x: cx + hw, max_y: cy + hh});
+}
+
+function
 	workspace_bake_one(object, index, zoom, world_x, world_y, base_x, base_y)
 {
 	if (!object.dom)
@@ -716,6 +978,12 @@ function
 		const	fx = world_x + object.x;
 		const	fy = world_y + object.y;
 
+		const	box = spatial_world_aabb(
+			fx, fy, object.width, object.height, object.rotation
+		);
+
+		spatial_update(object, box.min_x, box.min_y, box.max_x, box.max_y);
+
 		return ({
 			ax: fx, ay: fy,
 			x0: workspace_snap_bake(fx * zoom),
@@ -725,6 +993,14 @@ function
 
 	const	ax = world_x + object.x;
 	const	ay = world_y + object.y;
+
+	const	spatial_box = spatial_world_aabb(
+		ax, ay, object.width, object.height, object.rotation
+	);
+
+	spatial_update(object,
+		spatial_box.min_x, spatial_box.min_y,
+		spatial_box.max_x, spatial_box.max_y);
 
 	const	x0 = workspace_snap_bake(ax * zoom);
 	const	y0 = workspace_snap_bake(ay * zoom);
@@ -1158,6 +1434,22 @@ function
 			workspace_snap_bake(world_x * baked) * scale,
 		y: workspace_snap(-workspace.camera.y * zoom) +
 			workspace_snap_bake(world_y * baked) * scale
+	});
+}
+
+function
+	workspace_visible_bounds(margin)
+{
+	const	rect = workspace.viewport.getBoundingClientRect();
+	const	a = workspace_screen_to_world(rect.left, rect.top);
+	const	b = workspace_screen_to_world(
+		rect.left + rect.width, rect.top + rect.height
+	);
+	const	pad = (margin || 0) / workspace.camera.zoom;
+
+	return ({
+		min_x: a.x - pad, min_y: a.y - pad,
+		max_x: b.x + pad, max_y: b.y + pad
 	});
 }
 
