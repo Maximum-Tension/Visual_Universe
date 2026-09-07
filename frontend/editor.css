@@ -204,6 +204,11 @@
 	backdrop-filter: none !important;
 }
 
+#viewport.is_interacting #pixels
+{
+	display: none !important;
+}
+
 .ov_margin
 {
 	position: absolute;

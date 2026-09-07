@@ -45,6 +45,11 @@ body
 	position: absolute !important;
 }
 
+#content *:not(.is_editing)
+{
+	contain: layout style paint;
+}
+
 #content
 {
 	        position: absolute;
@@ -75,6 +80,14 @@ body
 	    background: #ffffff;
 	   will-change: transform;
 	pointer-events: none;
+}
+
+.obj_page_placeholder
+{
+	    border: none;
+	   contain: paint;
+	 overflow: hidden;
+	background: #ffffff;
 }
 
 #workspace p,

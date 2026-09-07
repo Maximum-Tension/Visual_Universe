@@ -57,7 +57,8 @@ const	workspace = {
 	space: false,
 	space_held: false,
 	next_id: 1,
-	objects: []
+	objects: [],
+	batch_fragments: null
 };
 
 
@@ -357,6 +358,10 @@ function
 	{
 		node = document.createElement("img");
 	}
+	else if (object.type === "svg")
+	{
+		node = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	}
 	else if (object.type === "video")
 	{
 		node = document.createElement("video");
@@ -636,6 +641,24 @@ function
 
 
 function
+	workspace_batch_start()
+{
+	workspace.batch_fragments = new Map();
+}
+
+function
+	workspace_batch_flush()
+{
+	if (!workspace.batch_fragments)
+		return ;
+
+	for (const entry of workspace.batch_fragments)
+		entry[0].appendChild(entry[1]);
+
+	workspace.batch_fragments = null;
+}
+
+function
 	workspace_object_attach(object, parent, index)
 {
 	const	host = workspace_host_of(parent);
@@ -669,9 +692,25 @@ function
 		const	after = list[index + 1];
 
 		if (after && after.dom && after.dom.parentNode === host)
+		{
 			host.insertBefore(object.dom, after.dom);
+		}
+		else if (workspace.batch_fragments && host.ownerDocument === document)
+		{
+			let	fragment = workspace.batch_fragments.get(host);
+
+			if (!fragment)
+			{
+				fragment = document.createDocumentFragment();
+				workspace.batch_fragments.set(host, fragment);
+			}
+
+			fragment.appendChild(object.dom);
+		}
 		else
+		{
 			host.appendChild(object.dom);
+		}
 	}
 
 	workspace.painting = true;
@@ -1007,7 +1046,14 @@ function
 	const	x1 = workspace_snap_bake((ax + object.width)  * zoom);
 	const	y1 = workspace_snap_bake((ay + object.height) * zoom);
 
-	const	edge = el_margins(object.dom);
+	if (!object.margin_cached || object.margin_cache_key !== object.css)
+	{
+		object.margin_cache = el_margins(object.dom);
+		object.margin_cache_key = object.css;
+		object.margin_cached = true;
+	}
+
+	const	edge = object.margin_cache;
 	const	css = object.css || {};
 	const	style = object.dom.style;
 

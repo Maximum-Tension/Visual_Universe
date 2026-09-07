@@ -202,10 +202,14 @@ function
 
 	while (node && node !== root)
 	{
-		x += node.offsetLeft;
-		y += node.offsetTop;
+		const	box = el_offset_box(node);
 
-		node = node.offsetParent;
+		x += box.left;
+		y += box.top;
+
+		node = typeof node.offsetParent !== "undefined" && node.offsetParent
+			? node.offsetParent
+			: node.parentElement;
 	}
 
 	if (element.ownerDocument !== document)
@@ -223,12 +227,13 @@ function
 
 	const	scale = el_scale(element);
 	const	size = el_size_scale(element);
+	const	own = el_offset_box(element);
 
 	return ({
 		x: x / scale,
 		y: y / scale,
-		width: element.offsetWidth / size,
-		height: element.offsetHeight / size
+		width: own.width / size,
+		height: own.height / size
 	});
 }
 
@@ -246,6 +251,37 @@ function
 }
 
 function
+	el_offset_box(element)
+{
+	if (typeof element.offsetWidth === "number")
+		return ({
+			left: element.offsetLeft,
+			top: element.offsetTop,
+			width: element.offsetWidth,
+			height: element.offsetHeight
+		});
+
+	const	rect = element.getBoundingClientRect();
+	const	parent = element.parentElement;
+	const	base = parent
+		? parent.getBoundingClientRect()
+		: {left: 0, top: 0};
+
+	const	in_main_doc = element.ownerDocument === document;
+	const	correction = in_main_doc && typeof workspace !== "undefined" &&
+		workspace.camera && workspace.baked_zoom
+		? workspace.camera.zoom / workspace.baked_zoom
+		: 1;
+
+	return ({
+		left: (rect.left - base.left) / correction,
+		top: (rect.top - base.top) / correction,
+		width: rect.width / correction,
+		height: rect.height / correction
+	});
+}
+
+function
 	el_local(element)
 {
 	if (!element || !element.ownerDocument)
@@ -253,12 +289,13 @@ function
 
 	const	scale = el_scale(element);
 	const	size = el_size_scale(element);
+	const	box = el_offset_box(element);
 
 	return ({
-		x: element.offsetLeft / scale,
-		y: element.offsetTop / scale,
-		width: element.offsetWidth / size,
-		height: element.offsetHeight / size
+		x: box.left / scale,
+		y: box.top / scale,
+		width: box.width / size,
+		height: box.height / size
 	});
 }
 

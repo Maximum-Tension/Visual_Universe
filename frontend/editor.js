@@ -532,12 +532,40 @@ function
 }
 
 function
+	editor_nearest_page(object)
+{
+	let	node = object;
+
+	while (node)
+	{
+		if (node.type === "page")
+			return (node);
+
+		node = node.parent;
+	}
+
+	return (null);
+}
+
+function
 	editor_spatial_ordered(list, wx, wy, pad)
 {
 	const	parent = list.length ? list[0].parent : null;
+	const	page = parent ? editor_nearest_page(parent) : null;
+
+	let	qx = wx;
+	let	qy = wy;
+
+	if (page)
+	{
+		const	local = editor_to_local(page, wx, wy);
+
+		qx = local.x;
+		qy = local.y;
+	}
 
 	const	candidates = spatial_query(
-		parent, wx - pad, wy - pad, wx + pad, wy + pad
+		parent, qx - pad, qy - pad, qx + pad, qy + pad
 	);
 
 	const	indices = new Map();
@@ -648,7 +676,7 @@ function
 
 	const	visit = function (node)
 	{
-		if (node.type === "page")
+		if (node.type === "page" && !node.clone_pending)
 		{
 			let	scroll = {x: 0, y: 0};
 
@@ -1252,14 +1280,144 @@ function
 	return ({dx: dx, dy: dy});
 }
 
+const	PAGE_CLONE_QUEUE = {
+	items: [],
+	running: false,
+	frame_budget_ms: 6
+};
+
+function
+	editor_defer_page_clone(object, twin)
+{
+	twin.clone_pending = true;
+	twin.is_twin = true;
+
+	PAGE_CLONE_QUEUE.items.push({source: object, twin: twin});
+
+	editor_page_clone_worker_start();
+}
+
+function
+	editor_page_clone_worker_start()
+{
+	if (PAGE_CLONE_QUEUE.running)
+		return ;
+
+	PAGE_CLONE_QUEUE.running = true;
+
+	requestAnimationFrame(editor_page_clone_worker_step);
+}
+
+function
+	editor_page_clone_worker_step()
+{
+	const	deadline = (typeof performance !== "undefined" ? performance.now() : Date.now())
+		+ PAGE_CLONE_QUEUE.frame_budget_ms;
+
+	while (PAGE_CLONE_QUEUE.items.length)
+	{
+		const	now = typeof performance !== "undefined" ? performance.now() : Date.now();
+
+		if (now >= deadline)
+			break ;
+
+		const	entry = PAGE_CLONE_QUEUE.items.shift();
+
+		editor_page_clone_complete(entry.source, entry.twin);
+	}
+
+	if (PAGE_CLONE_QUEUE.items.length)
+	{
+		requestAnimationFrame(editor_page_clone_worker_step);
+		return ;
+	}
+
+	PAGE_CLONE_QUEUE.running = false;
+}
+
+function
+	editor_page_clone_complete(object, twin)
+{
+	if (twin.detached || !twin.dom || !twin.dom.parentNode)
+		return ;
+
+	const	placeholder = twin.dom;
+	const	real_node = twin.src
+		? document.createElement("iframe")
+		: object.dom.cloneNode(true);
+
+	if (twin.src)
+		real_node.setAttribute("src", twin.src);
+
+	placeholder.parentNode.replaceChild(real_node, placeholder);
+
+	twin.dom = real_node;
+	real_node.__obj = twin;
+
+	if (twin.watcher)
+	{
+		twin.watcher.disconnect();
+		twin.watcher = null;
+	}
+
+	if (typeof layout_watch === "function")
+		layout_watch(twin);
+
+	if (!twin.src)
+	{
+		const	twin_host = typeof workspace_page_host === "function"
+			? workspace_page_host(twin)
+			: null;
+
+		const	source_host = typeof workspace_page_host === "function"
+			? workspace_page_host(object)
+			: null;
+
+		if (twin_host && source_host)
+		{
+			for (const source_child of source_host.children)
+				twin_host.appendChild(source_child.cloneNode(true));
+
+			twin.written = true;
+		}
+
+		twin.children = [];
+		editor_clone_page_children(object.children, twin_host, twin);
+	}
+
+	workspace_bake_subtree(twin);
+
+	twin.clone_pending = false;
+
+	if (typeof editor_notify === "function")
+		editor_notify();
+}
+
 function
 	editor_clone(object, parent, index)
 {
 	if (!object.dom || !object.dom.cloneNode)
 		return (null);
 
+	if (object.type === "page")
+	{
+		const	placeholder = editor_page_placeholder(object);
+
+		return (editor_clone_node(object, placeholder, parent, index));
+	}
+
 	return (editor_clone_node(object, object.dom.cloneNode(true),
 		parent, index));
+}
+
+function
+	editor_page_placeholder(object)
+{
+	const	node = document.createElement("div");
+
+	node.className = "obj_page_placeholder";
+
+	return (node);
 }
 
 function
@@ -1288,22 +1446,31 @@ function
 	if (!twin)
 		return (null);
 
+	twin.is_twin = true;
+
 	if (object.css)
 		twin.css = Object.assign({}, object.css);
 
 	if (object.type === "page")
 	{
-		if (object.src)
-			node.setAttribute("src", object.src);
-		else if (object.html !== undefined && object.html !== null &&
-			typeof import_set_html === "function")
-			import_set_html(twin, object.html, object.base);
+		twin.src = object.src;
+		twin.live = object.live;
+		twin.html = object.html;
+		twin.base = object.base;
+		twin.children = [];
+
+		editor_defer_page_clone(object, twin);
+
+		return (twin);
 	}
 
 	const	sources = object.dom.children;
 
 	for (const child of object.children)
 	{
+		if (child === twin)
+			continue ;
+
 		const	at = Array.prototype.indexOf.call(sources, child.dom);
 		const	twin_node = at >= 0 ? node.children[at] : null;
 
@@ -1312,6 +1479,112 @@ function
 		else
 			editor_clone(child, twin, undefined);
 	}
+
+	return (twin);
+}
+
+function
+	editor_clone_page_children(sources, host, parent)
+{
+	const	nodes = host ? Array.prototype.slice.call(host.children) : [];
+	const	out = [];
+	let	node_index = 0;
+
+	for (let i = 0; i < sources.length; i++)
+	{
+		const	source = sources[i];
+
+		if (source === parent)
+		{
+			const	stray = nodes[node_index];
+
+			node_index++;
+
+			if (stray && stray.parentNode === host)
+				host.removeChild(stray);
+
+			continue ;
+		}
+
+		const	node = nodes[node_index];
+
+		node_index++;
+
+		if (!node)
+			continue ;
+
+		const	twin = editor_rebind_clone(source, node, parent);
+
+		if (twin)
+			out.push(twin);
+	}
+
+	parent.children = out;
+}
+
+function
+	editor_rebind_clone(source, node, parent)
+{
+	const	props = {
+		x: source.x, y: source.y,
+		width: source.width, height: source.height,
+		rotation: source.rotation,
+		color: source.color, src: source.src,
+		font_size: source.font_size, radius: source.radius,
+		flow: source.flow,
+		imported: source.imported,
+		live: source.live,
+		html: source.html,
+		base: source.base,
+		radius_corners: source.radius_corners
+			? Object.assign({}, source.radius_corners)
+			: null
+	};
+
+	const	twin = workspace_object_wrap(node, source.type, props, parent, undefined);
+
+	if (!twin)
+		return (null);
+
+	if (source.css)
+		twin.css = Object.assign({}, source.css);
+
+	if (source.type === "page")
+	{
+		if (source.src)
+		{
+			return (twin);
+		}
+
+		twin.html = source.html;
+		twin.base = source.base;
+		twin.children = [];
+
+		editor_defer_page_clone(source, twin);
+
+		return (twin);
+	}
+
+	const	child_nodes = source.dom.children;
+	const	out = [];
+
+	for (const child of source.children)
+	{
+		if (child === twin)
+			continue ;
+
+		const	at = Array.prototype.indexOf.call(child_nodes, child.dom);
+		const	child_node = at >= 0 ? node.children[at] : null;
+
+		const	child_twin = child_node
+			? editor_rebind_clone(child, child_node, twin)
+			: editor_clone(child, twin, undefined);
+
+		if (child_twin)
+			out.push(child_twin);
+	}
+
+	twin.children = out;
 
 	return (twin);
 }
@@ -1470,6 +1743,8 @@ function
 
 	const	copies = [];
 
+	workspace_batch_start();
+
 	for (const object of editor.selection)
 	{
 		const	copy = editor_clone(object, object.parent, undefined);
@@ -1479,6 +1754,8 @@ function
 
 		copies.push(copy);
 	}
+
+	workspace_batch_flush();
 
 	const	records = [];
 
@@ -3731,8 +4008,12 @@ function
 		const	sources = editor.selection.slice();
 		const	copies = [];
 
+		workspace_batch_start();
+
 		for (const object of sources)
 			copies.push(editor_clone(object, object.parent, undefined));
+
+		workspace_batch_flush();
 
 		editor.duplicated = copies;
 		editor.clone_sources = sources;
@@ -4019,8 +4300,12 @@ function
 		{
 			const	copies = [];
 
+			workspace_batch_start();
+
 			for (const object of editor.selection)
 				copies.push(editor_clone(object, object.parent, undefined));
+
+			workspace_batch_flush();
 
 			editor.duplicated = copies;
 			editor.clone_sources = editor.selection.slice();
@@ -4047,8 +4332,12 @@ function
 		dx = Math.round(dx);
 		dy = Math.round(dy);
 
+		const	exclude = editor.clone_sources
+			? editor.selection.concat(editor.clone_sources)
+			: editor.selection;
+
 		const	container = editor_container_at(
-			world.x, world.y, editor.selection
+			world.x, world.y, exclude
 		);
 
 		const	place = function (extra_x, extra_y)
@@ -4590,15 +4879,33 @@ function
 	}
 }
 
-const	MEDIA_USABLE = ["video", "audio", "page", "pdf"];
+const	MEDIA_USABLE = ["video", "audio", "page", "pdf", "svg"];
 
 const	MEDIA_SIZE = {
 	image: {width: 200, height: 200},
 	video: {width: 320, height: 180},
 	audio: {width: 320, height: 54},
 	pdf: {width: 480, height: 620},
-	page: {width: 1280, height: 800}
+	page: {width: 1280, height: 800},
+	svg: {width: 200, height: 200}
 };
+
+function
+	editor_svg_of(text)
+{
+	if (!text)
+		return (null);
+
+	const	trimmed = String(text).trim();
+
+	if (!/^(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(trimmed))
+		return (null);
+
+	if (!/<\/svg\s*>\s*$/i.test(trimmed))
+		return (null);
+
+	return (trimmed);
+}
 
 function
 	editor_url_of(text)
@@ -4607,6 +4914,9 @@ function
 		return (null);
 
 	const	trimmed = String(text).trim();
+
+	if (/^file:\/\//i.test(trimmed))
+		return (trimmed);
 
 	if (/\s/.test(trimmed))
 		return (null);
@@ -4863,6 +5173,86 @@ function
 }
 
 function
+	editor_svg_natural_size(source)
+{
+	const	width = parseFloat(source.getAttribute("width"));
+	const	height = parseFloat(source.getAttribute("height"));
+
+	if (width > 0 && height > 0)
+		return ({width: width, height: height});
+
+	const	view_box = source.getAttribute("viewBox") ||
+		source.getAttribute("viewbox");
+
+	if (view_box)
+	{
+		const	parts = view_box.trim().split(/[\s,]+/).map(parseFloat);
+
+		if (parts.length === 4 && parts[2] > 0 && parts[3] > 0)
+			return ({width: parts[2], height: parts[3]});
+	}
+
+	const	size = MEDIA_SIZE.svg;
+
+	return ({width: size.width, height: size.height});
+}
+
+function
+	editor_place_svg(markup)
+{
+	let	source = null;
+
+	try
+	{
+		const	parsed = new DOMParser().parseFromString(markup, "image/svg+xml");
+
+		source = parsed.documentElement;
+
+		if (!source || source.nodeName !== "svg" ||
+			source.getElementsByTagName("parsererror").length)
+			return (null);
+	}
+	catch (error)
+	{
+		return (null);
+	}
+
+	const	natural = editor_svg_natural_size(source);
+
+	const	object = editor_place_centred(
+		"svg", {}, natural.width, natural.height
+	);
+
+	const	node = object.dom;
+
+	for (const attr of Array.prototype.slice.call(source.attributes))
+	{
+		if (attr.name === "width" || attr.name === "height")
+			continue ;
+
+		node.setAttribute(attr.name, attr.value);
+	}
+
+	if (!node.getAttribute("viewBox"))
+		node.setAttribute(
+			"viewBox", "0 0 " + natural.width + " " + natural.height
+		);
+
+	while (source.firstChild)
+		node.appendChild(source.firstChild);
+
+	node.setAttribute("width", "100%");
+	node.setAttribute("height", "100%");
+	node.setAttribute("preserveAspectRatio", "none");
+
+	workspace_bake();
+	editor_select([object], false);
+
+	return (object);
+}
+
+
+function
 	editor_place_centred(type, props, width, height)
 {
 	const	world = editor_view_center();
@@ -4918,6 +5308,17 @@ function
 	}
 
 	const	plain = data.getData ? data.getData("text/plain") : "";
+	const	svg = editor_svg_of(plain);
+
+	if (svg)
+	{
+		event.preventDefault();
+
+		editor_place_svg(svg);
+
+		return ;
+	}
+
 	const	link = editor_url_of(plain);
 
 	if (link && !editor.shift)
