@@ -1680,6 +1680,58 @@ function
 
 
 function
+	workspace_available_objects()
+{
+	const	bounds = workspace_visible_bounds(0);
+	const	out = [];
+
+	const	collect = function (list, region)
+	{
+		const	parent = list.length ? list[0].parent : null;
+		const	candidates = typeof spatial_query === "function"
+			? spatial_query(
+				parent, region.min_x, region.min_y,
+				region.max_x, region.max_y
+			)
+			: list;
+
+		for (const object of candidates)
+		{
+			if (list.indexOf(object) < 0)
+				continue ;
+
+			const	box = object.spatial_box;
+
+			if (!box)
+				continue ;
+
+			if (box.max_x < region.min_x || box.min_x > region.max_x ||
+				box.max_y < region.min_y || box.min_y > region.max_y)
+				continue ;
+
+			out.push(object);
+
+			if (!object.children || !object.children.length)
+				continue ;
+
+			if (object.type === "page")
+				collect(object.children, {
+					min_x: region.min_x - box.min_x,
+					min_y: region.min_y - box.min_y,
+					max_x: region.max_x - box.min_x,
+					max_y: region.max_y - box.min_y
+				});
+			else
+				collect(object.children, region);
+		}
+	};
+
+	collect(workspace.objects, bounds);
+
+	return (out);
+}
+
+function
 	workspace_update()
 {
 	const	zoom = workspace.camera.zoom;
@@ -1697,6 +1749,16 @@ function
 		"translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
 
 	workspace_pixels_update(zoom, tx, ty);
+
+	if (typeof available_objects !== "undefined")
+	{
+		const	found = workspace_available_objects();
+
+		available_objects.length = 0;
+
+		for (const object of found)
+			available_objects.push(object);
+	}
 
 	if (typeof editor_notify === "function")
 		editor_notify();

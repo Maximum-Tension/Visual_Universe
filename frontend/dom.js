@@ -261,6 +261,17 @@ function
 			height: element.offsetHeight
 		});
 
+	const	view = element.ownerDocument.defaultView;
+	const	computed = view ? view.getComputedStyle(element) : null;
+
+	const	width = computed ? parseFloat(computed.width) : NaN;
+	const	height = computed ? parseFloat(computed.height) : NaN;
+	const	left = computed ? parseFloat(computed.left) : NaN;
+	const	top = computed ? parseFloat(computed.top) : NaN;
+
+	if (!isNaN(width) && !isNaN(height) && !isNaN(left) && !isNaN(top))
+		return ({left: left, top: top, width: width, height: height});
+
 	const	rect = element.getBoundingClientRect();
 	const	parent = element.parentElement;
 	const	base = parent

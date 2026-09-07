@@ -44,6 +44,28 @@ const	editor = {
 	listeners: []
 };
 
+function
+	editor_sync_focus()
+{
+	const	doms = editor.selection
+		.map(function (object) { return (object.dom || null); })
+		.filter(function (dom) { return (dom !== null); });
+
+	const	next = doms.length === 0 ? null :
+		doms.length === 1 ? doms[0] : doms;
+
+	const	same = next === focus_object ||
+		(Array.isArray(next) && Array.isArray(focus_object) &&
+			next.length === focus_object.length &&
+			next.every(function (dom, i) { return (dom === focus_object[i]); }));
+
+	if (same)
+		return ;
+
+	focus_object = next;
+	on_object_focused();
+}
+
 const	HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 const	HANDLE_PINS = ["nw", "ne", "se", "sw"];
 const	HANDLE_CURSOR = {
@@ -1625,6 +1647,7 @@ function
 			if (editor.selection.indexOf(object) < 0)
 				editor.selection.push(object);
 
+	editor_sync_focus();
 	editor_notify();
 }
 
@@ -2383,6 +2406,18 @@ function
 }
 
 function
+	editor_sync_media_focus()
+{
+	const	next = editor.media && editor.media.dom ? editor.media.dom : null;
+
+	if (next === media_focused_object)
+		return ;
+
+	media_focused_object = next;
+	on_object_media_focused();
+}
+
+function
 	editor_media_start(object)
 {
 	if (!object || MEDIA_USABLE.indexOf(object.type) < 0)
@@ -2405,6 +2440,7 @@ function
 	editor_media_wheel_bind(object);
 	editor_media_keys_bind(object);
 
+	editor_sync_media_focus();
 	editor_notify();
 
 	return (true);
@@ -3852,6 +3888,7 @@ function
 			return ;
 
 		editor_media_end();
+		editor_sync_media_focus();
 	}
 
 	event.preventDefault();
@@ -3941,6 +3978,7 @@ function
 			editor.mode = "press";
 			editor_capture_origin();
 			editor_hold_start(editor.start_world);
+			editor_sync_focus();
 			editor_notify();
 			return ;
 		}
@@ -3957,6 +3995,7 @@ function
 			x: editor.start_world.x, y: editor.start_world.y, width: 0, height: 0
 		};
 
+		editor_sync_focus();
 		editor_notify();
 		return ;
 	}
@@ -3976,6 +4015,7 @@ function
 	editor.mode = "press";
 	editor_capture_origin();
 	editor_hold_start(editor.start_world);
+	editor_sync_focus();
 	editor_notify();
 }
 
@@ -4700,6 +4740,7 @@ function
 	}
 
 	workspace_space_sync();
+	editor_sync_focus();
 	editor_notify();
 }
 
@@ -4808,6 +4849,7 @@ function
 		if (editor.media)
 		{
 			editor_media_end();
+			editor_sync_media_focus();
 			return ;
 		}
 

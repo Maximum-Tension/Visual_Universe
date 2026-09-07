@@ -8,7 +8,7 @@
 # +.....................++.....................+ #   :!:: :!:!1:!:!::1:::!!!:  #
 # : C - Maximum Tension :: Create - 2013/11/04 : #   ::!::!!1001010!:!11!!::   #
 # :---------------------::---------------------: #   :!1!!11000000000011!!:    #
-# : License - MIT       :: Update - 2026/07/30 : #    ::::!!!1!!1!!!1!!!::     #
+# : License - MIT       :: Update - 2026/09/02 : #    ::::!!!1!!1!!!1!!!::     #
 # +.....................++.....................+ #       ::::!::!:::!::::      #
 \******************************************************************************/
 
@@ -99,10 +99,7 @@ if (typeof(window.Promise) !== "function")
 										{
 											try
 											{
-												if (
-													typeof(ON_REJECTED) ===
-													"function"
-												)
+												if (typeof(ON_REJECTED) === "function")
 													RESULT(ON_REJECTED(EVENT));
 												else
 													REJECT(EVENT);
@@ -252,32 +249,13 @@ if (typeof(JSON) === "undefined")
 	}
 }
 
-/**
- * ```js
- * [boolean] IS_NULL([*] VALUE);
- * [boolean] IS_EMPTY([*] VALUE);
- * [boolean] IS_ARRAY([*] VALUE);
- * [boolean] IS_OBJECT([*] VALUE);
- *  [object] CLONE([object] SOURCE);
- *  [object] MERGE([object] TARGET, [object] SOURCE);
- *    [void] ITERATE([object|array] OBJECT, [function] FUNCTION);
- *    [void] ASYNC_ITERATE([object|array] OBJECT, [function] FUNCTION);
- *  [string] TEMPLATE([string] TEMPLATE_STRING, [object] DATA);
- * ```
- */
 var	JS =
 {
 	/**
-	 * ```js
-	 * [boolean] JS.IS_NULL([*] VALUE);
-	 * ```
-	 * CHECKS IF VARIABLE IS UNDEFINED OR NULL
+	 * Checks if a value is `null` or `undefined`.
 	 *
-	 * **VALUE** - SEND ANY VARIABLE TYPE
-	 *
-	 * ----
-	 *
-	 * **return** - `true` IF VALUE/VARIABLE IS NULL OR UNDEFINED.
+	 * @param {*} VALUE - The value to check.
+	 * @returns {boolean} `true` if the value is `null` or `undefined`, otherwise `false`.
 	 */
 	IS_NULL: function(VALUE)
 	{
@@ -285,16 +263,10 @@ var	JS =
 	},
 
 	/**
-	 * ```js
-	 * [boolean] JS.IS_EMPTY([*] VALUE);
-	 * ```
-	 * CHECKS IF VARIABLE IS UNDEFINED, NULL, OR EMPTY
+	 * Checks if a value is fully empty in any type.
 	 *
-	 * **VALUE** - SEND ANY VARIABLE TYPE
-	 *
-	 * ----
-	 *
-	 * **return** - `true` IF VALUE/VARIABLE IS EMPTY.
+	 * @param {*} VALUE - The value to check.
+	 * @returns {boolean} `true` if the value is empty.
 	 */
 	IS_EMPTY: function(VALUE)
 	{
@@ -329,16 +301,10 @@ var	JS =
 	},
 
 	/**
-	 * ```js
-	 * [boolean] JS.IS_ARRAY([*] VALUE);
-	 * ```
-	 * CHECKS IF VARIABLE IS AN ARRAY
+	 * Checks if a value is an array type.
 	 *
-	 * **VALUE** - SEND ANY VARIABLE TYPE
-	 *
-	 * ----
-	 *
-	 * **return** - `true` IF VALUE/VARIABLE IS AN ARRAY.
+	 * @param {*} VALUE - The value to check.
+	 * @returns {boolean} `true` if the value is an array.
 	 */
 	IS_ARRAY: function(VALUE)
 	{
@@ -349,16 +315,10 @@ var	JS =
 	},
 
 	/**
-	 * ```js
-	 * [boolean] JS.IS_OBJECT([*] VALUE);
-	 * ```
-	 * CHECKS IF VARIABLE IS AN OBJECT
+	 * Checks if a value is an object type.
 	 *
-	 * **VALUE** - SEND ANY VARIABLE TYPE
-	 *
-	 * ----
-	 *
-	 * **return** - `true` IF VALUE/VARIABLE IS AN OBJECT.
+	 * @param {*} VALUE - The value to check.
+	 * @returns {boolean} `true` if the value is an object.
 	 */
 	IS_OBJECT: function(VALUE)
 	{
@@ -369,16 +329,10 @@ var	JS =
 	},
 
 	/**
-	 * ```js
-	 * [object] JS.CLONE([object] SOURCE);
-	 * ```
-	 * CLONES A TABLE, ARRAY OR AN OBJECT
+	 * Clones your object.
 	 *
-	 * **SOURCE** - THE OBJECT THAT WANT TO BE COPIED
-	 *
-	 * ----
-	 *
-	 * **return** - THE COPY OF THE OBJECT
+	 * @param {object} SOURCE - The object to clone
+	 * @returns {object} clone of the given object
 	 */
 	CLONE: function(SOURCE)
 	{
@@ -405,18 +359,11 @@ var	JS =
 	},
 
 	/**
-	 * ```js
-	 * [object] JS.MERGE([object] TARGET, [object] SOURCE);
-	 * ```
-	 * COMBINES THE SOURCE OBJECT WITH TARGET AND RETURNS THE TARGET
+	 * Combines your TARGET with SOURCE.
 	 *
-	 * **TARGET** - TARGET OBJECT
-	 * 
-	 * **SOURCE** - SOURCE OBJECT
-	 *
-	 * ----
-	 *
-	 * **return** - THE COPY OF THE OBJECT (TARGET)
+	 * @param {object} TARGET - The target object
+	 * @param {object} SOURCE - The source object to merge with TARGET
+	 * @returns {object} TARGET but combined with SOURCE.
 	 */
 	MERGE: function(TARGET, SOURCE)
 	{
@@ -439,15 +386,10 @@ var	JS =
 	},
 
 	/**
-	 * ```js
-	 * [void] JS.ITERATE([object|array] OBJECT, [function] FUNCTION);
-	 * ```
-	 * ITERATES EVERY VARIABLE INSIDE A FUNCTION
+	 * Iterates every variable inside a function.
 	 *
-	 * **OBJECT** - OBJECT OR ARRAY TO ITERATE IN FUNCTION
-	 * 
-	 * **FUNCTION** - FUNCTION TO RUN EVERY ITERATION (VALUE, VARIABLE|INDEX)
-	 *
+	 * @param {object|*[]} OBJECT - The object or array to iterate in function
+	 * @param {function(*, string|number): void} FUNCTION - The function to run every iteration (value, variable|index)
 	 */
 	ITERATE: function(OBJECT, FUNCTION)
 	{
@@ -478,17 +420,11 @@ var	JS =
 		}
 	},
 
-
 	/**
-	 * ```js
-	 * [void] JS.ASYNC_ITERATE([object|array] OBJECT, [function] FUNCTION);
-	 * ```
-	 * ITERATES EVERY VARIABLE INSIDE A FUNCTION
+	 * Iterates every variable inside a function
 	 *
-	 * **OBJECT** - OBJECT OR ARRAY TO ITERATE IN FUNCTION
-	 * 
-	 * **FUNCTION** - FUNCTION TO RUN EVERY ITERATION (VALUE, VARIABLE|INDEX)
-	 *
+	 * @param {object|Array} OBJECT - The object or array to iterate in function
+	 * @param {function(*, string|number): Promise<void>} FUNCTION - The function to run every iteration (value, variable|index)
 	 */
 	ASYNC_ITERATE: function(OBJECT, FUNCTION)
 	{
@@ -520,18 +456,11 @@ var	JS =
 	},
 
 	/**
-	 * ```js
-	 * [string] JS.TEMPLATE([string] TEMPLATE_STRING, [object] DATA);
-	 * ```
-	 * INTERPOLATE THE STRING INTO VARIABLES
+	 * Interpolate the string into variables
 	 *
-	 * **TEMPLATE_STRING** - STRING TO INTERPOLATE
-	 * 
-	 * **DATA** - LIST OF THE VARIABLES THAT SHOULD BE INTERPOLATED TO STRING
-	 *
-	 * ----
-	 *
-	 * **return** - THE INTERPOLATED STRING
+	 * @param {string} TEMPLATE_STRING - The string to interpolate
+	 * @param {object} DATA - The list of the variables that should be interpolated to string
+	 * @return {string} The interpolated string
 	 */
 	TEMPLATE: function(TEMPLATE_STRING, DATA)
 	{
@@ -552,10 +481,7 @@ var	JS =
 
 			var	STEP = PATH.shift();
 
-			if (
-				typeof(VALUE) !== "undefined" &&
-				typeof(OBJECT[STEP]) === "undefined"
-			)
+			if (typeof(VALUE) !== "undefined" && typeof(OBJECT[STEP]) === "undefined")
 				OBJECT[STEP] = {};
 
 			return (SET_PATH(OBJECT[STEP], PATH, VALUE));
@@ -580,29 +506,12 @@ var	JS =
 	}
 };
 
-/**
- * ```js
- *   [void] TITLE([string] NAME);
- *   [void] FAVICON([string] URL);
- * [object] POPUP([string] URL, [object|undefined]ATTRIBUTES);
- *   [void] REFRESH([object|undefined] WINDOW);
- *   [void] CLOSE([object|undefined] WINDOW);
- *
- *   [void] URL.GO([string] URL);
- *   [void] URL.NEW([string] URL);
- * [string] URL.GET([void]);
- *   [void] URL.SET([string] NEW_URL);
- * ```
- */
 var	WINDOW =
 {
 	/**
-	 * ```js
-	 * [void] WINDOW.TITLE([string] NAME);
-	 * ```
-	 * CHANGES THE TITLE
+	 * Changes the title
 	 *
-	 * **NAME** - PAGE OR URL TO REDIRECT
+	 * @param {string} NAME - The name of title
 	 */
 	TITLE: function(NAME)
 	{
@@ -610,12 +519,9 @@ var	WINDOW =
 	},
 
 	/**
-	 * ```js
-	 * [void] WINDOW.FAVICON([string] URL);
-	 * ```
-	 * CHANGES THE ICON OF THE PAGE
+	 * Changes the icon of the page
 	 *
-	 * **URL** - URL OF THE NEW FAVICON TO SET
+	 * @param {string} URL - URL of the new favicon to set
 	 */
 	FAVICON: function(URL)
 	{
@@ -644,26 +550,56 @@ var	WINDOW =
 	},
 
 	/**
-	 * ```js
-	 * [object] WINDOW.POPUP([string] URL, [object|undefined]ATTRIBUTES);
-	 * ```
-	 * CREATE A POPUP
+	 * Options for configuring a popup window.
 	 *
-	 * **URL** - THE NEW URL OF THE PAGE THE POPUP GOING TO OPEN
-	 * 
-	 * **ATTRIBUTES** - CUSTOMIZE THE POPUP
-	 * 
-	 * - **WIDTH** — POPUP WINDOW WIDTH IN PIXELS (DEFAULT: 600)
-	 * - **HEIGHT** — POPUP WINDOW HEIGHT IN PIXELS (DEFAULT: 800)
-	 * - **LEFT** — HORIZONTAL POSITION OF THE POPUP (DEFAULT: CENTER)
-	 * - **TOP** — VERTICAL POSITION OF THE POPUP (DEFAULT: CENTER)
-	 * - **TOOLBAR** — SHOW BROWSER TOOLBAR (`"YES"` / `"NO"`)
-	 * - **LOCATION** — SHOW ADDRESS BAR (`"YES"` / `"NO"`)
-	 * - **STATUS** — SHOW STATUS BAR (`"YES"` / `"NO"`)
-	 * - **MENUBAR** — SHOW BROWSER MENU BAR (`"YES"` / `"NO"`)
-	 * - **SCROLLBARS** — ALLOW SCROLLBARS (`"YES"` / `"NO"`)
-	 * - **RESIZABLE** — ALLOW RESIZING THE POPUP (`"YES"` / `"NO"`)
-	 * - **ONCLOSE** — CALLBACK FUNCTION EXECUTED WHEN POPUP IS MANUALLY CLOSED
+	 * @typedef {Object} PopupOptions
+	 *
+	 * @property {number} [WIDTH=600]
+	 *     Popup window width in pixels.
+	 *
+	 * @property {number} [HEIGHT=800]
+	 *     Popup window height in pixels.
+	 *
+	 * @property {number} [LEFT]
+	 *     Horizontal position of the popup.
+	 *     If omitted, the popup is centered horizontally.
+	 *
+	 * @property {number} [TOP]
+	 *     Vertical position of the popup.
+	 *     If omitted, the popup is centered vertically.
+	 *
+	 * @property {"yes"|"no"} [TOOLBAR]
+	 *     Whether to show the browser toolbar.
+	 *
+	 * @property {"yes"|"no"} [LOCATION]
+	 *     Whether to show the browser address bar.
+	 *
+	 * @property {"yes"|"no"} [STATUS]
+	 *     Whether to show the browser status bar.
+	 *
+	 * @property {"yes"|"no"} [MENUBAR]
+	 *     Whether to show the browser menu bar.
+	 *
+	 * @property {"yes"|"no"} [SCROLLBARS]
+	 *     Whether to allow scrollbars.
+	 *
+	 * @property {"yes"|"no"} [RESIZABLE]
+	 *     Whether to allow the popup to be resized.
+	 *
+	 * @property {function(): void} [ONCLOSE]
+	 *     Callback function executed when the popup is manually closed.
+	 */
+	/**
+	 * Open a popup window.
+	 *
+	 * @param {string} URL
+	 *     The URL of the page the popup should open.
+	 *
+	 * @param {PopupOptions} [OPTIONS]
+	 *     Options for customizing the popup window.
+	 *
+	 * @returns {object}
+	 *     A reference to the popup window.
 	 */
 	POPUP: function(URL, OPTIONS)
 	{
@@ -730,10 +666,9 @@ var	WINDOW =
 	},
 
 	/**
-	 * ```js
-	 * [void] WINDOW.REFRESH([object|undefined] WINDOW);
-	 * ```
-	 * REFRESH THE PAGE
+	 * Refresh the page
+	 *
+	 * @param {object|undefined} WINDOW - The page/popup
 	 */
 	REFRESH: function(WINDOW)
 	{
@@ -742,10 +677,9 @@ var	WINDOW =
 	},
 
 	/**
-	 * ```js
-	 * [void] WINDOW.CLOSE([object|undefined] WINDOW);
-	 * ```
-	 * CLOSES THE PAGE
+	 * Close the page
+	 *
+	 * @param {object|undefined} WINDOW - The page/popup
 	 */
 	CLOSE: function(WINDOW)
 	{
@@ -754,24 +688,12 @@ var	WINDOW =
 		WINDOW.location.href = "about:blank";
 	},
 
-	/**
-	 * ```js
-	 *   [void] GO([string] URL);
-	 *   [void] NEW([string] URL);
-	 * [string] GET([void]);
-	 *   [void] SET([string] NEW_URL);
-	 * ```
-	 * MANAGE THE URL BAR OF THE PAGE
-	 */
 	URL:
 	{
 		/**
-		 * ```js
-		 * [void] WINDOW.URL.GO([string] URL);
-		 * ```
-		 * REDIRECTS TO WANTED URL
+		 * Redirects to wanted URL
 		 *
-		 * **URL** - PAGE OR URL TO REDIRECT
+		 * @param {string} URL - Page or URL to redirect
 		 */
 		GO: function(URL)
 		{
@@ -779,12 +701,9 @@ var	WINDOW =
 		},
 
 		/**
-		 * ```js
-		 * [void] WINDOW.URL.NEW([string] URL);
-		 * ```
-		 * OPENS A NEW TAB AND REDIRECTS IT TO WANTED URL
+		 * Opens an URL in new tab
 		 *
-		 * **URL** - PAGE OR URL TO REDIRECT
+		 * @param {string} URL - Page or URL to open
 		 */
 		NEW: function(URL)
 		{
@@ -792,10 +711,9 @@ var	WINDOW =
 		},
 
 		/**
-		 * ```js
-		 * [string] WINDOW.URL.GET([void]);
-		 * ```
-		 * GET THE PAGE URL
+		 * Get the page URL
+		 *
+		 * @return {string} The current URL
 		 */
 		GET: function()
 		{
@@ -803,12 +721,9 @@ var	WINDOW =
 		},
 
 		/**
-		 * ```js
-		 * [void] WINDOW.URL.SET([string] NEW_URL);
-		 * ```
-		 * SET THE PAGE URL WITHOUT REDIRECTING
+		 * Set the page URL without redirecting
 		 *
-		 * **NEW_URL** - THE NEW URL OF THE PAGE
+		 * @param {string} NEW_URL - The new URL of the page
 		 */
 		SET: function(NEW_URL)
 		{
@@ -817,53 +732,12 @@ var	WINDOW =
 	}
 };
 
-/**
- * ```js
- *            [void] START([function] CALLBACK);
- *             [DOM] CREATE.ELEMENT([string] TAGNAME);
- *             [DOM] CREATE.STRING([string] HTML_STRING);
- *            [void] REMOVE([DOM] ELEMENT);
- *            [void] REPLACE([DOM] OLD_NODE, [DOM] NEW_NODE);
- *      [Array<DOM>] CHILDS([DOM] DOM_OBJECT);
- *        [DOM|null] PARENT([DOM] DOM_OBJECT);
- *
- *            [void] CLASS.ADD([DOM] ELEMENT, [string] CLASSNAME);
- *         [boolean] CLASS.CHECK([DOM] ELEMENT, [string] CLASSNAME);
- *            [void] CLASS.REMOVE([DOM] ELEMENT, [string] CLASSNAME);
- *
- *            [void] ATTRIBUTE.SET(
- *                   	[DOM] ELEMENT,
- *                   	[string] VARIABLE,
- *                   	[string] VALUE
- *                   );
- *          [string] ATTRIBUTE.GET([DOM] ELEMENT, [string] VARIABLE);
- *            [void] ATTRIBUTE.DELETE([DOM] ELEMENT, [string] VARIABLE);
- *
- *      [Array<DOM>] GET.ROOMMATES([DOM] ELEMENT);
- *        [DOM|null] GET.ID([string] ID_STRING);
- * [DOMS|Array<DOM>] GET.CLASS([string] CLASSNAME);
- * [DOMS|Array<DOM>] GET.ELEMENTS([string]TAGNAME);
- *            [DOMS] GET.NAME([string] TAGNAME);
- *            [DOMS] GET.ALL([string] HTML_STRING);
- *      [Array<DOM>] GET.ATTRIBUTE(
- *                   	[string] ATTR_NAME,
- *                   	[string|undefined] ATTR_VALUE
- *                   );
- *      [Array<DOM>] GET.CHILDS([DOM] DOM_OBJECT);
- *        [DOM|null] GET.PARENT([DOM] DOM_OBJECT);
- *
- *            [void] LOAD_SVGS([void]);
- * ```
- */
 var	DOM =
 {
 	/**
-	 * ```js
-	 * [void] DOM.START([function] CALLBACK);
-	 * ```
-	 * EXECUTES FUNCTION WHEN DOCUMENT IS READY
+	 * Executes a function when document is ready
 	 *
-	 * **CALLBACK** - FUNCTION TO RUN WHEN DOM IS LOADED
+	 * @param {function} CALLBACK - Function to run when DOM is loaded
 	 */
 	START: function(CALLBACK)
 	{
@@ -884,20 +758,13 @@ var	DOM =
 			window.onload = CALLBACK;
 	},
 
-	/**
-	 * ```js
-	 * [DOM] ELEMENT([string] TAGNAME);
-	 * [DOM] STRING([string] HTML_STRING);
-	 * ```
-	 * HELPERS TO CREATE ELEMENTS FROM TAG OR STRING
-	 */
 	CREATE:
 	{
 		/**
-		 * ```js
-		 * [DOM] DOM.CREATE.ELEMENT([string] TAGNAME);
-		 * ```
-		 * CREATES ELEMENT BY TAG NAME
+		 * Creates an element by tag name
+		 *
+		 * @param {string} TAGNAME - The new element's tag name
+		 * @return {HTMLElement} The new element
 		 */
 		ELEMENT: function(TAGNAME)
 		{
@@ -905,10 +772,10 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [DOM] DOM.CREATE.STRING([string] HTML_STRING);
-		 * ```
-		 * CREATES ELEMENT FROM RAW HTML STRING
+		 * Creates an element from raw HTML string
+		 *
+		 * @param {string} HTML_STRING - The string to interpolate
+		 * @return {HTMLElement} The interpolated string
 		 */
 		STRING: function(HTML_STRING)
 		{
@@ -920,10 +787,9 @@ var	DOM =
 	},
 
 	/**
-	 * ```js
-	 * [void] REMOVE([DOM] ELEMENT);
-	 * ```
-	 * REMOVES THE ELEMENT
+	 * Removes an element
+	 *
+	 * @param {HTMLElement} ELEMENT - The element to remove
 	 */
 	REMOVE: function(ELEMENT)
 	{
@@ -937,10 +803,10 @@ var	DOM =
 	},
 
 	/**
-	 * ```js
-	 * [void] DOM.REPLACE([DOM] OLD_NODE, [DOM] NEW_NODE);
-	 * ```
-	 * REPLACES OLD DOM NODE WITH NEW ONE
+	 * Replaces old DOM Node with new one
+	 *
+	 * @param {HTMLElement} OLD_NODE - Element to replace
+	 * @param {HTMLElement} NEW_NODE - Element to repalce with
 	 */
 	REPLACE: function(OLD_NODE, NEW_NODE)
 	{
@@ -948,25 +814,13 @@ var	DOM =
 			OLD_NODE.parentNode.replaceChild(NEW_NODE, OLD_NODE);
 	},
 
-	/**
-	 * ```js
-	 *    [void] ADD([DOM] ELEMENT, [string] CLASSNAME);
-	 * [boolean] CHECK([DOM] ELEMENT, [string] CLASSNAME);
-	 *    [void] REMOVE([DOM] ELEMENT, [string] CLASSNAME);
-	 * ```
-	 * CLASS HELPERS FOR DOM ELEMENTS
-	 */
 	CLASS:
 	{
 		/**
-		 * ```js
-		 * [void] DOM.CLASS.ADD([DOM] ELEMENT, [string] CLASSNAME);
-		 * ```
-		 * ADDS A CSS CLASS TO THE ELEMENT IF IT DOESN'T EXIST
+		 * Adds a new class to the target element if it doesn't exist
 		 *
-		 * **ELEMENT** - TARGET DOM ELEMENT
-		 * 
-		 * **CLASSNAME** - NAME OF THE CLASS TO ADD
+		 * @param {HTMLElement} ELEMENT - Target DOM Element
+		 * @param {string} CLASSNAME - Name of the class to add
 		 */
 		ADD: function(ELEMENT, CLASSNAME)
 		{
@@ -988,18 +842,11 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [boolean] DOM.CLASS.CHECK([DOM] ELEMENT, [string] CLASSNAME);
-		 * ```
-		 * CHECKS IF THE ELEMENT HAS A SPECIFIC CSS CLASS
+		 * Check if the target element has a specific class name
 		 *
-		 * **ELEMENT** - TARGET DOM ELEMENT
-		 * 
-		 * **CLASSNAME** - NAME OF THE CLASS TO CHECK
-		 *
-		 * ----
-		 *
-		 * **return** - `true` IF ELEMENT HAS CLASS, `false` OTHERWISE
+		 * @param {HTMLElement} ELEMENT - Target DOM Element
+		 * @param {string} CLASSNAME - Name of the class to check from target element
+		 * @return {boolean} Returns true if element has the checked class name
 		 */
 		CHECK: function(ELEMENT, CLASSNAME)
 		{
@@ -1017,14 +864,10 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [void] DOM.CLASS.REMOVE([DOM] ELEMENT, [string] CLASSNAME);
-		 * ```
-		 * REMOVES A CSS CLASS FROM THE ELEMENT
+		 * Removes a class from the target element
 		 *
-		 * **ELEMENT** - TARGET DOM ELEMENT
-		 * 
-		 * **CLASSNAME** - NAME OF THE CLASS TO REMOVE
+		 * @param {HTMLElement} ELEMENT - The target element
+		 * @param {string} CLASSNAME - Name of the class to remove from the target element
 		 */
 		REMOVE: function(ELEMENT, CLASSNAME)
 		{
@@ -1043,36 +886,20 @@ var	DOM =
 		}
 	},
 
-
-	/**
-	 * ```js
-	 *   [void] SET([DOM] ELEMENT, [string] VARIABLE, [string|undefined] VALUE);
-	 * [string] GET([DOM] ELEMENT, [string] VARIABLE);
-	 * ```
-	 * ATTRIBUTE SETTINGS
-	 */
 	ATTRIBUTE:
 	{
 		/**
-		 * ```js
-		 * [void] DOM.ATTRIBUTE.SET(
-		 *        	[DOM] ELEMENT,
-		 *        	[string] VARIABLE,
-		 *        	[string|undefined] VALUE
-		 *        );
-		 * ```
-		 * SETS AN ATTRIBUTE INSIDE A DOM ELEMENT
+		 * Sets an attribute inside the target element
 		 *
-		 * **ELEMENT** - TARGET ELEMENT
-		 * **VARIABLE** - TARGET ATTRIBUTE VARIABLE
-		 * **VALUE** - VALUE TO SET INSIDE ATTRIBUTE
-		 *
+		 * @param {HTMLElement} ELEMENT - Target element
+		 * @param {string} VARIABLE - Attribute name to set over target element
+		 * @param {string|undefined} VALUE - Value to give on target attribute
 		 */
 		SET: function(ELEMENT, VARIABLE, VALUE)
 		{
 			if (typeof(ELEMENT.setAttribute) === "function")
 				ELEMENT.setAttribute(VARIABLE, VALUE);
-			else // IE8< FALLBACK
+			else /* IE8< FALLBACK */
 			{
 				ELEMENT.outerHTML = ELEMENT.outerHTML.replace(
 					new RegExp(
@@ -1089,17 +916,11 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [string] DOM.ATTRIBUTE.GET([DOM] ELEMENT, [string] VARIABLE);
-		 * ```
-		 * GETS AN ATTRIBUTE FROM A DOM ELEMENT
+		 * Read the value of an attribute from the target element
 		 *
-		 * **ELEMENT** - TARGET ELEMENT
-		 * **VARIABLE** - TARGET ATTRIBUTE VARIABLE
-		 *
-		 * ----
-		 *
-		 * **return** - VALUE OF ATTRIBUTE
+		 * @param {HTMLElement} ELEMENT - Target element
+		 * @param {string} VARIABLE - Target attribute
+		 * @return {string} Value of the attribute
 		 */
 		GET: function(ELEMENT, VARIABLE)
 		{
@@ -1129,23 +950,16 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [void] DOM.ATTRIBUTE.DELETE(
-		 *        	[DOM] ELEMENT,
-		 *        	[string] VARIABLE
-		 *        );
-		 * ```
-		 * DELETES AN ATTRIBUTE INSIDE A DOM ELEMENT
+		 * Deletes an attribute from the target element
 		 *
-		 * **ELEMENT** - TARGET ELEMENT
-		 * **VARIABLE** - TARGET ATTRIBUTE VARIABLE
-		 *
+		 * @param {HTMLElement} ELEMENT - Target element
+		 * @param {string} VARIABLE - Target attribute name
 		 */
 		DELETE: function(ELEMENT, VARIABLE)
 		{
 			if (typeof(ELEMENT.removeAttribute) === "function")
 				ELEMENT.removeAttribute(VARIABLE);
-			else // IE8< FALLBACK
+			else /* IE8< FALLBACK */
 			{
 				ELEMENT.outerHTML = ELEMENT.outerHTML.replace(
 					new RegExp(
@@ -1160,37 +974,13 @@ var	DOM =
 		}
 	},
 
-	/**
-	 * ```js
-	 *      [Array<DOM>] ROOMMATES([DOM] ELEMENT);
-	 *        [DOM|null] ID([string] ID_STRING);
-	 * [DOMS|Array<DOM>] CLASS([string] CLASSNAME);
-	 *            [DOMS] NAME([string] TAGNAME);
-	 *            [DOMS] ALL([string] HTML_STRING);
-	 *      [Array<DOM>] ATTRIBUTE(
-	 * 	[string] ATTR_NAME,
-	 * 	[string|undefined] ATTR_VALUE
-	 * );
-	 *      [Array<DOM>] CHILDS([DOM] DOM_OBJECT);
-	 *        [DOM|null] PARENT([DOM] DOM_OBJECT);
-	 * ```
-	 * GETTERS FOR DOM ELEMENTS
-	 */
 	GET:
 	{
 		/**
-		 * ```js
-		 * [DOM|null] DOM.GET.ID([string] ID_STRING);
-		 * [DOM|null] DOM.GET.ID([DOM]DOM, [string] ID_STRING);
-		 * ```
-		 * GETS ALL ELEMENTS THAT SHARE THE SAME PARENT EXCLUDING THE ELEMENT
-		 * ITSELF
+		 * Gets all the elements next to target element
 		 *
-		 * **ELEMENT** - TARGET ELEMENT
-		 *
-		 * ----
-		 *
-		 * **return** - ARRAY OF SIBLING ELEMENTS
+		 * @param {HTMLElement} ELEMENT - Target element
+		 * @return {HTMLElement[]} Array of siblings
 		 */
 		ROOMMATES: function(ELEMENT)
 		{
@@ -1213,17 +1003,11 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [DOM|null] DOM.GET.ID([string] ID_STRING);
-		 * [DOM|null] DOM.GET.ID([DOM]DOM, [string] ID_STRING);
-		 * ```
-		 * GET ELEMENT BY ID
+		 * Get element by ID
 		 *
-		 * **ID_STRING** - THE ID OF THE ELEMENT
-		 *
-		 * ----
-		 *
-		 * **return** - ELEMENT IF FOUND, OTHERWISE `null`
+		 * @param {string|HTMLElement} ARG_1 - Parent element or just id name
+		 * @param {undefined|string} ARG_2 - if first argument is parent element, then id name
+		 * @return {HTMLElement|null} Found element
 		 */
 		ID: function(ARG_1, ARG_2)
 		{
@@ -1245,17 +1029,11 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [DOMS|Array<DOM>] DOM.GET.CLASS([string]CLASSNAME);
-		 * [DOMS|Array<DOM>] DOM.GET.CLASS([DOM]DOM, [string]CLASSNAME);
-		 * ```
-		 * GET ELEMENTS BY CLASS NAME
+		 * Get elements by class name
 		 *
-		 * **CLASSNAME** - THE CLASS NAME TO SEARCH
-		 *
-		 * ----
-		 *
-		 * **return** - COLLECTION OR ARRAY OF ELEMENTS
+		 * @param {string|HTMLElement} ARG_1 - Parent element or just class name
+		 * @param {undefined|string} ARG_2 - if first argument is parent element, then class name
+		 * @return {HTMLElement[]} Collection of array elements
 		 */
 		CLASS: function(ARG_1, ARG_2)
 		{
@@ -1280,28 +1058,24 @@ var	DOM =
 			var	OUT = [];
 
 			for (var INDEX = 0; INDEX < ALL.length; INDEX++)
+			{
 				if (
 					(new RegExp("(^|\\s)" + CLASSNAME + "(\\s|$)")).test(
 						ALL[INDEX].className
 					)
 				)
 					OUT.push(ALL[INDEX]);
+			}
 
 			return (OUT);
 		},
 
 		/**
-		 * ```js
-		 * [DOMS|Array<DOM>] DOM.GET.ELEMENTS([string]TAGNAME);
-		 * [DOMS|Array<DOM>] DOM.GET.ELEMENTS([DOM]DOM, [string]TAGNAME);
-		 * ```
-		 * GET ELEMENTS BY TAG NAME
+		 * Get element by tag name
 		 *
-		 * **TAGNAME** - THE TAG NAME TO SEARCH
-		 *
-		 * ----
-		 *
-		 * **return** - COLLECTION OR ARRAY OF ELEMENTS
+		 * @param {string|HTMLElement} ARG_1 - Parent element or just tag name
+		 * @param {undefined|string} ARG_2 - if first argument is parent element, then tag name
+		 * @return {HTMLElement[]} Collection of array elements
 		 */
 		ELEMENTS: function(ARG_1, ARG_2)
 		{
@@ -1310,7 +1084,7 @@ var	DOM =
 
 			if (
 				ARG_1 &&
-				(// ELEMENT_NODE"""""\  || DOCUMENT_NODE""""\
+				(/* ELEMENT_NODE"""""\  || DOCUMENT_NODE""""\ */
 					ARG_1.nodeType == 1 || ARG_1.nodeType == 9
 				)
 			)
@@ -1328,49 +1102,20 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [DOMS] DOM.GET.NAME([string] TAGNAME);
-		 * [DOMS] DOM.GET.NAME([DOM]DOM, [string] TAGNAME);
-		 * ```
-		 * GET ELEMENTS BY TAG NAME
+		 * Get element by tag name
 		 *
-		 * **TAGNAME** - TAG NAME TO SEARCH
-		 *
-		 * ----
-		 *
-		 * **return** - COLLECTION OF ELEMENTS
+		 * @param {string|HTMLElement} ARG_1 - Parent element or just tag name
+		 * @param {undefined|string} ARG_2 - if first argument is parent element, then tag name
+		 * @return {HTMLElement[]} Collection of array elements
 		 */
-		NAME: function(ARG_1, ARG_2)
-		{
-			var	DOM_OBJECT = undefined;
-			var	TAGNAME = undefined;
-
-			if (ARG_1 instanceof Element || ARG_1 instanceof Document)
-			{
-				DOM_OBJECT = ARG_1;
-				TAGNAME = ARG_2;
-			}
-			else
-			{
-				DOM_OBJECT = document;
-				TAGNAME = ARG_1;
-			}
-
-			return (DOM_OBJECT.getElementsByTagName(TAGNAME));
-		},
+		NAME: function(ARG_1, ARG_2){return (this.ELEMENTS(ARG_1, ARG_2));},
 
 		/**
-		 * ```js
-		 * [DOMS] DOM.GET.ALL([string] HTML_STRING);
-		 * [DOMS] DOM.GET.ALL([DOM]DOM, [string] HTML_STRING);
-		 * ```
-		 * GET ELEMENTS BY TAG NAME
+		 * Get elements
 		 *
-		 * **HTML_STRING** - TAG NAME TO SEARCH
-		 *
-		 * ----
-		 *
-		 * **return** - COLLECTION OF ELEMENTS
+		 * @param {string|HTMLElement} ARG_1 - Parent element or just any
+		 * @param {undefined|string} ARG_2 - if first argument is parent element, then any
+		 * @return {HTMLElement[]} Collection of array elements
 		 */
 		ALL: function(ARG_1, ARG_2)
 		{
@@ -1395,21 +1140,11 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [Array<DOM>] DOM.GET.ATTRIBUTE(
-		 * 	[string] ATTR_NAME,
-		 * 	[string|undefined] ATTR_VALUE
-		 * );
-		 * ```
-		 * GET ELEMENTS BY ATTRIBUTE AND OPTIONAL VALUE
+		 * Get elements by attribute name and value
 		 *
-		 * **ATTR_NAME** - ATTRIBUTE NAME
-		 * 
-		 * **ATTR_VALUE** - OPTIONAL ATTRIBUTE VALUE TO MATCH
-		 *
-		 * ----
-		 *
-		 * **return** - ARRAY OF ELEMENTS MATCHING ATTRIBUTE
+		 * @param {string} ATTR_NAME - Attribute name
+		 * @param {string|undefined} ATTR_VALUE - Optional attribute value to match
+		 * @return {HTMLElement[]} Collection of array elements
 		 */
 		ATTRIBUTE: function(ATTR_NAME, ATTR_VALUE)
 		{
@@ -1434,16 +1169,10 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [Array<DOM>] DOM.GET.CHILDS([DOM] DOM_OBJECT);
-		 * ```
-		 * GETS ONLY CHILD ELEMENT NODES
+		 * Gets the childs of the element
 		 *
-		 * **DOM_OBJECT** - TARGET ELEMENT
-		 *
-		 * ----
-		 *
-		 * **return** - ARRAY OF CHILD ELEMENTS
+		 * @param {HTMLElement} NODE - Target element
+		 * @return {HTMLElement[]} Childs of the target element
 		 */
 		CHILDS: function(NODE)
 		{
@@ -1457,16 +1186,10 @@ var	DOM =
 		},
 
 		/**
-		 * ```js
-		 * [DOM|null] DOM.GET.PARENT([DOM] DOM_OBJECT);
-		 * ```
-		 * GETS PARENT NODE OF ELEMENT
+		 * Get the parent of target element
 		 *
-		 * **DOM_OBJECT** - TARGET ELEMENT
-		 *
-		 * ----
-		 *
-		 * **return** - PARENT ELEMENT OR `null`
+		 * @param {HTMLElement} NODE - Target element
+		 * @return {HTMLElement} Parent of target element
 		 */
 		PARENT: function(NODE)
 		{
@@ -1476,50 +1199,23 @@ var	DOM =
 
 
 	/**
-	 * ```js
-	 * [Array<DOM>] DOM.CHILDS([DOM] DOM_OBJECT);
-	 * ```
-	 * GETS ONLY CHILD ELEMENT NODES
+	 * Gets the childs of the element
 	 *
-	 * **DOM_OBJECT** - TARGET ELEMENT
-	 *
-	 * ----
-	 *
-	 * **return** - ARRAY OF CHILD ELEMENTS
+	 * @param {HTMLElement} NODE - Target element
+	 * @return {HTMLElement[]} Childs of the target element
 	 */
-	CHILDS: function(NODE)
-	{
-		var	OUT = [];
-
-		for (var INDEX = 0; INDEX < NODE.childNodes.length; INDEX++)
-			if (NODE.childNodes[INDEX].nodeType === 1)
-				OUT.push(NODE.childNodes[INDEX]);
-
-		return (OUT);
-	},
+	CHILDS: function(NODE) {return (this.GET.CHILDS(NODE));},
 
 	/**
-	 * ```js
-	 * [DOM|null] DOM.PARENT([DOM] DOM_OBJECT);
-	 * ```
-	 * GETS PARENT NODE OF ELEMENT
+	 * Get the parent of target element
 	 *
-	 * **DOM_OBJECT** - TARGET ELEMENT
-	 *
-	 * ----
-	 *
-	 * **return** - PARENT ELEMENT OR `null`
+	 * @param {HTMLElement} NODE - Target element
+	 * @return {HTMLElement} Parent of target element
 	 */
-	PARENT: function(NODE)
-	{
-		return (NODE.parentNode);
-	},
+	PARENT: function(NODE) {return (this.GET.PARENT(NODE));},
 
 	/**
-	 * ```js
-	 * [void] DOM.LOAD_SVGS([void]);
-	 * ```
-	 * LOADS INLINE SVGS FROM `src` ATTRIBUTE INTO THE DOM
+	 * Inlines all the sources of <svg src=""></svg> 
 	 */
 	LOAD_SVGS: function()
 	{
@@ -1577,26 +1273,13 @@ var	DOM =
 	}
 };
 
-/**
- * ```js
- * [string|undefined] GET([string] URL);
- *           [object] POST([string] URL, [object|undefined] BODY);
- *    [string|object] DATA([string] URL, [object|FormData|Blob] DATA);
- * ```
- */
 var	AJAX =
 {
 	/**
-	 * ```js
-	 * [<string|undefined>] AJAX.GET([string] URL);
-	 * ```
-	 * MAKES A SIMPLE HTTP GET REQUEST
+	 * Makes a HTTP GET request
 	 *
-	 * **URL** - THE REQUEST URL
-	 *
-	 * ----
-	 *
-	 * **return** - RETURNS RESPONSE TEXT OR `undefined` IF FAILED
+	 * @param {string} URL - The request URL
+	 * @return {string|undefined} Return response text or undefined if failed
 	 */
 	GET: function(URL)
 	{
@@ -1642,21 +1325,11 @@ var	AJAX =
 	},
 
 	/**
-	 * ```js
-	 * [object|string] AJAX.POST(
-	 * 	[string] URL,
-	 * 	[object|undefined] BODY
-	 * );
-	 * ```
-	 * MAKES AN HTTP POST REQUEST WITH JSON BODY
+	 * Makes an HTTP POST request with arguments
 	 *
-	 * **URL** - THE REQUEST URL
-	 * 
-	 * **BODY** - JSON OBJECT TO SEND (OPTIONAL)
-	 *
-	 * ----
-	 *
-	 * **return** - RETURNS PARSED RESPONSE
+	 * @param {HTMLElement} URL - The request URL
+	 * @param {object|undefined} DATA - JSON object to send (optional)
+	 * @return {object|string} Returns the response
 	 */
 	POST: function(URL, DATA)
 	{
@@ -1724,21 +1397,11 @@ var	AJAX =
 	},
 
 	/**
-	 * ```js
-	 * [string|object] AJAX.DATA(
-	 * 	[string] URL,
-	 * 	[object|FormData|Blob] DATA
-	 * );
-	 * ```
-	 * MAKES A POST REQUEST WITH ANY TYPE OF DATA
+	 * Makes a POST request with any type of data
 	 *
-	 * **URL** - TARGET ENDPOINT
-	 * 
-	 * **DATA** - DATA OBJECT, JSON, `FormData` OR `Blob`
-	 *
-	 * ----
-	 *
-	 * **return** - RETURNS RESPONSE TEXT OR OBJECT
+	 * @param {HTMLElement} URL - Target endpoint
+	 * @param {object|FormData|Blob} DATA - Data object, JSON, FormData or Blob
+	 * @return {HTMLElement} Returns response text or object
 	 */
 	DATA: function(URL, DATA)
 	{
@@ -1818,13 +1481,6 @@ var	AJAX =
 	}
 };
 
-/**
- * ```js
- * [WebSocket] OPEN([string] PATH);
- *      [void] WAIT([WebSocket] SOCKET);
- *    [number] CHECK([WebSocket] SOCKET);
- * ```
- */
 var	WS =
 {
 	OPENED:
@@ -1836,23 +1492,14 @@ var	WS =
 		(window.MSWebSocket && window.MSWebSocket.CLOSED) || 3,
 
 	/**
-	 * ```js
-	 * [WebSocket] WS.OPEN([string] PATH);
-	 * ```
-	 * CREATES NEW WEBSOCKET CONNECTION USING CURRENT HOST
+	 * Creates a new WebSocket connection (You can pass with and without host)
 	 *
-	 * **PATH** - SOCKET PATH (WITHOUT HOST)
-	 *
-	 * ----
-	 *
-	 * **return** - A `WebSocket` INSTANCE
+	 * @param {string} PATH - Socket path
+	 * @return {HTMLElement} WebSocket instance
 	 */
 	OPEN: function(PATH)
 	{
-		var	WS_CONSTRUCTOR = (
-			window.WebSocket ||
-			window.MSWebSocket
-		);
+		var	WS_CONSTRUCTOR = (window.WebSocket || window.MSWebSocket);
 		var	HOSTNAME = location.hostname;
 		var	SCHEME = "wss://";
 
@@ -1866,13 +1513,10 @@ var	WS =
 	},
 
 	/**
-	 * ```js
-	 * [void] WS.WAIT([WebSocket] SOCKET);
-	 * ```
-	 * WAITS UNTIL SOCKET CONNECTION OPENS
+	 * Waits until socket connection opens
 	 *
-	 * **SOCKET** - WEBSOCKET INSTANCE TO WAIT FOR
-	 *
+	 * @param {WebSocket} SOCKET - WebSocket instance to wait for
+	 * @return {boolean} Returns true if the connection is successfull
 	 */
 	WAIT: function(SOCKET)
 	{
@@ -1895,22 +1539,10 @@ var	WS =
 	},
 
 	/**
-	 * ```js
-	 * [number] WS.CHECK([WebSocket] SOCKET);
-	 * ```
-	 * CHECKS IF A WEBSOCKET IS CURRENTLY OPEN AND WORKING
+	 * Checks the target WebSocket status
 	 *
-	 * **SOCKET** - A `WebSocket` OBJECT TO CHECK
-	 *
-	 * ----
-	 *
-	 * **return** - RETURNS THE STATUS OF THE WEB SOCKET
-	 *
-	 * - **0** - STILL CONNECTING
-	 * - **1** - CONNECTED
-	 * - **2** - CLOSING
-	 * - **3** - CLOSED
-	 * - **4** - SOCKET DOESN'T EXIST
+	 * @param {WebSocket} SOCKET - WebSocket instance to check
+	 * @return {number} Returns true if the connection is successfull
 	 */
 	CHECK: function(SOCKET)
 	{
@@ -1921,24 +1553,13 @@ var	WS =
 	}
 };
 
-/**
- * ```js
- *    [void] SET([string] KEY, [any] VALUE);
- *     [any] GET([string] KEY);
- *    [void] REMOVE([string] KEY);
- * [boolean] CHECK([string] KEY);
- * ```
- */
 var	LOCAL_STORAGE =
 {
 	/**
-	 * ```js
-	 * [void] SET([string] KEY, [any] VALUE);
-	 * ```
-	 * SET A LOCAL STORAGE
+	 * Set local storage
 	 *
-	 * **KEY** - LOCAL STORAGE NAME
-	 * **VALUE** - THE VALUE LOCAL STORAGE HOLDS
+	 * @param {string} KEY - Local storage name
+	 * @param {*} VALUE - The value of local storage
 	 */
 	SET: function (KEY, VALUE)
 	{
@@ -1959,16 +1580,10 @@ var	LOCAL_STORAGE =
 	},
 
 	/**
-	 * ```js
-	 * [any] GET([string] KEY);
-	 * ```
-	 * GET A LOCAL STORAGE
+	 * Get the value of a local stroage
 	 *
-	 * **KEY** - LOCAL STORAGE TO GET
-	 *
-	 * ----
-	 *
-	 * **return** - VALUE OF LOCAL STORAGE
+	 * @param {string} KEY - Name of the local storage
+	 * @return {*} Value of the local storage
 	 */
 	GET: function (KEY)
 	{
@@ -1997,12 +1612,9 @@ var	LOCAL_STORAGE =
 	},
 
 	/**
-	 * ```js
-	 * [void] REMOVE([string] KEY);
-	 * ```
-	 * REMOVE A LOCAL STORAGE
+	 * Remove a local storage
 	 *
-	 * **KEY** - LOCAL STORAGE NAME TO REMOVE
+	 * @param {string} KEY - Target local storage
 	 */
 	REMOVE: function (KEY)
 	{
@@ -2010,12 +1622,10 @@ var	LOCAL_STORAGE =
 	},
 
 	/**
-	 * ```js
-	 * [boolean] CHECK([string] KEY);
-	 * ```
-	 * CHECK IF LOCAL STROAGE IS EXIST OR NOT
+	 * Check if local storage is exist
 	 *
-	 * **KEY** - LOCAL STORAGE NAME TO CHECK
+	 * @param {string} KEY - Target local storage
+	 * @return {boolean} "true" if local storage is exist
 	 */
 	CHECK: function (KEY)
 	{
