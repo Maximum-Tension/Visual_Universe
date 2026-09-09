@@ -16,6 +16,8 @@ const	editor = {
 	radius_grab: 0,
 	radius_single: false,
 	radius_hover: null,
+	space: null,
+	space_hover: null,
 	media: null,
 	media_wheel: null,
 	media_keys: null,
@@ -943,6 +945,32 @@ function
 	}
 
 	return (editor_in_scope(hit));
+}
+
+/*
+**	Topmost already selected object under the point. Once something is
+**	focused, a plain press inside it should keep hold of it: without this,
+**	any object that happens to sit on top -- a sibling, an overlay, a child
+**	of a neighbour -- becomes the hit, and editor_resolve() then climbs to
+**	whatever sits directly in the current scope, which is usually the parent.
+**	That is why ctrl-dragging worked while focus-then-drag did not.
+*/
+
+function
+	editor_selected_at(wx, wy)
+{
+	for (let i = editor.selection.length - 1; i >= 0; i--)
+	{
+		const	object = editor.selection[i];
+
+		if (!object || object.locked)
+			continue ;
+
+		if (editor_inside_object(object, wx, wy))
+			return (object);
+	}
+
+	return (null);
 }
 
 function
@@ -2982,6 +3010,502 @@ function
 	return (out);
 }
 
+/*
+**	Margin and padding setter buttons.
+**
+**	One pair per side, both lying flat along the edge and sliding along its
+**	outward normal: the padding pill inward, the margin pill outward. The
+**	pair shares a fixed slot the length of a whole pill, centred on the edge;
+**	padding hangs from the head of that slot and margin from the tail, so as
+**	the two close in along the normal they shorten and step aside for each
+**	other along the edge instead of colliding. Neither one blocks the other,
+**	so a margin dragged past the padding simply passes through it.
+**
+**	The texture is picked from how far the two pills overlap across the
+**	normal, counted in the four units of a pill's width:
+**
+**	    clear of each other .... default.svg
+**	    edges touching ......... 0.svg
+**	    1, 2, 3 units in ....... 1.svg, 2.svg, 3.svg
+**	    4, same coordinate ..... 4.svg
+**
+**	A side worth zero, or one that was never set, uses unset.svg laid against
+**	the edge instead.
+*/
+
+/*
+**	The button artwork, inlined from assets/space-setter-buttons/*.svg.
+**	Those files stay the source of the shapes, but the editor draws from
+**	these paths instead of loading them: a mask or a fetch is blocked by
+**	the origin rules when index.html is opened straight off disk, and the
+**	buttons would silently vanish. Inline geometry has no origin at all.
+*/
+
+const	SPACE_ART = {
+	"default": {
+		view: "0 0 4 10",
+		path: "M0 2C0 0.895431 0.895431 0 2 0C3.10457 0 4 0.895431 4 2L4 8C4 9.10457 3.10457 10 2 10C0.895431 10 0 9.10457 0 8L0 2Z"
+	},
+	"unset": {
+		view: "0 0 3 10",
+		path: "M3 8C3 9.10457 2.10457 10 1 10V10C0.447715 10 -3.91405e-08 9.55228 -8.74228e-08 9L-7.86805e-07 1C-8.35087e-07 0.447716 0.447714 2.23128e-07 0.999999 1.74846e-07V1.74846e-07C2.10457 7.8281e-08 3 0.895431 3 2L3 8Z"
+	},
+	"0": {
+		view: "0 0 4 8",
+		path: "M4 5.69897C4 6.80354 3.10457 7.69897 2 7.69897C0.895431 7.69897 7.11389e-09 6.80354 1.58893e-08 5.69897L5.32071e-08 1.00175C6.10676e-08 0.0123426 1.28323 -0.376187 1.83205 0.44705L3.6641 3.19513C3.88312 3.52366 4 3.90968 4 4.30453L4 5.69897Z"
+	},
+	"1": {
+		view: "0 0 4 6",
+		path: "M4 4.00171C4 5.10628 3.10457 6.00171 2 6.00171C0.895431 6.00171 -7.8281e-08 5.10628 -1.74846e-07 4.00171L-4.37114e-07 1.00171C-5.09154e-07 0.177664 0.940763 -0.292718 1.6 0.201709L3.2 1.40171C3.70361 1.77942 4 2.37219 4 3.00171L4 4.00171Z"
+	},
+	"2": {
+		view: "0 0 4 6",
+		path: "M4 3.3833C4 4.48787 3.10457 5.3833 2 5.3833C0.89543 5.3833 -4.12793e-07 4.48787 -3.33791e-07 3.3833L-1.63426e-07 1.00133C-1.10257e-07 0.257953 0.782312 -0.225543 1.44721 0.106907L2.89443 0.830515C3.572 1.1693 4 1.86182 4 2.61937L4 3.3833Z"
+	},
+	"3": {
+		view: "0 0 4 5",
+		path: "M4 2.86743C4 3.972 3.10457 4.86743 2 4.86743C0.89543 4.86743 -4.69723e-07 3.972 -4.60948e-07 2.86743L-4.46113e-07 1.00021C-4.41335e-07 0.398716 0.527181 -0.0666708 1.12403 0.00793588L2.24807 0.14844C3.24893 0.273547 4 1.12435 4 2.133L4 2.86743Z"
+	},
+	"4": {
+		view: "0 0 4 5",
+		path: "M3.13936e-07 2.5C2.43724e-07 3.60457 0.895431 4.5 2 4.5C3.10457 4.5 4 3.60457 4 2.5L4 1C4 0.447715 3.55228 -1.66287e-07 3 -2.14569e-07L1 -3.89414e-07C0.447716 -4.37697e-07 4.44391e-07 0.447715 4.09285e-07 1L3.13936e-07 2.5Z"
+	}
+};
+
+
+const	SPACE_STEPS = [
+	{name: "0", height: 8},
+	{name: "1", height: 6},
+	{name: "2", height: 5.383},
+	{name: "3", height: 4.867},
+	{name: "4", height: 4.5}
+];
+
+const	SPACE_DEFAULT = {name: "default", height: 10};
+const	SPACE_UNSET = {name: "unset", height: 10, width: 3};
+const	SPACE_WIDTH = 4;
+
+const	SPACE_SIDES = ["top", "right", "bottom", "left"];
+const	SPACE_KINDS = ["padding", "margin"];
+
+/*
+**	Overlap of the two pills across the normal, in pill-width units. Zero is
+**	edge to edge and four is dead on top of one another.
+*/
+
+function
+	editor_space_level(separation)
+{
+	const	overlap = SPACE_WIDTH - separation;
+
+	if (overlap < -0.5)
+		return (null);
+
+	return (Math.max(0, Math.min(SPACE_STEPS.length - 1,
+		Math.round(overlap))));
+}
+
+function
+	editor_space_values(object)
+{
+	const	node = object.dom || object;
+
+	const	margin = typeof el_margins === "function"
+		? el_margins(node)
+		: {top: 0, right: 0, bottom: 0, left: 0};
+
+	const	padding = typeof el_padding === "function"
+		? el_padding(node)
+		: {top: 0, right: 0, bottom: 0, left: 0};
+
+	return ({margin: margin, padding: padding});
+}
+
+/*
+**	Outward normal and edge tangent of one side, in screen space, plus the
+**	midpoint of that edge. Everything else is expressed in these two vectors,
+**	so rotation and zoom need no special handling anywhere below.
+*/
+
+function
+	editor_space_axis(axes, side)
+{
+	const	vertical = side === "left" || side === "right";
+
+	const	tangent = vertical ? axes.uy : axes.ux;
+
+	const	sign = (side === "right" || side === "bottom") ? 1 : -1;
+	const	normal = vertical
+		? {x: axes.ux.x * sign, y: axes.ux.y * sign}
+		: {x: axes.uy.x * sign, y: axes.uy.y * sign};
+
+	/*
+	**	Which way round the tangent and the normal sit. Taking both straight
+	**	from the frame axes pairs top and right one way and bottom and left
+	**	the other, so a pill's local x points out of the element on two sides
+	**	and into it on the other two. Rotating the artwork to compensate would
+	**	also swing it along the edge, so the difference is carried by the
+	**	mirror instead, which only touches the axis that is actually wrong.
+	*/
+
+	const	hand = Math.sign(
+		tangent.x * normal.y - tangent.y * normal.x
+	) || 1;
+
+	const	corner_x = axes.origin.x +
+		(side === "right" ? axes.ux.x * axes.width : 0) +
+		(side === "bottom" ? axes.uy.x * axes.height : 0);
+
+	const	corner_y = axes.origin.y +
+		(side === "right" ? axes.ux.y * axes.width : 0) +
+		(side === "bottom" ? axes.uy.y * axes.height : 0);
+
+	const	span = vertical ? axes.height : axes.width;
+
+	return ({
+		normal: normal,
+		tangent: tangent,
+		hand: hand,
+		mid: {
+			x: corner_x + tangent.x * span / 2,
+			y: corner_y + tangent.y * span / 2
+		}
+	});
+}
+
+function
+	editor_space_zones(frame)
+{
+	if (!frame || !frame.single || !frame.object || !frame.object.dom)
+		return ([]);
+
+	if (editor.selection.length !== 1)
+		return ([]);
+
+	const	object = frame.object;
+	const	values = editor_space_values(object);
+	const	unit = SETTINGS.space_unit;
+	const	zoom = workspace.camera.zoom;
+	const	axes = editor_frame_axes(frame);
+	const	slot = SPACE_DEFAULT.height * unit;
+
+	if (axes.width < slot || axes.height < slot)
+		return ([]);
+
+	/*
+	**	Room left between the two padding pills once both have taken their
+	**	stand off and their own thickness. Zoom out far enough and they close
+	**	on each other from opposite walls, which reads as clutter long before
+	**	they actually meet, so the whole set is dropped while it is tight.
+	*/
+
+	const	thick = SPACE_WIDTH * unit + SETTINGS.space_offset * 2;
+
+	const	room_x = axes.width - thick -
+		((values.padding.left || 0) + (values.padding.right || 0)) * zoom;
+
+	const	room_y = axes.height - thick -
+		((values.padding.top || 0) + (values.padding.bottom || 0)) * zoom;
+
+	if (room_x < SETTINGS.space_room || room_y < SETTINGS.space_room)
+		return ([]);
+
+	const	out = [];
+
+	for (const side of SPACE_SIDES)
+	{
+		const	axis = editor_space_axis(axes, side);
+
+		/*
+		**	Screen bearing of the tangent. The artwork is drawn tip up, so a
+		**	turn of (bearing - 90) lays its length along the edge and puts
+		**	that tip at the head of the slot.
+		*/
+
+		const	bearing = Math.atan2(axis.tangent.y, axis.tangent.x) *
+			180 / Math.PI;
+
+		const	pad = values.padding[side] || 0;
+		const	mar = values.margin[side] || 0;
+
+		/*
+		**	Each pill is stood off the surface on its own side rather than the
+		**	pair being pushed out together, so neither one sits on the border
+		**	of the element when its side reads zero.
+		*/
+
+		const	reach = {
+			padding: -(pad * zoom + SETTINGS.space_offset),
+			margin: mar * zoom + SETTINGS.space_offset
+		};
+
+		/*
+		**	Once the margin has crossed to the inner side of the padding the
+		**	partner is over the other shoulder, so both tapers have to lean
+		**	the other way. The pills keep their ends of the slot and are just
+		**	reflected across it, which is a plain scaleX on the artwork.
+		*/
+
+		const	crossed = reach.margin < reach.padding;
+
+		const	level = editor_space_level(
+			Math.abs(reach.margin - reach.padding) / unit
+		);
+
+		const	step = level === null
+			? SPACE_DEFAULT
+			: SPACE_STEPS[level];
+
+		for (const kind of SPACE_KINDS)
+		{
+			const	value = kind === "margin" ? mar : pad;
+			const	blank = !value;
+			const	art = blank ? SPACE_UNSET : step;
+
+			const	length = art.height * unit;
+			const	thick = (art.width || SPACE_WIDTH) * unit;
+
+			/*
+			**	Padding takes the head of the slot and margin the tail, each
+			**	tapering toward the other. An unset pill keeps the full slot
+			**	and is turned to lay its cut side on the edge instead.
+			*/
+
+			const	head = kind === "padding" ? -1 : 1;
+
+			const	slide = blank
+				? 0
+				: head * (slot - length) / 2;
+
+			/*
+			**	Both branches have to land on the same bearing, or a pill
+			**	visibly flips the moment its side leaves zero. An unset pill
+			**	lays its cut side on the edge with the round side over its own
+			**	half, which is the same facing the tapered textures use.
+			*/
+
+			const	spin = blank
+				? bearing + 90 + (kind === "padding" ? 0 : 180)
+				: bearing - 90 + (kind === "padding" ? 180 : 0);
+
+			/*
+			**	unset.svg carries its bulk on the far side of local x while a
+			**	tapered one leans its tip that way, so the two want opposite
+			**	reflections to end up facing the same thing: unset turns its
+			**	round back on the edge, a taper points its tip at its partner.
+			*/
+
+			const	mirror = blank
+				? axis.hand > 0
+				: ((axis.hand < 0) !== crossed);
+
+			const	push = reach[kind] + (blank
+				? thick / 2 * (kind === "margin" ? 1 : -1)
+				: 0);
+
+			out.push({
+				name: side + ":" + kind,
+				side: side,
+				kind: kind,
+				value: value,
+				art: SPACE_ART[art.name],
+				width: blank ? thick : SPACE_WIDTH * unit,
+				height: length,
+				cx: axis.mid.x + axis.tangent.x * slide +
+					axis.normal.x * push,
+				cy: axis.mid.y + axis.tangent.y * slide +
+					axis.normal.y * push,
+				/*
+				**	bearing is taken from the frame axes, which are already
+				**	the rotated corners in screen space, so the object's own
+				**	turn is in there once. Adding it again spun the buttons
+				**	at twice the rate of the thing they sit on.
+				*/
+
+				angle: (spin % 360 + 360) % 360,
+				mirror: mirror,
+				grab: Math.max(SETTINGS.space_grab, SPACE_WIDTH * unit)
+			});
+		}
+	}
+
+	return (out);
+}
+
+function
+	editor_space_at(client_x, client_y)
+{
+	const	frame = editor_frame();
+
+	if (!frame)
+		return (null);
+
+	const	rect = workspace.viewport.getBoundingClientRect();
+	const	x = client_x - rect.left;
+	const	y = client_y - rect.top;
+
+	let	best = null;
+	let	near = Infinity;
+
+	for (const zone of editor_space_zones(frame))
+	{
+		const	gap = Math.hypot(x - zone.cx, y - zone.cy);
+
+		if (gap <= zone.grab && gap < near)
+		{
+			near = gap;
+			best = zone;
+		}
+	}
+
+	return (best);
+}
+
+const	SPACE_PROPERTY = {
+	margin: {
+		top: "marginTop", right: "marginRight",
+		bottom: "marginBottom", left: "marginLeft"
+	},
+	padding: {
+		top: "paddingTop", right: "paddingRight",
+		bottom: "paddingBottom", left: "paddingLeft"
+	}
+};
+
+/*
+**	Written straight to the element's own style. Nothing is stashed on the
+**	object: el_margins() and el_padding() read it back from the DOM, which is
+**	also what the band overlay and the bake already use.
+*/
+
+function
+	editor_space_write(object, kind, side, value)
+{
+	if (!object.dom || !object.dom.style)
+		return ;
+
+	const	name = SPACE_PROPERTY[kind] && SPACE_PROPERTY[kind][side];
+
+	if (!name)
+		return ;
+
+	const	scale = typeof el_scale === "function" ? el_scale(object.dom) : 1;
+
+	object.dom.style[name] = (value * (scale || 1)) + "px";
+	object.margin_cached = false;
+
+	/*
+	**	top/left place the margin box, so changing a margin would otherwise
+	**	drag the whole element with it. Re-committing rewrites css from the
+	**	unchanged object.x/y and leaves the border box exactly where it was:
+	**	the button sets spacing, not position.
+	*/
+
+	if (typeof layout_commit === "function")
+		layout_commit(object);
+}
+
+/*
+**	All four sides of one kind, so a ctrl drag can move each from its own
+**	starting value.
+*/
+
+function
+	editor_space_start(object, kind)
+{
+	const	values = editor_space_values(object);
+	const	out = {};
+
+	for (const side of SPACE_SIDES)
+		out[side] = values[kind][side] || 0;
+
+	return (out);
+}
+
+function
+	editor_space_read(object, kind, side)
+{
+	const	values = editor_space_values(object);
+
+	return (values[kind][side] || 0);
+}
+
+function
+	editor_space_drag(event)
+{
+	const	object = editor.selection[0];
+
+	if (!object || !editor.space)
+		return ;
+
+	const	rect = workspace.viewport.getBoundingClientRect();
+	const	zoom = workspace.camera.zoom || 1;
+
+	const	dx = (event.clientX - rect.left) - editor.space.origin.x;
+	const	dy = (event.clientY - rect.top) - editor.space.origin.y;
+
+	/*
+	**	Only the component along the side's outward normal counts, so the
+	**	drag behaves the same however the object is turned.
+	*/
+
+	const	along = (dx * editor.space.out.x + dy * editor.space.out.y) / zoom;
+
+	const	sign = editor.space.kind === "margin" ? 1 : -1;
+
+	const	shift = along * sign;
+
+	/*
+	**	Ctrl spreads the drag over all four sides. Each one moves by the same
+	**	amount from where it started rather than being set to one shared
+	**	number, so sides that began uneven stay uneven.
+	*/
+
+	const	every = event.ctrlKey || event.metaKey;
+
+	editor.space.every = every;
+
+	const	sides = every ? SPACE_SIDES : [editor.space.side];
+
+	for (const side of sides)
+	{
+		let	next = editor.space.start[side] + shift;
+
+		if (editor.space.kind === "padding")
+			next = Math.max(0, next);
+
+		if (event.shiftKey)
+			next = Math.round(next / 10) * 10;
+
+		next = Math.round(next);
+
+		editor_space_write(object, editor.space.kind, side, next);
+
+		if (side === editor.space.side)
+			editor.space.value = next;
+	}
+
+	/*
+	**	Sides let go of by releasing ctrl mid drag are put back where they
+	**	were, otherwise they would keep whatever they last happened to hold.
+	*/
+
+	if (!every)
+		for (const side of SPACE_SIDES)
+		{
+			if (side === editor.space.side)
+				continue ;
+
+			if (editor_space_read(object, editor.space.kind, side) !==
+				editor.space.start[side])
+				editor_space_write(object, editor.space.kind, side,
+					editor.space.start[side]);
+		}
+
+	workspace_bake_objects([object]);
+	editor_notify();
+}
+
 const	RADIUS_CORNERS = {
 	nw: "borderTopLeftRadius",
 	ne: "borderTopRightRadius",
@@ -3403,6 +3927,7 @@ function
 		handles: frame ? editor_handle_rects(frame) : [],
 		rotates: frame ? editor_rotate_zones(frame) : [],
 		radii: radii,
+		spaces: frame ? editor_space_zones(frame) : [],
 		margins: margins,
 		paddings: paddings,
 		gaps: gaps,
@@ -3829,6 +4354,15 @@ function
 	if (editor.mode === "idle")
 		return (false);
 
+	if (editor.mode === "space")
+	{
+		editor.space = null;
+		editor.mode = "idle";
+		workspace_bake();
+		editor_notify();
+		return ;
+	}
+
 	if (editor.mode === "move" || editor.mode === "resize" ||
 		editor.mode === "rotate" || editor.mode === "radius")
 	{
@@ -3987,6 +4521,41 @@ function
 	catch (error)
 	{}
 
+	/*
+	**	Asked for before the resize handles: "w" and friends cover a whole
+	**	edge, not a point, so a pill parked near the border would otherwise
+	**	never be reachable.
+	*/
+
+	const	space = editor_space_at(event.clientX, event.clientY);
+
+	if (space)
+	{
+		const	object = editor.selection[0];
+		const	rect = workspace.viewport.getBoundingClientRect();
+
+		const	axis = editor_space_axis(
+			editor_frame_axes(editor_frame()), space.side
+		);
+
+		editor.mode = "space";
+		editor.space = {
+			side: space.side,
+			kind: space.kind,
+			start: editor_space_start(object, space.kind),
+			value: space.value,
+			origin: {
+				x: event.clientX - rect.left,
+				y: event.clientY - rect.top
+			},
+			out: axis.normal
+		};
+
+		editor_capture_origin();
+		editor_notify();
+		return ;
+	}
+
 	const	handle = editor_handle_at(event.clientX, event.clientY);
 
 	if (handle)
@@ -4051,6 +4620,24 @@ function
 	const	deep = event.ctrlKey || event.metaKey;
 	const	hit = editor_hit(editor.start_world.x, editor.start_world.y);
 	let		target = editor_resolve(hit, deep);
+
+	/*
+	**	Keep the focused object when the press lands inside it. Skipped for
+	**	ctrl, which is an explicit request for the deepest thing under the
+	**	cursor, and for shift, which is an explicit request to toggle whatever
+	**	was actually hit.
+	*/
+
+	if (!deep && !event.shiftKey &&
+		(!target || editor.selection.indexOf(target) < 0))
+	{
+		const	held = editor_selected_at(
+			editor.start_world.x, editor.start_world.y
+		);
+
+		if (held)
+			target = held;
+	}
 
 	if (deep && typeof import_take_at === "function" &&
 		hit && hit.type === "page")
@@ -4240,9 +4827,14 @@ function
 			dirty = true;
 		}
 
-		const	handle = editor_handle_at(event.clientX, event.clientY);
-		const	corner = handle ? null : editor_radius_at(event.clientX, event.clientY);
-		const	rotate = (handle || corner)
+		const	space = editor_space_at(event.clientX, event.clientY);
+		const	handle = space
+			? null
+			: editor_handle_at(event.clientX, event.clientY);
+		const	corner = (handle || space)
+			? null
+			: editor_radius_at(event.clientX, event.clientY);
+		const	rotate = (handle || space || corner)
 			? null
 			: editor_rotate_at(event.clientX, event.clientY);
 
@@ -4259,9 +4851,24 @@ function
 			editor.radius_hover = corner;
 		}
 
+		const	space_name = space ? space.name : null;
+
+		if (space_name !== (editor.space_hover ? editor.space_hover.name : null))
+		{
+			editor.space_hover = space;
+			dirty = true;
+		}
+		else if (space)
+		{
+			editor.space_hover = space;
+		}
+
 		workspace.viewport.style.cursor = handle
 			? HANDLE_CURSOR[handle]
-			: (corner ? "pointer" : (rotate ? "crosshair" : "default"));
+			: (space
+				? (space.side === "left" || space.side === "right"
+					? "ew-resize" : "ns-resize")
+				: (corner ? "pointer" : (rotate ? "crosshair" : "default")));
 
 		const	world = workspace_screen_to_world(event.clientX, event.clientY);
 		const	hit = editor_hit(world.x, world.y);
@@ -4333,6 +4940,12 @@ function
 
 		editor.selection = found;
 		editor_notify();
+		return ;
+	}
+
+	if (editor.mode === "space")
+	{
+		editor_space_drag(event);
 		return ;
 	}
 

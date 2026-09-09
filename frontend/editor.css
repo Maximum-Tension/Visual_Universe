@@ -256,3 +256,26 @@
 	    background: none;
 	       opacity: 0.6;
 }
+
+/*
+**	Margin and padding setter buttons. The artwork is applied as a mask, so
+**	the two kinds share one set of files and differ only by colour here.
+*/
+
+.ov_space
+{
+	position: absolute;
+	transform-origin: 50% 50%;
+	pointer-events: none;
+	overflow: visible;
+}
+
+.ov_space_margin
+{
+	fill: #ffb59c;
+}
+
+.ov_space_padding
+{
+	fill: #f2ff94;
+}

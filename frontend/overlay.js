@@ -69,6 +69,75 @@ function
 }
 
 
+/*
+**	The eight space buttons live in the markup, one per side and kind, so
+**	they are only moved and masked here rather than built on every focus.
+*/
+
+function
+	overlay_space_node(side, kind)
+{
+	const	id = "space_" + side + "_" + kind;
+
+	if (!overlay.spaces)
+		overlay.spaces = {};
+
+	if (!(id in overlay.spaces))
+		overlay.spaces[id] = document.getElementById(id);
+
+	return (overlay.spaces[id]);
+}
+
+function
+	overlay_spaces(zones)
+{
+	const	shown = {};
+
+	for (const zone of zones || [])
+	{
+		const	node = overlay_space_node(zone.side, zone.kind);
+
+		if (!node)
+			continue ;
+
+		shown[zone.side + "_" + zone.kind] = true;
+
+		/*
+		**	Drawn as inline geometry rather than a masked image file, so the
+		**	buttons still appear when index.html is opened straight off disk.
+		**	Colour stays in the stylesheet through fill.
+		*/
+
+		if (node.dataset.art !== zone.art.path)
+		{
+			node.setAttribute("viewBox", zone.art.view);
+			node.firstElementChild.setAttribute("d", zone.art.path);
+			node.dataset.art = zone.art.path;
+		}
+
+		node.style.display = "";
+		node.style.left = (zone.cx - zone.width / 2) + "px";
+		node.style.top = (zone.cy - zone.height / 2) + "px";
+		node.style.width = zone.width + "px";
+		node.style.height = zone.height + "px";
+		node.style.transform = "rotate(" + zone.angle + "deg)" +
+			(zone.mirror ? " scaleX(-1)" : "");
+	}
+
+	for (const side of ["top", "right", "bottom", "left"])
+		for (const kind of ["padding", "margin"])
+		{
+			if (shown[side + "_" + kind])
+				continue ;
+
+			const	node = overlay_space_node(side, kind);
+
+			if (node)
+				node.style.display = "none";
+		}
+}
+
+
 function
 	overlay_render()
 {
@@ -202,8 +271,23 @@ function
 			: Math.round(data.frame.world_width) + " \u00d7 " +
 				Math.round(data.frame.world_height);
 
+		/*
+		**	Cleared past the bottom space buttons rather than sat at a fixed
+		**	drop from the frame, so the badge never lands on top of them when
+		**	a margin pushes them further out.
+		*/
+
+		let	under = data.frame.bottom;
+
+		for (const zone of data.spaces || [])
+		{
+			const	span = Math.max(zone.width, zone.height) / 2;
+
+			under = Math.max(under, zone.cy + span);
+		}
+
 		label.style.left = data.frame.cx + "px";
-		label.style.top = (data.frame.bottom + 8) + "px";
+		label.style.top = (under + 8) + "px";
 	}
 
 	if (data.radius_hover && !data.editing && !data.using)
@@ -316,6 +400,8 @@ function
 		overlay_box(node, data.marquee.x, data.marquee.y,
 			data.marquee.width, data.marquee.height, 0);
 	}
+
+	overlay_spaces(data.editing ? null : data.spaces);
 
 	overlay_trim();
 }
