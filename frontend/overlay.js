@@ -135,6 +135,29 @@ function
 				band.angle);
 		}
 
+	/*
+	**	Padding sits inside the border box and gap inside the content box, so
+	**	they are drawn after margin to keep the outer-to-inner stacking.
+	*/
+
+	if (data.paddings && !data.editing)
+		for (const band of data.paddings)
+		{
+			const	node = overlay_take("padding", "ov_padding");
+
+			overlay_box(node, band.x, band.y, band.width, band.height,
+				band.angle);
+		}
+
+	if (data.gaps && !data.editing)
+		for (const band of data.gaps)
+		{
+			const	node = overlay_take("gap", "ov_gap");
+
+			overlay_box(node, band.x, band.y, band.width, band.height,
+				band.angle);
+		}
+
 	if (data.frame)
 	{
 		const	node = overlay_take(

@@ -284,9 +284,7 @@ function
 	object.y = Math.round(object.y);
 	object.width = Math.max(1, Math.round(object.width));
 	object.height = Math.max(1, Math.round(object.height));
-	object.css = layout_default(
-		object.x, object.y, object.width, object.height
-	);
+	object.css = layout_default_object(object);
 	workspace_bake_subtree(object);
 	workspace_update();
 	return (true);

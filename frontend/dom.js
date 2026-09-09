@@ -595,3 +595,350 @@ function
 
 	return (bands);
 }
+
+
+/*
+**	Padding and gap bands, in the same local space el_margin_bands_local()
+**	uses: origin at the element's own border box corner, world units, no
+**	rotation applied. editor_project() lifts them to world coordinates, so
+**	all three band kinds inherit the same parent-chain and rotation handling.
+*/
+
+function
+	el_edge_values(element, prefix, suffix)
+{
+	const	view = element && element.ownerDocument
+		? element.ownerDocument.defaultView
+		: null;
+
+	if (!view)
+		return ({top: 0, right: 0, bottom: 0, left: 0});
+
+	const	style = view.getComputedStyle(element);
+	const	scale = el_scale(element) || 1;
+
+	const	read = function (side)
+	{
+		const	value = parseFloat(
+			style.getPropertyValue(prefix + "-" + side + (suffix || ""))
+		);
+
+		return ((value || 0) / scale);
+	};
+
+	return ({
+		top: read("top"), right: read("right"),
+		bottom: read("bottom"), left: read("left")
+	});
+}
+
+function
+	el_padding(element)
+{
+	return (el_edge_values(element, "padding", ""));
+}
+
+function
+	el_borders(element)
+{
+	const	view = element && element.ownerDocument
+		? element.ownerDocument.defaultView
+		: null;
+
+	if (!view)
+		return ({top: 0, right: 0, bottom: 0, left: 0});
+
+	const	style = view.getComputedStyle(element);
+	const	scale = el_scale(element) || 1;
+
+	const	read = function (side)
+	{
+		const	kind = style.getPropertyValue("border-" + side + "-style");
+
+		if (!kind || kind === "none" || kind === "hidden")
+			return (0);
+
+		return ((parseFloat(
+			style.getPropertyValue("border-" + side + "-width")
+		) || 0) / scale);
+	};
+
+	return ({
+		top: read("top"), right: read("right"),
+		bottom: read("bottom"), left: read("left")
+	});
+}
+
+/*
+**	The area the border box encloses once the border itself is taken off.
+*/
+
+function
+	el_inner_local(element)
+{
+	const	box = el_local(element);
+	const	edge = el_borders(element);
+
+	return ({
+		x: edge.left,
+		y: edge.top,
+		width: Math.max(0, box.width - edge.left - edge.right),
+		height: Math.max(0, box.height - edge.top - edge.bottom)
+	});
+}
+
+function
+	el_padding_bands_local(element)
+{
+	const	p = el_padding(element);
+
+	if (!p.top && !p.right && !p.bottom && !p.left)
+		return ([]);
+
+	const	inner = el_inner_local(element);
+
+	if (!inner.width || !inner.height)
+		return ([]);
+
+	const	side_y = inner.y + p.top;
+	const	side_h = Math.max(0, inner.height - p.top - p.bottom);
+	const	bands = [];
+
+	/*
+	**	Corners go to the horizontal bands, so the four pieces tile the ring
+	**	without overlapping and the dashed outlines do not double up.
+	*/
+
+	if (p.top)
+		bands.push({x: inner.x, y: inner.y,
+			width: inner.width, height: Math.min(p.top, inner.height)});
+
+	if (p.bottom)
+		bands.push({x: inner.x, y: inner.y + inner.height -
+			Math.min(p.bottom, inner.height),
+			width: inner.width, height: Math.min(p.bottom, inner.height)});
+
+	if (p.left && side_h)
+		bands.push({x: inner.x, y: side_y,
+			width: Math.min(p.left, inner.width), height: side_h});
+
+	if (p.right && side_h)
+		bands.push({x: inner.x + inner.width -
+			Math.min(p.right, inner.width), y: side_y,
+			width: Math.min(p.right, inner.width), height: side_h});
+
+	return (bands);
+}
+
+/*
+**	Child border box, expressed in the parent's border box local space.
+**	offsetLeft/offsetTop are measured from the offsetParent's padding edge,
+**	so when the parent is the offsetParent the border has to be added back,
+**	and when it is not, both share an offsetParent and the difference is
+**	already what we want.
+*/
+
+function
+	el_child_local(parent, child)
+{
+	const	scale = el_scale(parent) || 1;
+	const	box = el_offset_box(child);
+	const	size = el_size_scale(child) || 1;
+
+	let	x = 0;
+	let	y = 0;
+
+	if (child.offsetParent === parent)
+	{
+		const	edge = el_borders(parent);
+
+		x = box.left / scale + edge.left;
+		y = box.top / scale + edge.top;
+	}
+	else
+	{
+		const	own = el_offset_box(parent);
+
+		x = (box.left - own.left) / scale;
+		y = (box.top - own.top) / scale;
+	}
+
+	return ({
+		x: x, y: y,
+		width: box.width / size,
+		height: box.height / size
+	});
+}
+
+function
+	el_gap_children(element)
+{
+	const	view = element.ownerDocument.defaultView;
+	const	out = [];
+
+	for (const child of element.children)
+	{
+		const	style = view.getComputedStyle(child);
+
+		if (style.display === "none" ||
+			style.position === "absolute" || style.position === "fixed")
+			continue;
+
+		const	box = el_child_local(element, child);
+
+		if (!box.width && !box.height)
+			continue;
+
+		const	m = el_margins(child);
+
+		out.push({
+			left: box.x - m.left,
+			top: box.y - m.top,
+			right: box.x + box.width + m.right,
+			bottom: box.y + box.height + m.bottom
+		});
+	}
+
+	return (out);
+}
+
+/*
+**	Rows are found by cross axis overlap rather than by reading the flex or
+**	grid model, so one routine covers row, column, wrap and grid alike.
+*/
+
+function
+	el_gap_rows(boxes)
+{
+	const	sorted = boxes.slice().sort(function (a, b)
+	{
+		return (a.top - b.top || a.left - b.left);
+	});
+
+	const	rows = [];
+
+	for (const box of sorted)
+	{
+		const	row = rows.length ? rows[rows.length - 1] : null;
+
+		if (row && box.top < row.bottom - 0.5)
+		{
+			row.items.push(box);
+			row.top = Math.min(row.top, box.top);
+			row.bottom = Math.max(row.bottom, box.bottom);
+			continue;
+		}
+
+		rows.push({top: box.top, bottom: box.bottom, items: [box]});
+	}
+
+	for (const row of rows)
+		row.items.sort(function (a, b) { return (a.left - b.left); });
+
+	return (rows);
+}
+
+function
+	el_gap_bands_local(element)
+{
+	if (!element || !element.ownerDocument ||
+		!element.ownerDocument.defaultView || !element.children ||
+		element.children.length < 2)
+		return ([]);
+
+	const	view = element.ownerDocument.defaultView;
+	const	style = view.getComputedStyle(element);
+
+	if (!/flex|grid/.test(style.display))
+		return ([]);
+
+	const	gap = function (name)
+	{
+		const	value = style.getPropertyValue(name);
+
+		if (!value || value === "normal")
+			return (0);
+
+		return ((parseFloat(value) || 0) / (el_scale(element) || 1));
+	};
+
+	const	column_gap = gap("column-gap");
+	const	row_gap = gap("row-gap");
+
+	if (!column_gap && !row_gap)
+		return ([]);
+
+	const	boxes = el_gap_children(element);
+
+	if (boxes.length < 2)
+		return ([]);
+
+	const	inner = el_inner_local(element);
+	const	pad = el_padding(element);
+
+	const	content_x = inner.x + pad.left;
+	const	content_w = Math.max(0, inner.width - pad.left - pad.right);
+
+	const	rows = el_gap_rows(boxes);
+	const	bands = [];
+
+	if (column_gap)
+		for (const row of rows)
+			for (let i = 1; i < row.items.length; i++)
+			{
+				const	a = row.items[i - 1];
+				const	b = row.items[i];
+				const	span = b.left - a.right;
+
+				if (span > 0.5)
+					bands.push({
+						x: a.right, y: row.top,
+						width: span, height: row.bottom - row.top
+					});
+			}
+
+	if (row_gap)
+		for (let i = 1; i < rows.length; i++)
+		{
+			const	span = rows[i].top - rows[i - 1].bottom;
+
+			if (span > 0.5)
+				bands.push({
+					x: content_x, y: rows[i - 1].bottom,
+					width: content_w, height: span
+				});
+		}
+
+	return (bands);
+}
+
+
+/*
+**	How much wider than its css width/height the element actually renders.
+**	Under border-box nothing is added; under content-box the padding and
+**	border sit outside the declared size, so a bake that writes the border
+**	box straight into style.width inflates the element by this much, and the
+**	next measure feeds the inflated value back in.
+*/
+
+function
+	el_shell(element)
+{
+	const	view = element && element.ownerDocument
+		? element.ownerDocument.defaultView
+		: null;
+
+	if (!view)
+		return ({x: 0, y: 0});
+
+	if (view.getComputedStyle(element).boxSizing === "border-box")
+		return ({x: 0, y: 0});
+
+	const	p = el_padding(element);
+	const	b = el_borders(element);
+
+	return ({
+		x: p.left + p.right + b.left + b.right,
+		y: p.top + p.bottom + b.top + b.bottom
+	});
+}

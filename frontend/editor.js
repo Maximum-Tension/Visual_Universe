@@ -225,6 +225,67 @@ function
 	return (angle);
 }
 
+/*
+**	Margin, padding and gap bands all arrive in the element's own local
+**	space, so they go through one projection path. Anything fixed for
+**	nested parents or rotation is fixed for all three at once.
+*/
+
+function
+	editor_band_screens(reader)
+{
+	const	read = typeof window !== "undefined" ? window[reader] : null;
+
+	if (typeof read !== "function")
+		return ([]);
+
+	const	out = [];
+
+	for (const object of editor.selection)
+	{
+		const	node = object.dom || object;
+
+		let	bands = [];
+
+		try
+		{
+			bands = read(node) || [];
+		}
+		catch (error)
+		{
+			bands = [];
+		}
+
+		const	angle = editor_world_angle(object);
+
+		for (const band of bands)
+		{
+			if (!(band.width > 0) || !(band.height > 0))
+				continue;
+
+			const	quad = editor_project(object, [
+				{x: band.x, y: band.y},
+				{x: band.x + band.width, y: band.y},
+				{x: band.x + band.width, y: band.y + band.height},
+				{x: band.x, y: band.y + band.height}
+			]);
+
+			const	a = workspace_world_to_screen(quad[0].x, quad[0].y);
+			const	b = workspace_world_to_screen(quad[1].x, quad[1].y);
+			const	d = workspace_world_to_screen(quad[3].x, quad[3].y);
+
+			out.push({
+				x: a.x, y: a.y,
+				width: Math.hypot(b.x - a.x, b.y - a.y),
+				height: Math.hypot(d.x - a.x, d.y - a.y),
+				angle: angle
+			});
+		}
+	}
+
+	return (out);
+}
+
 function
 	editor_project(object, points)
 {
@@ -249,14 +310,26 @@ function
 
 	while (walker)
 	{
-		const	local = el_local(walker);
+		const	parent = el_parent(walker);
+
+		/*
+		**	el_local() reports offsetLeft/offsetTop, which are measured from
+		**	the offsetParent, while this walk climbs DOM parents. The two
+		**	chains only agree when every ancestor is positioned, so ask for
+		**	the box relative to the DOM parent we are actually about to step
+		**	into. Without this, a static wrapper or a bordered ancestor
+		**	shifts every band by the amount it contributes.
+		*/
+
+		const	local = parent && parent.tagName !== "IFRAME" &&
+			typeof el_child_local === "function"
+			? el_child_local(parent, walker)
+			: el_local(walker);
 
 		out = out.map(function (point)
 		{
 			return ({x: point.x + local.x, y: point.y + local.y});
 		});
-
-		const	parent = el_parent(walker);
 
 		if (!parent)
 			break ;
@@ -2836,6 +2909,29 @@ function
 	);
 }
 
+/*
+**	The pin never sits exactly at `value * zoom`: it is floored so it stays
+**	grabbable at radius 0 and capped so it never collides with the resize
+**	handles. Both bounds are screen constants, so in world units they move
+**	with the zoom. Drag code must go through the very same mapping, otherwise
+**	the pin and the cursor disagree by an amount that changes with the zoom.
+*/
+
+function
+	editor_radius_step_limit(axes)
+{
+	return (Math.min(axes.width, axes.height) / 2 - SETTINGS.handle_size);
+}
+
+function
+	editor_radius_step(value, axes, zoom)
+{
+	return (Math.min(
+		Math.max(SETTINGS.radius_inset, value * zoom),
+		editor_radius_step_limit(axes)
+	));
+}
+
 function
 	editor_radius_zones(frame)
 {
@@ -2853,8 +2949,7 @@ function
 		? frame.object.radius
 		: 0;
 
-	const	limit = Math.min(axes.width, axes.height) / 2 -
-		SETTINGS.handle_size;
+	const	limit = editor_radius_step_limit(axes);
 
 	if (limit < SETTINGS.radius_inset)
 		return ([]);
@@ -2865,9 +2960,7 @@ function
 	{
 		const	value = corners ? (corners[name] || 0) : radius;
 
-		const	step = Math.min(
-			Math.max(SETTINGS.radius_inset, value * zoom), limit
-		);
+		const	step = editor_radius_step(value, axes, zoom);
 
 		const	sx = name.indexOf("w") >= 0 ? step : axes.width - step;
 		const	sy = name.indexOf("n") >= 0 ? step : axes.height - step;
@@ -2880,6 +2973,7 @@ function
 			cy: axes.origin.y + axes.ux.y * sx + axes.uy.y * sy,
 			radius: SETTINGS.radius_size,
 			value: value,
+			step: step,
 			label_dx: axes.ux.x * flip_x - axes.uy.x,
 			label_dy: axes.ux.y * flip_x - axes.uy.y
 		});
@@ -3181,37 +3275,9 @@ function
 		marquee = {x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y};
 	}
 
-	const	margins = [];
-
-	for (const object of editor.selection)
-	{
-		const	node = object.dom || object;
-
-		const	bands = typeof el_margin_bands_local === "function"
-			? el_margin_bands_local(node)
-			: [];
-
-		for (const band of bands)
-		{
-			const	quad = editor_project(object, [
-				{x: band.x, y: band.y},
-				{x: band.x + band.width, y: band.y},
-				{x: band.x + band.width, y: band.y + band.height},
-				{x: band.x, y: band.y + band.height}
-			]);
-
-			const	a = workspace_world_to_screen(quad[0].x, quad[0].y);
-			const	b = workspace_world_to_screen(quad[1].x, quad[1].y);
-			const	d = workspace_world_to_screen(quad[3].x, quad[3].y);
-
-			margins.push({
-				x: a.x, y: a.y,
-				width: Math.hypot(b.x - a.x, b.y - a.y),
-				height: Math.hypot(d.x - a.x, d.y - a.y),
-				angle: editor_world_angle(object)
-			});
-		}
-	}
+	const	margins = editor_band_screens("el_margin_bands_local");
+	const	paddings = editor_band_screens("el_padding_bands_local");
+	const	gaps = editor_band_screens("el_gap_bands_local");
 
 	let	hover = null;
 
@@ -3338,6 +3404,8 @@ function
 		rotates: frame ? editor_rotate_zones(frame) : [],
 		radii: radii,
 		margins: margins,
+		paddings: paddings,
+		gaps: gaps,
 		guides: guides,
 		measures: measures,
 		marquee: marquee,
@@ -3417,8 +3485,21 @@ function
 	const	dx = -Math.sign(cx) || 1;
 	const	dy = -Math.sign(cy) || 1;
 
-	return ((((point.x - frame.center.x) - cx) * dx +
-		((point.y - frame.center.y) - cy) * dy) / Math.SQRT2);
+	const	along_x = ((point.x - frame.center.x) - cx) * dx;
+	const	along_y = ((point.y - frame.center.y) - cy) * dy;
+
+	/*
+	**	The pin is locked to the corner diagonal, so it can only follow the
+	**	foot of the perpendicular from the cursor onto that diagonal. For a
+	**	unit direction of (1, 1)/sqrt(2) the projected length is
+	**	(along_x + along_y) / sqrt(2), and the offset along each axis is that
+	**	length divided by sqrt(2) again -- i.e. (along_x + along_y) / 2.
+	**	Dividing only once made the pin travel sqrt(2) times the cursor.
+	**
+	**	Reported in screen pixels so it can be compared against the drawn pin.
+	*/
+
+	return ((along_x + along_y) / 2 * workspace.camera.zoom);
 }
 
 function
@@ -3928,10 +4009,17 @@ function
 		editor.handle = corner.name;
 		editor_pin_selection();
 		editor.origin_frame = editor_frame();
+		/*
+		**	Offset between where the cursor grabbed and where the pin is
+		**	actually drawn. Taken against the drawn position (corner.step)
+		**	rather than the raw radius, so a pin sitting on one of the two
+		**	clamps does not smuggle a permanent gap into the drag.
+		*/
+
 		editor.radius_grab = editor_radius_reach(
 			editor.origin_frame, corner.name,
 			editor.start_world.x, editor.start_world.y
-		) - editor_radius_start(editor.selection[0], corner.name);
+		) - corner.step;
 
 		editor_capture_origin();
 		editor_notify();
@@ -4252,13 +4340,17 @@ function
 	{
 		const	frame = editor.origin_frame;
 
-		const	along = editor_radius_reach(
+		const	zoom = workspace.camera.zoom || 1;
+
+		const	step = editor_radius_reach(
 			frame, editor.handle, world.x, world.y
 		) - (editor.radius_grab || 0);
 
 		const	limit = Math.min(frame.width, frame.height) / 2;
 
-		editor.radius_value = Math.max(0, Math.min(Math.round(along), limit));
+		editor.radius_value = Math.max(
+			0, Math.min(Math.round(step / zoom), limit)
+		);
 
 		for (const object of editor.selection)
 			editor_radius_write(object, editor.radius_value);

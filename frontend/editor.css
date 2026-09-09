@@ -219,6 +219,26 @@
 	outline-offset: -1px;
 }
 
+.ov_padding
+{
+	position: absolute;
+	transform-origin: 0 0;
+	pointer-events: none;
+	background: rgba(147, 196, 125, 0.28);
+	outline: 1px dashed rgba(147, 196, 125, 0.55);
+	outline-offset: -1px;
+}
+
+.ov_gap
+{
+	position: absolute;
+	transform-origin: 0 0;
+	pointer-events: none;
+	background: rgba(162, 133, 209, 0.28);
+	outline: 1px dashed rgba(162, 133, 209, 0.55);
+	outline-offset: -1px;
+}
+
 .ov_using
 {
 	position: absolute;

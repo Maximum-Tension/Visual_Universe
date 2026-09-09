@@ -832,16 +832,20 @@ function
 	if (typeof layout_watch === "function")
 		layout_watch(object);
 
-	if (!object.css)
-		object.css = layout_default(
-			object.x, object.y, object.width, object.height
-		);
+	const	seed_css = !object.css;
 
 	if (object.type === "text")
 	{
 		if (object.font_size === undefined)
 			object.font_size = 16;
 
+		/*
+		**	Applied up front so the css seed below measures the margin the
+		**	element will really have (a <p> margin is 1em) instead of the
+		**	margin it has at the inherited default size.
+		*/
+
+		object.dom.style.fontSize = object.font_size + "px";
 		object.dom.textContent = object.text !== undefined ? object.text : "";
 	}
 
@@ -856,6 +860,13 @@ function
 			object.dom.style[key] = object.style[key];
 
 	workspace_object_attach(object, parent || null, index);
+
+	/*
+	**	Seeded after attach so el_margins() can actually read the element.
+	*/
+
+	if (seed_css)
+		object.css = layout_default_object(object);
 
 	return (object);
 }
@@ -885,12 +896,12 @@ function
 	if (typeof layout_watch === "function")
 		layout_watch(object);
 
-	if (!object.flow && !object.css)
-		object.css = layout_default(
-			object.x, object.y, object.width, object.height
-		);
+	const	seed_css = !object.flow && !object.css;
 
 	workspace_object_attach(object, parent || null, index);
+
+	if (seed_css)
+		object.css = layout_default_object(object);
 
 	return (object);
 }
@@ -1046,14 +1057,46 @@ function
 	const	x1 = workspace_snap_bake((ax + object.width)  * zoom);
 	const	y1 = workspace_snap_bake((ay + object.height) * zoom);
 
-	if (!object.margin_cached || object.margin_cache_key !== object.css)
+	/*
+	**	font-size has to be written before the margins are read: a <p> carries
+	**	a 1em margin, so a text object baked at 32px has a 32px margin, not the
+	**	16px the element had while it still wore the default size.
+	*/
+
+	if (object.font_size !== undefined)
+		object.dom.style.fontSize =
+			workspace_snap_bake(object.font_size * zoom) + "px";
+
+	/*
+	**	Anything the margin depends on has to be part of the cache key, or the
+	**	cache keeps handing back a margin the element no longer has and every
+	**	bake places the box off by the difference.
+	*/
+
+	if (!object.margin_cached ||
+		object.margin_cache_key !== object.css ||
+		object.margin_cache_font !== object.font_size ||
+		object.margin_cache_zoom !== zoom)
 	{
 		object.margin_cache = el_margins(object.dom);
+		object.shell_cache = typeof el_shell === "function"
+			? el_shell(object.dom)
+			: {x: 0, y: 0};
 		object.margin_cache_key = object.css;
+		object.margin_cache_font = object.font_size;
+		object.margin_cache_zoom = zoom;
 		object.margin_cached = true;
 	}
 
 	const	edge = object.margin_cache;
+
+	/*
+	**	object.width/height are the border box. style.width only means the
+	**	border box under border-box sizing, so take the padding and border
+	**	back off when the element is content-box.
+	*/
+
+	const	shell = object.shell_cache || {x: 0, y: 0};
 	const	css = object.css || {};
 	const	style = object.dom.style;
 
@@ -1145,8 +1188,10 @@ function
 
 	if (workspace_is_frame(object) && zoom !== 1)
 	{
-		object.dom.style.width  = object.width + "px";
-		object.dom.style.height = object.height + "px";
+		object.dom.style.width  =
+			Math.max(0, object.width - shell.x) + "px";
+		object.dom.style.height =
+			Math.max(0, object.height - shell.y) + "px";
 		object.dom.style.transformOrigin = "0 0";
 
 		const	cx = object.width * zoom / 2;
@@ -1164,22 +1209,20 @@ function
 		if (verbatim && non_px(css.width))
 			object.dom.style.width = css.width;
 		else
-			object.dom.style.width = (x1 - x0) + "px";
+			object.dom.style.width =
+				Math.max(0, (x1 - x0) - shell.x * zoom) + "px";
 
 		if (verbatim && non_px(css.height))
 			object.dom.style.height = css.height;
 		else
-			object.dom.style.height = (y1 - y0) + "px";
+			object.dom.style.height =
+				Math.max(0, (y1 - y0) - shell.y * zoom) + "px";
 
 		if (workspace_is_frame(object))
 			object.dom.style.transformOrigin = "";
 
 		object.dom.style.transform = spin;
 	}
-
-	if (object.font_size !== undefined)
-		object.dom.style.fontSize =
-			workspace_snap_bake(object.font_size * zoom) + "px";
 
 	if (object.radius_corners)
 	{

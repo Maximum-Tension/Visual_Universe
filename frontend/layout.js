@@ -268,6 +268,27 @@ function
 	});
 }
 
+/*
+**	left/top place the margin box, object.x/y are the border box. Every seed
+**	of a fresh css block has to subtract the margin the same way
+**	layout_commit() does, or layout_resolve() reads the value back one
+**	margin lower than it was written. Requires object.dom to be in the
+**	document already, otherwise getComputedStyle has nothing to report.
+*/
+
+function
+	layout_default_object(object)
+{
+	const	edge = object.dom && typeof el_margins === "function"
+		? el_margins(object.dom)
+		: {left: 0, top: 0};
+
+	return (layout_default(
+		object.x - edge.left, object.y - edge.top,
+		object.width, object.height
+	));
+}
+
 
 function
 	layout_declarations(object)
@@ -542,7 +563,6 @@ function
 	const	style = object.dom.style;
 
 	const	live = el_local(object.dom);
-	const	edge = el_margins(object.dom);
 
 	if (!object.css)
 		object.css = {};
@@ -550,8 +570,16 @@ function
 	layout_adopt_axis(object.css, LAYOUT_AXES[0], style);
 	layout_adopt_axis(object.css, LAYOUT_AXES[1], style);
 
-	object.x = live.x + edge.left;
-	object.y = live.y + edge.top;
+	/*
+	**	el_local() reads offsetLeft/offsetTop, which are already the border
+	**	box position, i.e. the margin has been walked past. object.x/y use
+	**	that same border box convention (layout_sync assigns live.x/live.y
+	**	straight across), so adding el_margins() here counted it twice and
+	**	the style MutationObserver fed the surplus back in on every write.
+	*/
+
+	object.x = live.x;
+	object.y = live.y;
 	object.width = Math.max(1, live.width);
 	object.height = Math.max(1, live.height);
 
@@ -591,6 +619,13 @@ function
 
 	object.watcher = new MutationObserver(function ()
 	{
+		/*
+		**	A style or class edit can change the margin, so the bake cache
+		**	has to be dropped even when nothing else is done here.
+		*/
+
+		object.margin_cached = false;
+
 		if (workspace.painting)
 			return ;
 
