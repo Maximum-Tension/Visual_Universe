@@ -85,25 +85,54 @@ function
 		const	sign = offset < 0 ? "-" : "+";
 
 		return ("calc(" + percent + "% " + sign + " " +
-			Math.abs(Math.round(offset * 100) / 100) + "px)");
+			Math.abs(layout_trim(offset)) + "px)");
 	}
 
 	const	unit = layout_unit(text);
 
 	if (unit === null || unit === "px" || unit === "")
-		return ((Math.round(value * 100) / 100) + "px");
+		return (layout_trim(value) + "px");
 
 	const	scale = layout_scale(element, property, unit, parent_size);
 
 	if (scale === null || scale === undefined)
-		return ((Math.round(value * 10000) / 10000) + unit);
+		return (layout_trim(value, layout_places() + 2) + unit);
 
 	if (!scale)
 		return (unit === "%" ? "0%" : "0" + unit);
 
-	return ((Math.round(value / scale * 10000) / 10000) + unit);
+	return (layout_trim(value / scale, layout_places() + 2) + unit);
 }
 
+
+/*
+**	How finely a length is worth writing out.
+**
+**	Two decimals is plenty at ordinary zooms and keeps the css readable, but a
+**	hundredth of a world unit is a visible step once the view is magnified
+**	enough: at 256x it is two and a half screen pixels, which puts a grid back
+**	under anything trying to move by less than that. The precision therefore
+**	climbs with the zoom, far enough to stay under a device pixel.
+*/
+
+function
+	layout_places()
+{
+	if (typeof workspace === "undefined" || !workspace.camera)
+		return (2);
+
+	const	scale = (workspace.camera.zoom || 1) * (workspace.dpr || 1);
+
+	return (Math.max(2, Math.min(6, Math.ceil(Math.log10(scale)) + 2)));
+}
+
+function
+	layout_trim(value, places)
+{
+	const	step = Math.pow(10, places === undefined ? layout_places() : places);
+
+	return (Math.round(value * step) / step);
+}
 
 function
 	layout_resolve_axis(css, axis, parent_size, fallback, element)

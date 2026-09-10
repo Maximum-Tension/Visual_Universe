@@ -204,19 +204,39 @@
 	backdrop-filter: none !important;
 }
 
-#viewport.is_interacting #pixels
+/*
+**	The pixel grid is left alone while the view is moving. Dropping it for the
+**	duration and putting it back on the next still frame read as a flash on
+**	every wheel notch; it costs little to keep drawing, and the alpha already
+**	fades it out on its own as the cells close up.
+*/
+
+#pixels
 {
-	display: none !important;
+	transition: opacity 140ms linear;
 }
+
+/*
+**	Spacing is outlined all the time and only filled under the pointer, so a
+**	selected object reads as a set of quiet frames until you go looking at one
+**	of them. The dimmed outline is the resting state.
+*/
 
 .ov_margin
 {
 	position: absolute;
 	transform-origin: 0 0;
 	pointer-events: none;
-	background: rgba(246, 178, 107, 0.28);
-	outline: 1px dashed rgba(246, 178, 107, 0.55);
+	background: none;
+	outline: 1px dashed rgba(246, 178, 107, 0.3);
 	outline-offset: -1px;
+	transition: background-color 90ms linear, outline-color 90ms linear;
+}
+
+.ov_margin.is_hot
+{
+	background: rgba(246, 178, 107, 0.28);
+	outline-color: rgba(246, 178, 107, 1);
 }
 
 .ov_padding
@@ -224,9 +244,61 @@
 	position: absolute;
 	transform-origin: 0 0;
 	pointer-events: none;
-	background: rgba(147, 196, 125, 0.28);
-	outline: 1px dashed rgba(147, 196, 125, 0.55);
+	box-sizing: border-box;
+	background: none;
+	border-style: solid;
+	border-color: transparent;
+	outline: 1px dashed rgba(147, 196, 125, 0.3);
 	outline-offset: -1px;
+	transition: border-color 90ms linear, outline-color 90ms linear;
+}
+
+/*
+**	The inner edge of the frame. inset 0 on a child sits on the padding box,
+**	which is exactly where the border ends, so this traces the hole.
+*/
+
+.ov_padding::after
+{
+	content: "";
+	position: absolute;
+	inset: 0;
+	outline: 1px dashed rgba(147, 196, 125, 0.3);
+	transition: outline-color 90ms linear;
+}
+
+.ov_padding.is_hot
+{
+	border-color: rgba(147, 196, 125, 0.28);
+	outline-color: rgba(147, 196, 125, 1);
+}
+
+.ov_padding.is_hot::after
+{
+	outline-color: rgba(147, 196, 125, 1);
+}
+
+.ov_space_label
+{
+	position: absolute;
+	transform: translate(-100%, -100%);
+	pointer-events: none;
+	z-index: 30;
+	padding: 1px 6px;
+	border-radius: 4px;
+	font: 600 11px/1.5 ui-monospace, monospace;
+	color: #1c1c1c;
+	white-space: nowrap;
+}
+
+.ov_space_label_margin
+{
+	background: #ffb59c;
+}
+
+.ov_space_label_padding
+{
+	background: #f2ff94;
 }
 
 .ov_gap
@@ -262,12 +334,18 @@
 **	the two kinds share one set of files and differ only by colour here.
 */
 
+.ov_margin_inset.is_hot
+{
+	background: rgba(246, 178, 107, 0.18);
+}
+
 .ov_space
 {
 	position: absolute;
 	transform-origin: 50% 50%;
 	pointer-events: none;
 	overflow: visible;
+	z-index: 20;
 }
 
 .ov_space_margin

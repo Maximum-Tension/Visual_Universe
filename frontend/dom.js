@@ -548,20 +548,60 @@ function
 	const	box = el_local(element);
 	const	bands = [];
 
+	/*
+	**	Each band keeps to the width or height of the box itself, so the four
+	**	of them read as a cross with the corners left open rather than a ring
+	**	that boxes the whole thing in.
+	**
+	**	A negative margin pulls the element over its neighbour instead of
+	**	holding it off, so the band it describes falls inside the box rather
+	**	than outside it. Those are marked inset, and are let a hair past the
+	**	two ends of the side they belong to: standing slightly proud of the
+	**	object is what tells you at a glance that the value went under zero
+	**	rather than the band simply being a thin one on the outside.
+	*/
+
+	const	over = SETTINGS.margin_inset_overhang;
+
+	const	push = function (band, negative)
+	{
+		if (!negative)
+		{
+			bands.push(band);
+			return ;
+		}
+
+		band.inset = true;
+		bands.push(band);
+	};
+
 	if (m.top)
-		bands.push({x: -m.left, y: -m.top,
-			width: box.width + m.left + m.right, height: m.top});
+		push(m.top > 0
+			? {x: 0, y: -m.top, width: box.width, height: m.top}
+			: {x: -over, y: 0, width: box.width + over * 2,
+				height: -m.top},
+			m.top < 0);
 
 	if (m.bottom)
-		bands.push({x: -m.left, y: box.height,
-			width: box.width + m.left + m.right, height: m.bottom});
+		push(m.bottom > 0
+			? {x: 0, y: box.height, width: box.width, height: m.bottom}
+			: {x: -over, y: box.height + m.bottom,
+				width: box.width + over * 2, height: -m.bottom},
+			m.bottom < 0);
 
 	if (m.left)
-		bands.push({x: -m.left, y: 0, width: m.left, height: box.height});
+		push(m.left > 0
+			? {x: -m.left, y: 0, width: m.left, height: box.height}
+			: {x: 0, y: -over, width: -m.left,
+				height: box.height + over * 2},
+			m.left < 0);
 
 	if (m.right)
-		bands.push({x: box.width, y: 0, width: m.right,
-			height: box.height});
+		push(m.right > 0
+			? {x: box.width, y: 0, width: m.right, height: box.height}
+			: {x: box.width + m.right, y: -over, width: -m.right,
+				height: box.height + over * 2},
+			m.right < 0);
 
 	return (bands);
 }
@@ -687,47 +727,46 @@ function
 	});
 }
 
+/*
+**	The padding as one continuous frame rather than four separate strips.
+**	Cutting the ring into bands meant whichever pair owned the corners left
+**	the other pair stopping short of the surfaces it belongs to, so the ring
+**	is handed over whole: the box it encloses plus how thick it is on each
+**	side, and the overlay draws it with borders so the corners mitre.
+*/
+
 function
-	el_padding_bands_local(element)
+	el_padding_ring_local(element)
 {
 	const	p = el_padding(element);
 
 	if (!p.top && !p.right && !p.bottom && !p.left)
-		return ([]);
+		return (null);
 
 	const	inner = el_inner_local(element);
 
 	if (!inner.width || !inner.height)
-		return ([]);
-
-	const	side_y = inner.y + p.top;
-	const	side_h = Math.max(0, inner.height - p.top - p.bottom);
-	const	bands = [];
+		return (null);
 
 	/*
-	**	Corners go to the horizontal bands, so the four pieces tile the ring
-	**	without overlapping and the dashed outlines do not double up.
+	**	Pinched back if the two sides between them ask for more than there is,
+	**	so the frame stays inside the element rather than folding over itself.
 	*/
 
-	if (p.top)
-		bands.push({x: inner.x, y: inner.y,
-			width: inner.width, height: Math.min(p.top, inner.height)});
+	const	across = p.left + p.right;
+	const	down = p.top + p.bottom;
 
-	if (p.bottom)
-		bands.push({x: inner.x, y: inner.y + inner.height -
-			Math.min(p.bottom, inner.height),
-			width: inner.width, height: Math.min(p.bottom, inner.height)});
+	const	fit_x = across > inner.width ? inner.width / across : 1;
+	const	fit_y = down > inner.height ? inner.height / down : 1;
 
-	if (p.left && side_h)
-		bands.push({x: inner.x, y: side_y,
-			width: Math.min(p.left, inner.width), height: side_h});
-
-	if (p.right && side_h)
-		bands.push({x: inner.x + inner.width -
-			Math.min(p.right, inner.width), y: side_y,
-			width: Math.min(p.right, inner.width), height: side_h});
-
-	return (bands);
+	return ({
+		x: inner.x, y: inner.y,
+		width: inner.width, height: inner.height,
+		edge: {
+			top: p.top * fit_y, right: p.right * fit_x,
+			bottom: p.bottom * fit_y, left: p.left * fit_x
+		}
+	});
 }
 
 /*

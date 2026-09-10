@@ -108,11 +108,11 @@ function
 		**	Colour stays in the stylesheet through fill.
 		*/
 
-		if (node.dataset.art !== zone.art.path)
+		if (node.dataset.art !== zone.view + zone.art.path)
 		{
-			node.setAttribute("viewBox", zone.art.view);
+			node.setAttribute("viewBox", zone.view);
 			node.firstElementChild.setAttribute("d", zone.art.path);
-			node.dataset.art = zone.art.path;
+			node.dataset.art = zone.view + zone.art.path;
 		}
 
 		node.style.display = "";
@@ -198,7 +198,16 @@ function
 	if (data.margins && !data.editing)
 		for (const band of data.margins)
 		{
-			const	node = overlay_take("margin", "ov_margin");
+			/*
+			**	An inset band lies over the element itself, so it is outlined
+			**	rather than shaded and does not bury what it sits on.
+			*/
+
+			const	node = band.inset
+				? overlay_take("margin_inset", "ov_margin ov_margin_inset")
+				: overlay_take("margin", "ov_margin");
+
+			node.classList.toggle("is_hot", !!band.hot);
 
 			overlay_box(node, band.x, band.y, band.width, band.height,
 				band.angle);
@@ -210,12 +219,24 @@ function
 	*/
 
 	if (data.paddings && !data.editing)
-		for (const band of data.paddings)
+		for (const ring of data.paddings)
 		{
 			const	node = overlay_take("padding", "ov_padding");
 
-			overlay_box(node, band.x, band.y, band.width, band.height,
-				band.angle);
+			node.classList.toggle("is_hot", !!ring.hot);
+
+			/*
+			**	Drawn as borders on one box, so the four sides each run the
+			**	whole way to their own surfaces and meet at mitred corners.
+			*/
+
+			node.style.borderTopWidth = ring.edge.top + "px";
+			node.style.borderRightWidth = ring.edge.right + "px";
+			node.style.borderBottomWidth = ring.edge.bottom + "px";
+			node.style.borderLeftWidth = ring.edge.left + "px";
+
+			overlay_box(node, ring.x, ring.y, ring.width, ring.height,
+				ring.angle);
 		}
 
 	if (data.gaps && !data.editing)
@@ -402,6 +423,24 @@ function
 	}
 
 	overlay_spaces(data.editing ? null : data.spaces);
+
+	/*
+	**	Readout of the value being changed, off the corner of the pointer.
+	*/
+
+	if (data.space_label)
+	{
+		const	tag = overlay_take("space_label",
+			"ov_space_label ov_space_label_" + data.space_label.kind);
+
+		tag.className = "ov_space_label ov_space_label_" +
+			data.space_label.kind;
+
+		tag.textContent = data.space_label.value;
+
+		tag.style.left = (data.space_label.x - SETTINGS.space_label_gap) + "px";
+		tag.style.top = (data.space_label.y - SETTINGS.space_label_gap) + "px";
+	}
 
 	overlay_trim();
 }

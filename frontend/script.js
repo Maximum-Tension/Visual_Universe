@@ -1,6 +1,6 @@
 
 const	SETTINGS = {
-	smooth_on_zoom: false,
+	smooth_on_zoom: true,
 	freeze_pages: true,
 	hold_to_activate: 1000,
 	paste_html_as_page: false,
@@ -20,6 +20,19 @@ const	SETTINGS = {
 	space_grab: 7,
 	space_offset: 7,
 	space_room: 32,
+	space_slack: 0.5,
+	space_reveal: 46,
+	zoom_glide: 0.22,
+	pan_glide: 0.25,
+	pan_glide_hold: 180,
+	zoom_glide_hold: 180,
+	margin_inset_overhang: 1,
+	space_label_gap: 10,
+	space_clash: 26,
+	space_ease: 0.2,
+	space_snap: 10,
+	space_snap_screen: 8,
+	space_reveal_bare: 20,
 	radius_label_gap: 14,
 	interact_release: 140,
 	snap_distance: 6,
@@ -52,6 +65,10 @@ const	workspace = {
 	scroll_speed: 0.4,
 	dpr: 1,
 	baked_zoom: 1,
+	zoom_goal: null,
+	zoom_glide: 0,
+	pan_goal: null,
+	pan_glide: 0,
 	bake_timer: null,
 	bake_delay: 120,
 	pixels_image: "",
@@ -72,10 +89,29 @@ function
 	return (Math.round(value * workspace.dpr) / workspace.dpr);
 }
 
+/*
+**	Rounds a baked coordinate onto a device pixel, which is what keeps edges
+**	crisp. Baked values are in the baked zoom's units, not the live one, so
+**	the rounding has to be done in the scale the thing is actually drawn at:
+**	rounding in baked units means that a view zoomed past the bake lands
+**	everything on whole world units, which puts a whole pixel grid back under
+**	anything trying to move by less than one.
+*/
+
 function
 	workspace_snap_bake(value)
 {
-	return (workspace_smoothing() ? workspace_snap(value) : value);
+	if (!workspace_smoothing())
+		return (value);
+
+	const	baked = workspace.baked_zoom || 1;
+	const	scale = (workspace.camera.zoom || baked) / baked *
+		(workspace.dpr || 1);
+
+	if (!(scale > 0))
+		return (workspace_snap(value));
+
+	return (Math.round(value * scale) / scale);
 }
 
 function
@@ -85,11 +121,15 @@ function
 }
 
 function
+	workspace_zoom_clamp(zoom)
+{
+	return (Math.max(workspace.zoom_min, Math.min(zoom, workspace.zoom_max)));
+}
+
+function
 	workspace_zoom_set(zoom)
 {
-	workspace.camera.zoom = Math.max(
-		workspace.zoom_min, Math.min(zoom, workspace.zoom_max)
-	);
+	workspace.camera.zoom = workspace_zoom_clamp(zoom);
 
 	return (workspace.camera.zoom);
 }
@@ -1359,6 +1399,70 @@ function
 }
 
 
+/*
+**	Spacing we wrote ourselves is held in baked units, the same as every other
+**	length on the element. When the bake scale moves, the element is relaid
+**	out at the new one and those have to come with it: leaving them behind at
+**	the old scale puts the element out by the difference, which reads as the
+**	object creeping up or down the moment you zoom.
+**
+**	This runs across the tree before the layout is resolved, since resolving a
+**	position adds the margin back on and would otherwise be reading the old
+**	scale against the new one.
+**
+**	Only inline pixel values are touched. Spacing that comes from a stylesheet
+**	is either in an em, which follows the font size the bake is already
+**	rewriting, or it belongs to a page laid out at its own scale and is
+**	nothing to do with this.
+*/
+
+const	SPACE_EDGES = [
+	"marginTop", "marginRight", "marginBottom", "marginLeft",
+	"paddingTop", "paddingRight", "paddingBottom", "paddingLeft"
+];
+
+function
+	workspace_rescale_space(list, zoom)
+{
+	for (const object of list)
+	{
+		if (object.dom && object.dom.style)
+		{
+			if (object.space_scale === undefined)
+				object.space_scale = zoom;
+			else if (object.space_scale !== zoom)
+			{
+				const	ratio = zoom / object.space_scale;
+
+				for (const name of SPACE_EDGES)
+				{
+					const	text = object.dom.style[name];
+
+					if (!text || text.slice(-2) !== "px")
+						continue ;
+
+					const	value = parseFloat(text);
+
+					if (!isFinite(value))
+						continue ;
+
+					object.dom.style[name] = (value * ratio) + "px";
+				}
+
+				object.space_scale = zoom;
+				object.margin_cached = false;
+			}
+		}
+
+		/*
+		**	A page holds its own scale, so its contents are left alone.
+		*/
+
+		if (object.children.length && object.type !== "page")
+			workspace_rescale_space(object.children, zoom);
+	}
+}
+
 function
 	workspace_bake(zoom)
 {
@@ -1371,6 +1475,8 @@ function
 		zoom = 1;
 
 	workspace.baked_zoom = zoom;
+
+	workspace_rescale_space(workspace.objects, zoom);
 
 	layout_resolve_list(workspace.objects, 0, 0);
 
@@ -1547,6 +1653,160 @@ function
 }
 
 
+/*
+**	Wheel zoom runs to a goal rather than landing on it. Each notch moves the
+**	goal and a frame loop closes whatever is left of the distance by a fixed
+**	fraction, which reads as an ease out: quick at first, settling at the end.
+**	The world point under the pointer is held still throughout, so the view
+**	still zooms where you are pointing.
+*/
+
+/*
+**	Wheel scrolling runs to a goal the same way the zoom does: each notch adds
+**	to where the view is headed and a frame loop closes what is left of the
+**	distance by a fixed fraction, which reads as an ease out. Dragging the
+**	view by hand is untouched, since a hand already has its own easing.
+*/
+
+function
+	workspace_pan_glide(dx, dy)
+{
+	const	speed = workspace.scroll_speed / workspace.camera.zoom;
+
+	const	held = workspace.pan_goal &&
+		workspace.pan_goal.at + SETTINGS.pan_glide_hold > Date.now();
+
+	const	from = held
+		? workspace.pan_goal
+		: {x: workspace.camera.x, y: workspace.camera.y};
+
+	workspace.pan_goal = {
+		x: from.x + dx * speed,
+		y: from.y + dy * speed,
+		at: Date.now()
+	};
+
+	if (workspace.pan_glide)
+		return ;
+
+	const	step = function ()
+	{
+		const	aim = workspace.pan_goal;
+
+		if (!aim)
+		{
+			workspace.pan_glide = 0;
+			return ;
+		}
+
+		const	gx = aim.x - workspace.camera.x;
+		const	gy = aim.y - workspace.camera.y;
+
+		const	zoom = workspace.camera.zoom;
+
+		/*
+		**	Settled once what is left would not move the view by a whole
+		**	device pixel.
+		*/
+
+		if (Math.abs(gx) * zoom < 0.05 && Math.abs(gy) * zoom < 0.05)
+		{
+			workspace.camera.x = aim.x;
+			workspace.camera.y = aim.y;
+			workspace.pan_glide = 0;
+			workspace.pan_goal = null;
+
+			workspace_interact(true);
+			workspace_update();
+			return ;
+		}
+
+		workspace.camera.x += gx * SETTINGS.pan_glide;
+		workspace.camera.y += gy * SETTINGS.pan_glide;
+
+		workspace_interact(true);
+		workspace_update();
+
+		workspace.pan_glide = requestAnimationFrame(step);
+	};
+
+	workspace.pan_glide = requestAnimationFrame(step);
+}
+
+function
+	workspace_zoom_glide(client_x, client_y, factor)
+{
+	/*
+	**	A zoom takes the view over; any scroll still running would only fight
+	**	it for the camera.
+	*/
+
+	workspace.pan_goal = null;
+
+	const	rect = workspace.viewport.getBoundingClientRect();
+
+	const	goal = workspace.zoom_goal &&
+		workspace.zoom_goal.at + SETTINGS.zoom_glide_hold > Date.now()
+		? workspace.zoom_goal.zoom
+		: workspace.camera.zoom;
+
+	workspace.zoom_goal = {
+		zoom: workspace_zoom_clamp(goal * factor),
+		x: client_x - rect.left,
+		y: client_y - rect.top,
+		world: workspace_screen_to_world(client_x, client_y),
+		at: Date.now()
+	};
+
+	if (workspace.zoom_glide)
+		return ;
+
+	const	step = function ()
+	{
+		const	aim = workspace.zoom_goal;
+
+		if (!aim)
+		{
+			workspace.zoom_glide = 0;
+			return ;
+		}
+
+		const	gap = Math.log(aim.zoom / workspace.camera.zoom);
+
+		/*
+		**	Close on the goal in log space, so the same fraction of the way is
+		**	covered whichever direction the wheel went.
+		*/
+
+		const	next = Math.abs(gap) < 0.0005
+			? aim.zoom
+			: workspace.camera.zoom * Math.exp(gap * SETTINGS.zoom_glide);
+
+		workspace_zoom_set(next);
+
+		workspace.camera.x = aim.world.x - aim.x / workspace.camera.zoom;
+		workspace.camera.y = aim.world.y - aim.y / workspace.camera.zoom;
+
+		workspace_interact(true);
+		workspace_update();
+
+		if (workspace.camera.zoom === aim.zoom)
+		{
+			workspace.zoom_glide = 0;
+			workspace.zoom_goal = null;
+
+			if (workspace_smoothing())
+				workspace_bake_schedule();
+
+			return ;
+		}
+
+		workspace.zoom_glide = requestAnimationFrame(step);
+	};
+
+	workspace.zoom_glide = requestAnimationFrame(step);
+}
+
 function
 	workspace_zoom_at(client_x, client_y, factor)
 {
@@ -1574,6 +1834,13 @@ function
 {
 	if (event.button !== 1 && !(event.button === 0 && workspace.space))
 		return ;
+
+	/*
+	**	A hand on the view wins outright over anything still gliding.
+	*/
+
+	workspace.pan_goal = null;
+	workspace.zoom_goal = null;
 
 	event.preventDefault();
 
@@ -1657,7 +1924,7 @@ function
 
 	if (event.ctrlKey || event.metaKey)
 	{
-		workspace_zoom_at(
+		workspace_zoom_glide(
 			event.clientX,
 			event.clientY,
 			Math.exp(-delta.y * SETTINGS.zoom_speed)
@@ -1678,11 +1945,7 @@ function
 		editor_scroll_at(event.clientX, event.clientY, dx, dy))
 		return ;
 
-	workspace.camera.x += dx * workspace.scroll_speed / workspace.camera.zoom;
-	workspace.camera.y += dy * workspace.scroll_speed / workspace.camera.zoom;
-
-	workspace_interact(true);
-	workspace_update();
+	workspace_pan_glide(dx, dy);
 }
 
 
@@ -1695,13 +1958,23 @@ function
 	const	cell = zoom;
 	const	min  = SETTINGS.pixel_grid_min_cell;
 
-	if (!SETTINGS.pixel_grid || cell < min)
+	if (!SETTINGS.pixel_grid)
 	{
 		workspace.pixels.style.display = "none";
 		return ;
 	}
 
+	/*
+	**	Left in the page and faded rather than dropped, so it comes and goes
+	**	at the cell limit without a step. The alpha ramp below has already
+	**	taken it to nothing by the time this bites, so nothing jumps.
+	*/
+
 	workspace.pixels.style.display = "block";
+	workspace.pixels.style.opacity = cell < min ? "0" : "1";
+
+	if (cell < min)
+		return ;
 
 	const	ramp  = Math.min(1, (cell - min) / min);
 	const	line  = 1 / workspace.dpr;
@@ -1731,7 +2004,6 @@ function
 {
 	const	bounds = workspace_visible_bounds(0);
 	const	out = [];
-
 	const	collect = function (list, region)
 	{
 		const	parent = list.length ? list[0].parent : null;
@@ -1891,6 +2163,14 @@ function
 	workspace.space_held = true;
 
 	workspace_space_sync();
+
+	/*
+	**	Lands on the edit already under the pointer, so letting go of the
+	**	whole-pixel grain shows up without having to jog the mouse first.
+	*/
+
+	if (typeof editor_replay_pointer === "function")
+		editor_replay_pointer();
 }
 
 
@@ -1903,6 +2183,9 @@ function
 	workspace.space_held = false;
 
 	workspace_space_apply(false);
+
+	if (typeof editor_replay_pointer === "function")
+		editor_replay_pointer();
 }
 
 

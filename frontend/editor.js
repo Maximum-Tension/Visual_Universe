@@ -17,6 +17,11 @@ const	editor = {
 	radius_single: false,
 	radius_hover: null,
 	space: null,
+	space_point: null,
+	space_ease: null,
+	space_hold: null,
+	gap_marks: [],
+	space_frame: 0,
 	space_hover: null,
 	media: null,
 	media_wheel: null,
@@ -233,6 +238,119 @@ function
 **	nested parents or rotation is fixed for all three at once.
 */
 
+/*
+**	A ring goes through the same projection as a band, but keeps its four edge
+**	thicknesses so the overlay can draw it as one frame with mitred corners
+**	instead of four strips that have to argue over the corners.
+*/
+
+/*
+**	Where the pointer is in world space, or null when it has not been seen.
+**	Used to work out which strip of spacing it is over, since a strip is only
+**	shaded while the pointer is actually in it.
+*/
+
+function
+	editor_pointer_world()
+{
+	if (!editor.space_point)
+		return (null);
+
+	const	rect = workspace.viewport.getBoundingClientRect();
+
+	return (workspace_screen_to_world(
+		rect.left + editor.space_point.x,
+		rect.top + editor.space_point.y
+	));
+}
+
+function
+	editor_inside_quad(quad, point)
+{
+	if (!point)
+		return (false);
+
+	const	local = editor_quad_local(quad, point.x, point.y);
+
+	if (!local)
+		return (false);
+
+	return (local.x >= 0 && local.y >= 0 &&
+		local.x <= local.width && local.y <= local.height);
+}
+
+function
+	editor_ring_screens(reader)
+{
+	const	read = typeof window !== "undefined" ? window[reader] : null;
+
+	if (typeof read !== "function")
+		return ([]);
+
+	const	zoom = workspace.camera.zoom;
+	const	out = [];
+	const	point = editor_pointer_world();
+
+	for (const object of editor.selection)
+	{
+		const	node = object.dom || object;
+
+		let	ring = null;
+
+		try
+		{
+			ring = read(node);
+		}
+		catch (error)
+		{
+			ring = null;
+		}
+
+		if (!ring || !(ring.width > 0) || !(ring.height > 0))
+			continue ;
+
+		const	quad = editor_project(object, [
+			{x: ring.x, y: ring.y},
+			{x: ring.x + ring.width, y: ring.y},
+			{x: ring.x + ring.width, y: ring.y + ring.height},
+			{x: ring.x, y: ring.y + ring.height}
+		]);
+
+		const	a = workspace_world_to_screen(quad[0].x, quad[0].y);
+		const	b = workspace_world_to_screen(quad[1].x, quad[1].y);
+		const	d = workspace_world_to_screen(quad[3].x, quad[3].y);
+
+		/*
+		**	Over the frame itself, not the hole in the middle of it.
+		*/
+
+		const	local = point ? editor_quad_local(quad, point.x, point.y) : null;
+
+		const	hot = !!local && local.x >= 0 && local.y >= 0 &&
+			local.x <= local.width && local.y <= local.height &&
+			!(local.x > ring.edge.left &&
+				local.y > ring.edge.top &&
+				local.x < local.width - ring.edge.right &&
+				local.y < local.height - ring.edge.bottom);
+
+		out.push({
+			x: a.x, y: a.y,
+			width: Math.hypot(b.x - a.x, b.y - a.y),
+			height: Math.hypot(d.x - a.x, d.y - a.y),
+			angle: editor_world_angle(object),
+			hot: hot,
+			edge: {
+				top: ring.edge.top * zoom,
+				right: ring.edge.right * zoom,
+				bottom: ring.edge.bottom * zoom,
+				left: ring.edge.left * zoom
+			}
+		});
+	}
+
+	return (out);
+}
+
 function
 	editor_band_screens(reader)
 {
@@ -242,6 +360,7 @@ function
 		return ([]);
 
 	const	out = [];
+	const	point = editor_pointer_world();
 
 	for (const object of editor.selection)
 	{
@@ -280,7 +399,9 @@ function
 				x: a.x, y: a.y,
 				width: Math.hypot(b.x - a.x, b.y - a.y),
 				height: Math.hypot(d.x - a.x, d.y - a.y),
-				angle: angle
+				angle: angle,
+				inset: !!band.inset,
+				hot: editor_inside_quad(quad, point)
 			});
 		}
 	}
@@ -998,9 +1119,29 @@ function
 		: {x: object.x, y: object.y,
 			width: object.width, height: object.height};
 
+	/*
+	**	el_local() comes from offsetLeft and friends, which the browser hands
+	**	back as whole numbers however the element was actually placed. Reading
+	**	geometry back through them therefore rubs out any fraction, which is
+	**	what used to flatten a free drag the moment it was let go of.
+	**
+	**	So where the live figure only differs from the one already held by the
+	**	rounding itself, the held one is kept. Anything larger than that is a
+	**	real move the layout made on its own, and wins as before.
+	*/
+
+	const	exact = function (measured, held)
+	{
+		return (typeof held === "number" && Math.abs(measured - held) <= 0.5
+			? held
+			: measured);
+	};
+
 	const	snapshot = {
-		x: live.x, y: live.y,
-		width: live.width, height: live.height,
+		x: exact(live.x, object.x),
+		y: exact(live.y, object.y),
+		width: exact(live.width, object.width),
+		height: exact(live.height, object.height),
 		rotation: node ? el_rotation(node) : object.rotation,
 		radius: object.radius,
 		radius_corners: object.radius_corners
@@ -1243,6 +1384,26 @@ function
 function
 	editor_snap_rect(rect, moving, lock_x, lock_y, include_children, edges)
 {
+	/*
+	**	Space asks for free movement, so the guides let go along with the
+	**	whole-pixel grain. Snapping to a neighbour would put back exactly the
+	**	pull that was being asked away.
+	*/
+
+	if (workspace.space_held)
+	{
+		/*
+		**	Cleared as well as skipped. Leaving the last set on screen would
+		**	go on claiming an alignment that is no longer being held to, and
+		**	they come straight back when the key does.
+		*/
+
+		editor.guides = [];
+		editor.gap_marks = [];
+
+		return ({dx: 0, dy: 0, guides: []});
+	}
+
 	const	threshold = SETTINGS.snap_distance / workspace.camera.zoom;
 	const	region = workspace_visible_bounds(SETTINGS.snap_view_margin);
 	const	candidates = editor_snap_candidates(
@@ -1401,6 +1562,169 @@ function
 	editor.guides = guides;
 
 	return ({dx: dx, dy: dy});
+}
+
+/*
+**	Equal spacing snapping.
+**
+**	Neighbours already sitting at a regular interval set an expectation, so a
+**	rect arriving at the end of such a run, or dropping into the middle of a
+**	pair, is pulled onto the spacing they already keep rather than onto any
+**	one edge. Two shapes are enough to make a run: the gap between them is the
+**	interval, and a third joining them is asked to match it.
+**
+**	Reported alongside the offset are the spans that were matched, which the
+**	overlay draws the same way it draws any other measurement.
+*/
+
+function
+	editor_gap_run(rect, moving, axis)
+{
+	const	region = workspace_visible_bounds(SETTINGS.snap_view_margin);
+	const	entries = editor_snap_candidates(moving, false, null, region);
+
+	const	near = axis === "x" ? "y" : "x";
+	const	size = axis === "x" ? "width" : "height";
+	const	across = axis === "x" ? "height" : "width";
+
+	const	out = [];
+
+	for (const entry of entries)
+	{
+		const	other = entry.rect;
+
+		/*
+		**	Only things standing alongside the rect count. A shape off on
+		**	another row has nothing to say about the spacing on this one.
+		*/
+
+		if (other[near] >= rect[near] + rect[across] ||
+			rect[near] >= other[near] + other[across])
+			continue ;
+
+		out.push({from: other[axis], to: other[axis] + other[size]});
+	}
+
+	out.sort(function (a, b) { return (a.from - b.from); });
+
+	return (out);
+}
+
+function
+	editor_gap_axis(rect, moving, axis)
+{
+	const	size = axis === "x" ? "width" : "height";
+	const	run = editor_gap_run(rect, moving, axis);
+
+	if (run.length < 2)
+		return (null);
+
+	const	threshold = SETTINGS.snap_distance / workspace.camera.zoom;
+	const	start = rect[axis];
+	const	end = start + rect[size];
+
+	let	best = null;
+
+	const	offer = function (place, spans)
+	{
+		const	shift = place - start;
+
+		if (Math.abs(shift) > threshold)
+			return ;
+
+		if (best && Math.abs(best.shift) <= Math.abs(shift))
+			return ;
+
+		best = {shift: shift, spans: spans};
+	};
+
+	for (let i = 1; i < run.length; i++)
+	{
+		const	left = run[i - 1];
+		const	right = run[i];
+		const	gap = right.from - left.to;
+
+		if (gap <= 0.5)
+			continue ;
+
+		/*
+		**	Carrying the run on past either end.
+		*/
+
+		offer(right.to + gap, [
+			{from: left.to, to: right.from},
+			{from: right.to, to: right.to + gap}
+		]);
+
+		offer(left.from - gap - rect[size], [
+			{from: left.from - gap, to: left.from},
+			{from: left.to, to: right.from}
+		]);
+	}
+
+	/*
+	**	Or landing between a pair with the same room either side.
+	*/
+
+	for (let i = 1; i < run.length; i++)
+	{
+		const	left = run[i - 1];
+		const	right = run[i];
+		const	room = right.from - left.to;
+
+		if (room <= rect[size] + 1)
+			continue ;
+
+		const	each = (room - rect[size]) / 2;
+
+		if (start > right.from || end < left.to)
+			continue ;
+
+		offer(left.to + each, [
+			{from: left.to, to: left.to + each},
+			{from: left.to + each + rect[size], to: right.from}
+		]);
+	}
+
+	return (best);
+}
+
+function
+	editor_gap_snap(rect, moving, lock_x, lock_y)
+{
+	editor.gap_marks = [];
+
+	if (workspace.space_held)
+		return ({dx: 0, dy: 0});
+
+	const	found = {
+		x: lock_x ? null : editor_gap_axis(rect, moving, "x"),
+		y: lock_y ? null : editor_gap_axis(rect, moving, "y")
+	};
+
+	const	marks = [];
+
+	for (const axis of ["x", "y"])
+	{
+		if (!found[axis])
+			continue ;
+
+		const	mid = axis === "x"
+			? rect.y + rect.height / 2
+			: rect.x + rect.width / 2;
+
+		for (const span of found[axis].spans)
+			marks.push(axis === "x"
+				? {x1: span.from, y1: mid, x2: span.to, y2: mid}
+				: {x1: mid, y1: span.from, x2: mid, y2: span.to});
+	}
+
+	editor.gap_marks = marks;
+
+	return ({
+		dx: found.x ? found.x.shift : 0,
+		dy: found.y ? found.y.shift : 0
+	});
 }
 
 const	PAGE_CLONE_QUEUE = {
@@ -3034,75 +3358,231 @@ function
 */
 
 /*
-**	The button artwork, inlined from assets/space-setter-buttons/*.svg.
+**	Button artwork, inlined from assets/space-setter-buttons/*.
 **	Those files stay the source of the shapes, but the editor draws from
-**	these paths instead of loading them: a mask or a fetch is blocked by
-**	the origin rules when index.html is opened straight off disk, and the
-**	buttons would silently vanish. Inline geometry has no origin at all.
+**	these paths instead of loading them: a mask or a fetch is blocked by the
+**	origin rules when index.html is opened straight off disk, and the buttons
+**	would silently vanish. Inline geometry has no origin at all.
+**
+**	normal is the whole pill; half is the cut one a side worth zero uses. The
+**	half set carries its own L and R series because a cut shape cannot be
+**	turned into its opposite by reflection the way a whole one can.
+**
+**	Every frame keeps one box and lets the drawn shape retreat inside it as
+**	the state climbs, which is what draws the pair apart. The two boxes stay
+**	put, so the shapes are anchored by their far end, not centred.
 */
 
 const	SPACE_ART = {
-	"default": {
-		view: "0 0 4 10",
-		path: "M0 2C0 0.895431 0.895431 0 2 0C3.10457 0 4 0.895431 4 2L4 8C4 9.10457 3.10457 10 2 10C0.895431 10 0 9.10457 0 8L0 2Z"
+	normal: {
+		"default": {width: 4, height: 10, view: "0 0 4 10",
+			path: "M0 2.0C0 0.8954 0.8954 0 2.0 0L2.0 0C3.1046 0 4.0 0.8954 4.0 2.0L4.0 8.0C4.0 9.1046 3.1046 10.0 2.0 10.0L2.0 10.0C0.8954 10.0 0 9.1046 0 8.0Z"},
+		"0": {width: 4, height: 11, view: "0 0 4 11",
+			path: "M4 8.12451C4 9.22908 3.10456 10.1245 2 10.1245C0.895425 10.1245 -5.23915e-06 9.22908 -5.23167e-06 8.12451L-5.18734e-06 1.57846C-5.18143e-06 0.706701 0.706695 3.459e-08 1.57845 -4.16216e-08C2.1204 -8.89997e-08 2.59314 0.367999 2.72611 0.893376L3.69431 4.71878C3.89732 5.52085 4 6.34502 4 7.17239L4 8.12451Z"},
+		"1": {width: 4, height: 10, view: "0 0 4 10",
+			path: "M4 8C4 9.10457 3.10457 10 2 10C0.895431 10 1.66022e-08 9.10457 3.70821e-08 8L1.38769e-07 2.51556C1.57782e-07 1.4901 1.35947 1.12908 1.86824 2.01943L3.73649 5.28885C3.90917 5.59105 4 5.93308 4 6.28113L4 8Z"},
+		"2": {width: 4, height: 10, view: "0 0 4 10",
+			path: "M4 8.00206C4 9.10663 3.10457 10.0021 2 10.0021C0.895431 10.0021 6.36984e-07 9.10663 5.4042e-07 8.00206L1.83125e-07 3.91509C1.05229e-07 3.02406 1.0774 2.57795 1.70729 3.20817L3.41458 4.91634C3.78943 5.29138 4 5.79993 4 6.33019L4 8.00206Z"},
+		"3": {width: 4, height: 10, view: "0 0 4 10",
+			path: "M4 8C4 9.10457 3.10457 10 2 10C0.895431 10 -7.8281e-08 9.10457 -1.74846e-07 8L-5.06723e-07 4.20377C-5.81833e-07 3.34461 1.01192 2.88543 1.6585 3.45119L3.31701 4.90238C3.75104 5.28216 4 5.83081 4 6.40754L4 8Z"},
+		"4": {width: 4, height: 10, view: "0 0 4 10",
+			path: "M4 7.99922C4 9.10379 3.10457 9.99922 2 9.99922C0.89543 9.99922 -4.12761e-07 9.10379 -3.33741e-07 7.99922L-6.93833e-08 4.30395C-1.31981e-08 3.51858 0.863827 3.03972 1.52988 3.45588L3.05976 4.41175C3.64466 4.7772 4 5.41822 4 6.1079L4 7.99922Z"},
+		"5": {width: 4, height: 10, view: "0 0 4 10",
+			path: "M4 8C4 9.10457 3.10457 10 2 10C0.89543 10 4.37117e-08 9.10457 9.76328e-08 8L2.62728e-07 4.61803C2.99017e-07 3.87465 0.782313 3.39116 1.44721 3.72361L2.89443 4.44721C3.572 4.786 4 5.47852 4 6.23607L4 8Z"},
+		"6": {width: 4, height: 10, view: "0 0 4 10",
+			path: "M4 8C4 9.10457 3.10457 10 2 10C0.895431 10 -4.599e-08 9.10457 -1.02721e-07 8L-2.66463e-07 4.81193C-3.02042e-07 4.1192 0.687289 3.63631 1.339 3.87115L2.678 4.35364C3.47122 4.63946 4 5.39206 4 6.23521L4 8Z"},
+		"7": {width: 4, height: 10, view: "0 0 4 10",
+			path: "M4 8C4 9.10457 3.10457 10 2 10C0.895431 10 -9.9651e-09 9.10457 -2.22577e-08 8L-5.69487e-08 4.88278C-6.36427e-08 4.28128 0.527181 3.8159 1.12403 3.8905L2.68605 4.08576C3.43669 4.17959 4 4.81769 4 5.57417L4 8Z"},
+		"8": {width: 4, height: 10, view: "0 0 4 10",
+			path: "M4 8C4 9.10457 3.10457 10 2 10C0.895431 10 -8.39156e-09 9.10457 -1.87431e-08 8L-4.73787e-08 4.9444C-5.27468e-08 4.37159 0.480221 3.91584 1.05225 3.94577L2.81531 4.03802C3.47938 4.07276 4 4.62133 4 5.28631L4 8Z"},
+		"9": {width: 4, height: 10, view: "0 0 4 10",
+			path: "M1.27148e-07 8C5.6926e-08 9.10457 0.89543 10 2 10C3.10457 10 4 9.10457 4 8L4 5C4 4.44772 3.55228 4 3 4L1 4C0.447715 4 3.5298e-07 4.44771 3.17869e-07 5L1.27148e-07 8Z"}
 	},
-	"unset": {
-		view: "0 0 3 10",
-		path: "M3 8C3 9.10457 2.10457 10 1 10V10C0.447715 10 -3.91405e-08 9.55228 -8.74228e-08 9L-7.86805e-07 1C-8.35087e-07 0.447716 0.447714 2.23128e-07 0.999999 1.74846e-07V1.74846e-07C2.10457 7.8281e-08 3 0.895431 3 2L3 8Z"
-	},
-	"0": {
-		view: "0 0 4 8",
-		path: "M4 5.69897C4 6.80354 3.10457 7.69897 2 7.69897C0.895431 7.69897 7.11389e-09 6.80354 1.58893e-08 5.69897L5.32071e-08 1.00175C6.10676e-08 0.0123426 1.28323 -0.376187 1.83205 0.44705L3.6641 3.19513C3.88312 3.52366 4 3.90968 4 4.30453L4 5.69897Z"
-	},
-	"1": {
-		view: "0 0 4 6",
-		path: "M4 4.00171C4 5.10628 3.10457 6.00171 2 6.00171C0.895431 6.00171 -7.8281e-08 5.10628 -1.74846e-07 4.00171L-4.37114e-07 1.00171C-5.09154e-07 0.177664 0.940763 -0.292718 1.6 0.201709L3.2 1.40171C3.70361 1.77942 4 2.37219 4 3.00171L4 4.00171Z"
-	},
-	"2": {
-		view: "0 0 4 6",
-		path: "M4 3.3833C4 4.48787 3.10457 5.3833 2 5.3833C0.89543 5.3833 -4.12793e-07 4.48787 -3.33791e-07 3.3833L-1.63426e-07 1.00133C-1.10257e-07 0.257953 0.782312 -0.225543 1.44721 0.106907L2.89443 0.830515C3.572 1.1693 4 1.86182 4 2.61937L4 3.3833Z"
-	},
-	"3": {
-		view: "0 0 4 5",
-		path: "M4 2.86743C4 3.972 3.10457 4.86743 2 4.86743C0.89543 4.86743 -4.69723e-07 3.972 -4.60948e-07 2.86743L-4.46113e-07 1.00021C-4.41335e-07 0.398716 0.527181 -0.0666708 1.12403 0.00793588L2.24807 0.14844C3.24893 0.273547 4 1.12435 4 2.133L4 2.86743Z"
-	},
-	"4": {
-		view: "0 0 4 5",
-		path: "M3.13936e-07 2.5C2.43724e-07 3.60457 0.895431 4.5 2 4.5C3.10457 4.5 4 3.60457 4 2.5L4 1C4 0.447715 3.55228 -1.66287e-07 3 -2.14569e-07L1 -3.89414e-07C0.447716 -4.37697e-07 4.44391e-07 0.447715 4.09285e-07 1L3.13936e-07 2.5Z"
+	half: {
+		"default": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M3 1C3 0.447716 2.55228 -3.91405e-08 2 -8.74228e-08V-8.74228e-08C0.895431 -1.83987e-07 -7.8281e-08 0.89543 -1.74846e-07 2L-6.99382e-07 8C-7.95947e-07 9.10457 0.89543 10 2 10V10C2.55228 10 3 9.55228 3 9L3 1Z"},
+		"L0": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M3 1.00271C3 0.448959 2.55109 5.35645e-05 1.99734 5.35656e-05C1.70215 5.35662e-05 1.44191 0.193679 1.35709 0.476419L0.0843468 4.71889C0.0284147 4.90533 -6.74751e-07 5.09894 -6.73205e-07 5.29359L-6.51703e-07 8.00005C-6.42928e-07 9.10462 0.89543 10.0001 2 10.0001C2.55228 10.0001 3 9.55234 3 9.00005L3 6.00005L3 1.00271Z"},
+		"L1": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M0.167107 4.74872C0.058132 4.91272 -4.03884e-07 5.10524 -4.21098e-07 5.30215L-6.56959e-07 8.00009C-7.53524e-07 9.10466 0.89543 10.0001 2 10.0001C2.55228 10.0001 3 9.55237 3 9.00009L3 3.7972C3 2.80701 1.71511 2.41904 1.16711 3.24377L0.167107 4.74872Z"},
+		"L2": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M0.357579 4.70045C0.130922 4.89045 -2.34791e-07 5.17104 -2.60647e-07 5.4668L-4.82114e-07 8.00009C-5.78678e-07 9.10466 0.89543 10.0001 2 10.0001C2.55228 10.0001 3 9.55237 3 9.00009L3 4.62852C3 3.77932 2.00837 3.31662 1.35758 3.86217L0.357579 4.70045Z"},
+		"L3": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M0.357579 4.70045C0.130922 4.89045 -2.34791e-07 5.17104 -2.60647e-07 5.4668L-4.82114e-07 8.00009C-5.78678e-07 9.10466 0.89543 10.0001 2 10.0001C2.55228 10.0001 3 9.55237 3 9.00009L3 4.62852C3 3.77932 2.00837 3.31662 1.35758 3.86217L0.357579 4.70045Z"},
+		"L4": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M0.398279 4.70029C0.147485 4.88923 -2.13728e-07 5.185 -2.41179e-07 5.499L-4.59843e-07 8.00022C-5.56407e-07 9.10479 0.89543 10.0002 2 10.0002C2.55228 10.0002 3 9.55251 3 9.00023L3 4.74563C3 3.92059 2.05724 3.45048 1.39828 3.94692L0.398279 4.70029Z"},
+		"L5": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M0.493962 4.53171C0.187968 4.71123 -1.72916e-07 5.03945 -2.03931e-07 5.39422L-4.3174e-07 8.00005C-5.28305e-07 9.10462 0.89543 10.0001 2 10.0001C2.55228 10.0001 3 9.55234 3 9.00005L3 4.80752C3 4.03461 2.1606 3.55388 1.49396 3.945L0.493962 4.53171Z"},
+		"L6": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M0.717055 4.2887C0.291862 4.41414 -1.03972e-07 4.80453 -1.42727e-07 5.24784L-3.83339e-07 8.00012C-4.79903e-07 9.10469 0.89543 10.0001 2 10.0001C2.55228 10.0001 3 9.5524 3 9.00012L3 4.95284C3 4.28489 2.35771 3.80471 1.71705 3.9937L0.717055 4.2887Z"},
+		"L7": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M0.874058 4.09753C0.374477 4.16096 -6.62964e-08 4.58598 -1.10322e-07 5.08957L-3.64768e-07 8.00009C-4.61332e-07 9.10466 0.89543 10.0001 2 10.0001C2.55228 10.0001 3 9.55238 3 9.00009L3 4.96262C3 4.36035 2.47153 3.89473 1.87406 3.97058L0.874058 4.09753Z"},
+		"L8": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M0.95837 4.02997C0.422743 4.05229 -4.79242e-08 4.49301 -9.47908e-08 5.0291L-3.54521e-07 8.00008C-4.51086e-07 9.10465 0.89543 10.0001 2 10.0001C2.55228 10.0001 3 9.55201 3 8.99973C3 7.54345 3 6.43703 3 4.98746C3 4.41884 2.52649 3.96463 1.95837 3.9883L0.95837 4.02997Z"},
+		"R0": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M2.0822 0.493223C2.03477 0.208608 1.78851 5.60411e-06 1.49997 1.3429e-05C0.671547 1.33566e-05 -2.58079e-05 0.671586 -2.58803e-05 1.50001L-2.64486e-05 8.00001C-2.65452e-05 9.10458 0.895404 10 1.99997 10C2.55226 10 2.99997 9.5523 2.99997 9.00001L2.99997 6.16553C2.99997 6.05537 2.99087 5.9454 2.97276 5.83674L2.0822 0.493223Z"},
+		"R1": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M1.85749 3.1261C1.33568 2.25641 -2.26958e-07 2.62637 -3.15624e-07 3.64059L-6.96745e-07 8.0001C-7.93309e-07 9.10467 0.89543 10.0001 2 10.0001C2.55228 10.0001 3 9.55239 3 9.0001L3 5.58424C3 5.22175 2.90148 4.86608 2.71499 4.55525L1.85749 3.1261Z"},
+		"R2": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M1.70711 3.70711C1.07714 3.07714 -1.33172e-07 3.52331 -2.11057e-07 4.41421L-5.24537e-07 8C-6.21101e-07 9.10457 0.89543 10 2 10C2.55228 10 3 9.55229 3 9L3 5.82843C3 5.29799 2.78929 4.78929 2.41421 4.41421L1.70711 3.70711Z"},
+		"R3": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M1.64055 3.90555C0.989307 3.36232 -1.12626e-07 3.82541 -1.86766e-07 4.67346L-4.77573e-07 7.99991C-5.74138e-07 9.10448 0.89543 9.99991 2 9.99991C2.55228 9.99991 3 9.5522 3 8.99991L3 5.97569C3 5.38246 2.73665 4.81984 2.28109 4.43985L1.64055 3.90555Z"},
+		"R4": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M1.44721 3.91746C0.782312 3.58501 -7.64654e-08 4.06851 -1.41454e-07 4.81189L-4.20158e-07 7.9999C-5.16723e-07 9.10447 0.89543 9.9999 2 9.9999C2.55228 9.9999 3 9.55218 3 8.9999L3 5.92992C3 5.17238 2.57199 4.47985 1.89443 4.14107L1.44721 3.91746Z"},
+		"R5": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M1.31622 3.96802C0.668689 3.75218 -6.16204e-08 4.23415 -1.21291e-07 4.91671L-3.90864e-07 8.00026C-4.87428e-07 9.10483 0.89543 10.0003 2 10.0003C2.55228 10.0003 3 9.55254 3 9.00026L3 5.9708C3 5.10993 2.44913 4.34564 1.63243 4.07342L1.31622 3.96802Z"},
+		"R6": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M1.24163 3.98358C0.61071 3.82648 -5.50279e-08 4.30376 -1.11869e-07 4.95395L-3.7816e-07 7.99997C-4.74725e-07 9.10454 0.89543 9.99997 2 9.99997C2.55228 9.99997 3 9.55225 3 8.99997L3 5.59372C3 4.9049 2.53086 4.30461 1.86244 4.13817L1.24163 3.98358Z"},
+		"R7": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M1.16432 3.95567C0.554809 3.85414 -4.91712e-08 4.32417 -1.0319e-07 4.94208L-3.70533e-07 8.00012C-4.67098e-07 9.10469 0.89543 10.0001 2 10.0001C2.55228 10.0001 3 9.55241 3 9.00013L3 5.10865C3 4.61978 2.64654 4.20258 2.16431 4.12225L1.16432 3.95567Z"},
+		"R8": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M1.08343 3.97646C0.50028 3.92763 -4.38889e-08 4.38777 -9.50483e-08 4.97297L-3.59696e-07 8.00018C-4.5626e-07 9.10475 0.89543 10.0002 2 10.0002C2.55228 10.0002 3 9.55247 3 9.00018L3 5.05669C3 4.53676 2.60156 4.10356 2.08344 4.06018L1.08343 3.97646Z"},
+		"LR": {width: 3, height: 10, view: "0 0 3 10",
+			path: "M1 3.99756C0.447715 3.99756 -3.91405e-08 4.44527 -8.74228e-08 4.99756L-3.49894e-07 7.99988C-4.46459e-07 9.10445 0.89543 9.99988 2 9.99988C2.55228 9.99988 3 9.55217 3 8.99988L3 4.99756C3 4.44527 2.55228 3.99756 2 3.99756L1 3.99756Z"}
 	}
 };
 
-
-const	SPACE_STEPS = [
-	{name: "0", height: 8},
-	{name: "1", height: 6},
-	{name: "2", height: 5.383},
-	{name: "3", height: 4.867},
-	{name: "4", height: 4.5}
-];
-
-const	SPACE_DEFAULT = {name: "default", height: 10};
-const	SPACE_UNSET = {name: "unset", height: 10, width: 3};
-const	SPACE_WIDTH = 4;
-
-const	SPACE_SIDES = ["top", "right", "bottom", "left"];
-const	SPACE_KINDS = ["padding", "margin"];
+const	SPACE_LEVELS = 10;
 
 /*
-**	Overlap of the two pills across the normal, in pill-width units. Zero is
-**	edge to edge and four is dead on top of one another.
+**	Every frame is drawn at the size of its family's plain one, so a pill is
+**	always the same box whatever state it is in.
+**
+**	How far each pill shifts along the edge in its own state, in artwork
+**	units, the same units the frames are drawn in. It is a shift per pill, not
+**	a distance between them: the leading one goes that far one way and the
+**	trailing one the same the other, so the pair opens by twice the listing.
+**	At rest they sit exactly on top of each other along the edge and are told
+**	apart only across the normal, which is the axis their values live on.
+*/
+
+const	SPACE_SEAM = [0.125, 0.25, 0.5, 0.75, 1, 1.15, 1.3, 1.4, 1.5, 1.5];
+
+const	SPACE_SIDES = ["top", "right", "bottom", "left"];
+
+const	SPACE_FACING = {
+	top: "bottom", bottom: "top", left: "right", right: "left"
+};
+
+/*
+**	Rounding step for a shift drag, climbing a decade at a time as the view
+**	backs off so it stays a useful fraction of what is on screen.
 */
 
 function
-	editor_space_level(separation)
+	editor_space_step_size()
 {
-	const	overlap = SPACE_WIDTH - separation;
+	const	zoom = workspace.camera.zoom || 1;
 
-	if (overlap < -0.5)
+	let	step = SETTINGS.space_snap;
+
+	while (step * zoom < SETTINGS.space_snap_screen)
+		step *= 10;
+
+	return (step);
+}
+const	SPACE_KINDS = ["padding", "margin"];
+
+/*
+**	Which way a taper leans in the artwork's own x. Flip this one constant to
+**	turn every tip around, on both families at once, if the pair should point
+**	away from each other rather than at each other.
+*/
+
+const	SPACE_TIP_AT_PARTNER = false;
+
+/*
+**	How far into each other the pair has got, as a state index. The first
+**	state lands a touch before their edges meet and the last has them dead on
+**	top of one another; null means they are still clear of each other and the
+**	plain artwork is used.
+**
+**	Reckoned off the distance between their centres rather than off the gap,
+**	so that a cut pill, being a unit narrower than a whole one, still reaches
+**	the last state at the moment the two share a coordinate rather than a unit
+**	short of it. For two whole pills this comes out at exactly the half unit
+**	of gap per state the artwork is cut for.
+*/
+
+/*
+**	The step every live edit rounds to, in world units.
+**
+**	One world unit normally, which is what keeps geometry on whole pixels.
+**	Holding space lets go of that and rounds to a device pixel instead, so a
+**	zoomed in view can be nudged by what is actually on screen rather than
+**	jumping a whole world unit at a time. Space is already the pan key, but
+**	the pan only takes over when nothing else is going on, so while an edit is
+**	running the key is free to mean this.
+*/
+
+function
+	editor_grain()
+{
+	if (typeof workspace === "undefined" || !workspace.space_held)
+		return (1);
+
+	/*
+	**	Nothing at all, rather than a finer step. Space is asking to be let
+	**	off the grid, so the value is passed through untouched, and putting the
+	**	key down or letting it go takes effect on the spot.
+	*/
+
+	return (0);
+}
+
+function
+	editor_round(value)
+{
+	const	grain = editor_grain();
+
+	if (!grain)
+		return (value);
+
+	return (grain === 1
+		? Math.round(value)
+		: Math.round(value / grain) * grain);
+}
+
+function
+	editor_space_level(separation, touch)
+{
+	if (!(touch > 0) || separation > touch)
 		return (null);
 
-	return (Math.max(0, Math.min(SPACE_STEPS.length - 1,
-		Math.round(overlap))));
+	return (Math.max(0, Math.min(SPACE_LEVELS - 1,
+		Math.round((1 - separation / touch) * (SPACE_LEVELS - 1)))));
+}
+
+/*
+**	The artwork a pill wears. A side worth zero is cut by the edge and takes
+**	the half set, which spells its direction out in L and R rather than
+**	relying on a reflection; anything else takes the whole pill.
+*/
+
+function
+	editor_space_art(blank, level, crossed)
+{
+	const	family = blank ? SPACE_ART.half : SPACE_ART.normal;
+
+	if (level === null)
+		return (family["default"]);
+
+	if (!blank)
+		return (family[String(level)]);
+
+	if (level === SPACE_LEVELS - 1)
+		return (family["LR"]);
+
+	/*
+	**	L and R are picked so the cut pill leans the same way its whole
+	**	counterpart does. A whole one gets there by reflection, which a cut
+	**	one cannot use without throwing its flat face off the edge, so the
+	**	direction has to come out of the artwork instead.
+	*/
+
+	const	lean = SPACE_TIP_AT_PARTNER ? !crossed : crossed;
+
+	return (family[(lean ? "L" : "R") + level]);
 }
 
 function
@@ -3182,32 +3662,48 @@ function
 	if (editor.selection.length !== 1)
 		return ([]);
 
+	/*
+	**	Put away while a move, a resize or a rotate is under way. Otherwise
+	**	each button answers to the pointer coming near itself rather than near
+	**	its wall, so one that has been pushed well inside by a large padding is
+	**	still reachable where it actually sits. The side being dragged stays
+	**	out for the whole drag wherever the pointer wanders.
+	*/
+
+	const	held = editor.mode === "space" && editor.space
+		? editor.space.side
+		: null;
+
+	if (!held && editor.mode !== "idle")
+		return ([]);
+
+	const	point = editor.space_point;
+
+	if (!held && !point)
+		return ([]);
+
 	const	object = frame.object;
 	const	values = editor_space_values(object);
 	const	unit = SETTINGS.space_unit;
 	const	zoom = workspace.camera.zoom;
 	const	axes = editor_frame_axes(frame);
-	const	slot = SPACE_DEFAULT.height * unit;
+	const	full = SPACE_ART.normal["default"];
+	const	slot = full.height * unit;
 
 	if (axes.width < slot || axes.height < slot)
 		return ([]);
 
 	/*
-	**	Room left between the two padding pills once both have taken their
-	**	stand off and their own thickness. Zoom out far enough and they close
-	**	on each other from opposite walls, which reads as clutter long before
-	**	they actually meet, so the whole set is dropped while it is tight.
+	**	Dropped once the object itself is too small on screen to carry the
+	**	buttons. Only the object counts: taking the padding off as well meant
+	**	that winding the padding right up read as being zoomed out and pulled
+	**	the buttons away mid-edit, exactly when they were still wanted.
 	*/
 
-	const	thick = SPACE_WIDTH * unit + SETTINGS.space_offset * 2;
+	const	thick = full.width * unit + SETTINGS.space_offset * 2;
 
-	const	room_x = axes.width - thick -
-		((values.padding.left || 0) + (values.padding.right || 0)) * zoom;
-
-	const	room_y = axes.height - thick -
-		((values.padding.top || 0) + (values.padding.bottom || 0)) * zoom;
-
-	if (room_x < SETTINGS.space_room || room_y < SETTINGS.space_room)
+	if (axes.width - thick < SETTINGS.space_room ||
+		axes.height - thick < SETTINGS.space_room)
 		return ([]);
 
 	const	out = [];
@@ -3218,8 +3714,7 @@ function
 
 		/*
 		**	Screen bearing of the tangent. The artwork is drawn tip up, so a
-		**	turn of (bearing - 90) lays its length along the edge and puts
-		**	that tip at the head of the slot.
+		**	turn of (bearing - 90) lays its length along the edge.
 		*/
 
 		const	bearing = Math.atan2(axis.tangent.y, axis.tangent.x) *
@@ -3239,97 +3734,296 @@ function
 			margin: mar * zoom + SETTINGS.space_offset
 		};
 
+		const	blank = {padding: !pad, margin: !mar};
+
 		/*
 		**	Once the margin has crossed to the inner side of the padding the
-		**	partner is over the other shoulder, so both tapers have to lean
-		**	the other way. The pills keep their ends of the slot and are just
-		**	reflected across it, which is a plain scaleX on the artwork.
+		**	partner is over the other shoulder, so the tapers turn round.
 		*/
 
 		const	crossed = reach.margin < reach.padding;
 
+		/*
+		**	Their edges meet when the gap between them is half of one width
+		**	plus half of the other, and a cut pill is narrower than a whole
+		**	one, so the meeting point depends on which two are in play.
+		*/
+
+		/*
+		**	Centre distance at which the first state comes in: their edges meet
+		**	at half of one width plus half of the other, and the slack brings
+		**	it forward a touch so the plain artwork is not held right up to
+		**	contact. A cut pill being narrower moves this in by half a unit,
+		**	which is what keeps the two families in step.
+		*/
+
+		const	touch = (
+			(blank.padding ? SPACE_ART.half : SPACE_ART.normal)["default"]
+				.width +
+			(blank.margin ? SPACE_ART.half : SPACE_ART.normal)["default"]
+				.width
+		) / 2 + SETTINGS.space_slack;
+
 		const	level = editor_space_level(
-			Math.abs(reach.margin - reach.padding) / unit
+			Math.abs(reach.margin - reach.padding) / unit, touch
 		);
 
-		const	step = level === null
-			? SPACE_DEFAULT
-			: SPACE_STEPS[level];
+		const	shift = (level === null ? 0 : SPACE_SEAM[level]) * unit;
 
 		for (const kind of SPACE_KINDS)
 		{
-			const	value = kind === "margin" ? mar : pad;
-			const	blank = !value;
-			const	art = blank ? SPACE_UNSET : step;
-
-			const	length = art.height * unit;
-			const	thick = (art.width || SPACE_WIDTH) * unit;
+			const	art = editor_space_art(blank[kind], level, crossed);
 
 			/*
-			**	Padding takes the head of the slot and margin the tail, each
-			**	tapering toward the other. An unset pill keeps the full slot
-			**	and is turned to lay its cut side on the edge instead.
+			**	Boxed to the plain frame of its own family rather than to
+			**	whatever the state's own artwork measures. A frame that came
+			**	back a shade taller or shorter than its neighbours would
+			**	otherwise shift the pill every time the state ticked over,
+			**	which reads as the pair juddering as you drag.
 			*/
+
+			const	box = (blank[kind] ? SPACE_ART.half : SPACE_ART.normal)
+				["default"];
 
 			const	head = kind === "padding" ? -1 : 1;
 
-			const	slide = blank
-				? 0
-				: head * (slot - length) / 2;
-
 			/*
-			**	Both branches have to land on the same bearing, or a pill
-			**	visibly flips the moment its side leaves zero. An unset pill
-			**	lays its cut side on the edge with the round side over its own
-			**	half, which is the same facing the tapered textures use.
+			**	Padding keeps the head of the pair whichever way round the two
+			**	have ended up, so a margin dragged past the padding slides
+			**	through it rather than swapping sides with it.
 			*/
 
-			const	spin = blank
-				? bearing + 90 + (kind === "padding" ? 0 : 180)
-				: bearing - 90 + (kind === "padding" ? 180 : 0);
+			const	slide = head * shift;
+
+			const	spin = bearing - 90 + (kind === "padding" ? 180 : 0);
+
+			const	side_sign = kind === "padding" ? 1 : -1;
 
 			/*
-			**	unset.svg carries its bulk on the far side of local x while a
-			**	tapered one leans its tip that way, so the two want opposite
-			**	reflections to end up facing the same thing: unset turns its
-			**	round back on the edge, a taper points its tip at its partner.
+			**	Where the artwork's own +x has to end up, measured against the
+			**	outward normal. A cut pill lays its flat face on the edge, so
+			**	that is fixed by the kind alone. A whole one is free, and is
+			**	turned so its tip leans at its partner.
 			*/
 
-			const	mirror = blank
-				? axis.hand > 0
-				: ((axis.hand < 0) !== crossed);
+			const	want = blank[kind]
+				? side_sign
+				: -side_sign * (crossed ? -1 : 1) *
+					(SPACE_TIP_AT_PARTNER ? 1 : -1);
 
-			const	push = reach[kind] + (blank
-				? thick / 2 * (kind === "margin" ? 1 : -1)
-				: 0);
+			const	rest = axis.hand * side_sign;
+
+			/*
+			**	Pinned by the near end, the one the shapes retreat away from as
+			**	the state climbs. A frame cut on a longer canvas than the rest
+			**	keeps that end in the same place and simply overhangs at the
+			**	far one, which the stylesheet allows. Anchoring the far end
+			**	instead would push such a frame a whole unit towards its
+			**	partner, closing the pair up rather than opening it.
+			*/
+
+			const	view = [
+				(art.width - box.width) / 2, 0,
+				box.width, box.height
+			].join(" ");
+
+			const	cx = axis.mid.x + axis.tangent.x * slide +
+				axis.normal.x * reach[kind];
+
+			const	cy = axis.mid.y + axis.tangent.y * slide +
+				axis.normal.y * reach[kind];
+
+			/*
+			**	A button with something to adjust answers from further off; one
+			**	sitting at nothing keeps to a tight spot, so an object with no
+			**	spacing at all stays clean until the pointer is right on it.
+			*/
+
+			const	value = kind === "margin" ? mar : pad;
+
+			const	room = value
+				? SETTINGS.space_reveal
+				: SETTINGS.space_reveal_bare;
+
+			const	near = point &&
+				Math.hypot(point.x - cx, point.y - cy) <= room;
+
+			if (!near && held !== side)
+				continue ;
 
 			out.push({
 				name: side + ":" + kind,
 				side: side,
 				kind: kind,
 				value: value,
-				art: SPACE_ART[art.name],
-				width: blank ? thick : SPACE_WIDTH * unit,
-				height: length,
-				cx: axis.mid.x + axis.tangent.x * slide +
-					axis.normal.x * push,
-				cy: axis.mid.y + axis.tangent.y * slide +
-					axis.normal.y * push,
-				/*
-				**	bearing is taken from the frame axes, which are already
-				**	the rotated corners in screen space, so the object's own
-				**	turn is in there once. Adding it again spun the buttons
-				**	at twice the rate of the thing they sit on.
-				*/
-
+				art: art,
+				view: view,
+				width: box.width * unit,
+				height: box.height * unit,
+				cx: cx,
+				cy: cy,
 				angle: (spin % 360 + 360) % 360,
-				mirror: mirror,
-				grab: Math.max(SETTINGS.space_grab, SPACE_WIDTH * unit)
+				mirror: want !== rest,
+				tangent: axis.tangent,
+				head: head,
+				grab: Math.max(SETTINGS.space_grab, box.width * unit)
 			});
 		}
 	}
 
-	return (out);
+	return (editor_space_settle(out));
+}
+
+/*
+**	Buttons from facing walls can end up in the same place on a small object:
+**	a left pair already sitting on top of each other and the right wall's
+**	margin arriving beside them. The pair belongs where it is, so the newcomer
+**	is the one that gives way, stepping along its own wall until it is clear.
+**
+**	The step is eased rather than snapped on. Each frame closes a fraction of
+**	whatever is left to travel, so a button that has to move slides out of the
+**	way instead of jumping, and slides back once there is room again.
+*/
+
+/*
+**	Which of two crowded buttons is the one to move.
+**
+**	A padding never moves: it marks a real edge of the box and belongs where
+**	it is. Between two margins, the one being dragged stays under the pointer
+**	and the other steps aside, and it goes on being the one that stays after
+**	the drop, so letting go does not hand the job over and shuffle them both.
+**	Failing all that the walls are taken in their usual order, which at least
+**	settles it the same way every time.
+*/
+
+function
+	editor_space_gives_way(zone, other)
+{
+	/*
+	**	Asked first: the one being held answers to the pointer and nothing
+	**	else, including a padding it happens to be sitting on.
+	*/
+
+	if (editor.space_hold === zone.name)
+		return (false);
+
+	if (other.kind === "padding")
+		return (true);
+
+	if (editor.space_hold === other.name)
+		return (true);
+
+	return (SPACE_SIDES.indexOf(zone.side) > SPACE_SIDES.indexOf(other.side));
+}
+
+function
+	editor_space_settle(zones)
+{
+	if (!editor.space_ease)
+		editor.space_ease = {};
+
+	const	ease = editor.space_ease;
+	const	clash = SETTINGS.space_clash;
+
+	/*
+	**	Worked out from where the buttons would sit untouched, in one pass,
+	**	before any of it is applied. Measuring against positions that have
+	**	already been stepped aside makes the step part of its own input: the
+	**	button moves off, reads more room, comes back, reads less, and wobbles
+	**	there instead of settling.
+	*/
+
+	const	wants = [];
+
+	for (const zone of zones)
+	{
+		let	want = 0;
+		let	away = 0;
+
+		if (zone.kind === "margin")
+			for (const other of zones)
+			{
+				if (other === zone || other.side === zone.side)
+					continue ;
+
+				/*
+				**	Only one of a crowded pair moves. Both giving way lands
+				**	them side by side a step down, which is no better than
+				**	where they started and looks like they conspired.
+				*/
+
+				if (!editor_space_gives_way(zone, other))
+					continue ;
+
+				const	dx = zone.cx - other.cx;
+				const	dy = zone.cy - other.cy;
+				const	gap = Math.hypot(dx, dy);
+
+				if (gap >= clash || clash - gap <= want)
+					continue ;
+
+				want = clash - gap;
+
+				/*
+				**	Along its own wall, away from whatever is crowding it. Two
+				**	buttons sitting exactly on top of each other have no
+				**	direction to offer, so the tail of the pair is used.
+				*/
+
+				const	side = dx * zone.tangent.x + dy * zone.tangent.y;
+
+				away = side || zone.head;
+			}
+
+		wants.push({want: want, dir: away >= 0 ? 1 : -1});
+	}
+
+	let	moving = false;
+
+	for (let i = 0; i < zones.length; i++)
+	{
+		const	zone = zones[i];
+		const	aim = wants[i];
+
+		const	was = ease[zone.name] || 0;
+		const	now = was + (aim.want - was) * SETTINGS.space_ease;
+
+		ease[zone.name] = Math.abs(now - aim.want) < 0.05 ? aim.want : now;
+
+		if (ease[zone.name] !== aim.want)
+			moving = true;
+
+		if (!ease[zone.name])
+			continue ;
+
+		const	push = ease[zone.name] * aim.dir;
+
+		zone.cx += zone.tangent.x * push;
+		zone.cy += zone.tangent.y * push;
+	}
+
+	if (moving)
+		editor_notify_soon();
+
+	return (zones);
+}
+
+/*
+**	Asks for another frame without recursing through the notify that is
+**	already running.
+*/
+
+function
+	editor_notify_soon()
+{
+	if (editor.space_frame)
+		return ;
+
+	editor.space_frame = requestAnimationFrame(function ()
+	{
+		editor.space_frame = 0;
+		editor_notify();
+	});
 }
 
 function
@@ -3422,6 +4116,20 @@ function
 	return (out);
 }
 
+/*
+**	The value as it is worth showing. Space lets a drag land on any fraction
+**	it likes, which is the point of it, but a readout full of decimals is not
+**	worth reading, so it is cut back to something legible.
+*/
+
+function
+	editor_space_show(value)
+{
+	const	round = Math.round(value * 100) / 100;
+
+	return (String(round));
+}
+
 function
 	editor_space_read(object, kind, side)
 {
@@ -3453,54 +4161,59 @@ function
 
 	const	sign = editor.space.kind === "margin" ? 1 : -1;
 
-	const	shift = along * sign;
+	let	next = editor.space.start[editor.space.side] + along * sign;
+
+	if (editor.space.kind === "padding")
+		next = Math.max(0, next);
 
 	/*
-	**	Ctrl spreads the drag over all four sides. Each one moves by the same
-	**	amount from where it started rather than being set to one shared
-	**	number, so sides that began uneven stay uneven.
+	**	Shift rounds to a step that keeps pace with the zoom. Ten world units
+	**	is a fine step while an object fills the screen and a uselessly small
+	**	one after backing off, so the step climbs a decade at a time as the
+	**	view shrinks.
+	*/
+
+	if (event.shiftKey)
+	{
+		const	step = editor_space_step_size();
+
+		next = Math.round(next / step) * step;
+	}
+
+	next = editor_round(next);
+
+	/*
+	**	Alt carries the change to the facing side as well, ctrl to all four.
+	**	Both hand the other sides the same number as the one under the cursor
+	**	rather than the same amount of change, which is what makes them even
+	**	up as you drag.
 	*/
 
 	const	every = event.ctrlKey || event.metaKey;
+	const	facing = event.altKey;
 
-	editor.space.every = every;
+	const	sides = every
+		? SPACE_SIDES
+		: (facing
+			? [editor.space.side, SPACE_FACING[editor.space.side]]
+			: [editor.space.side]);
 
-	const	sides = every ? SPACE_SIDES : [editor.space.side];
+	editor.space.value = next;
 
-	for (const side of sides)
+	for (const side of SPACE_SIDES)
 	{
-		let	next = editor.space.start[side] + shift;
+		const	want = sides.indexOf(side) >= 0
+			? next
+			: editor.space.start[side];
 
-		if (editor.space.kind === "padding")
-			next = Math.max(0, next);
+		/*
+		**	Sides let go of by releasing a modifier mid drag are put back
+		**	where they were, rather than keeping whatever they last held.
+		*/
 
-		if (event.shiftKey)
-			next = Math.round(next / 10) * 10;
-
-		next = Math.round(next);
-
-		editor_space_write(object, editor.space.kind, side, next);
-
-		if (side === editor.space.side)
-			editor.space.value = next;
+		if (editor_space_read(object, editor.space.kind, side) !== want)
+			editor_space_write(object, editor.space.kind, side, want);
 	}
-
-	/*
-	**	Sides let go of by releasing ctrl mid drag are put back where they
-	**	were, otherwise they would keep whatever they last happened to hold.
-	*/
-
-	if (!every)
-		for (const side of SPACE_SIDES)
-		{
-			if (side === editor.space.side)
-				continue ;
-
-			if (editor_space_read(object, editor.space.kind, side) !==
-				editor.space.start[side])
-				editor_space_write(object, editor.space.kind, side,
-					editor.space.start[side]);
-		}
 
 	workspace_bake_objects([object]);
 	editor_notify();
@@ -3799,8 +4512,46 @@ function
 		marquee = {x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y};
 	}
 
-	const	margins = editor_band_screens("el_margin_bands_local");
-	const	paddings = editor_band_screens("el_padding_bands_local");
+	/*
+	**	While one kind of spacing is being dragged the other one's shading is
+	**	only in the way, so it stands down for the duration and leaves the
+	**	view to the thing actually being changed. The buttons themselves stay.
+	*/
+
+	const	tuning = editor.mode === "space" && editor.space
+		? editor.space.kind
+		: null;
+
+	/*
+	**	A readout of the value being changed, parked off the corner of the
+	**	pointer rather than chasing the button around.
+	*/
+
+	const	shown = tuning
+		? {kind: editor.space.kind, side: editor.space.side,
+			value: editor.space.value}
+		: (editor.mode === "idle" && editor.space_hover
+			? {kind: editor.space_hover.kind, side: editor.space_hover.side,
+				value: editor.space_hover.value}
+			: null);
+
+	const	space_label = shown && editor.space_point
+		? {
+			kind: shown.kind,
+			side: shown.side,
+			value: editor_space_show(shown.value),
+			x: editor.space_point.x,
+			y: editor.space_point.y
+		}
+		: null;
+
+	const	margins = tuning === "padding"
+		? []
+		: editor_band_screens("el_margin_bands_local");
+
+	const	paddings = tuning === "margin"
+		? []
+		: editor_ring_screens("el_padding_ring_local");
 	const	gaps = editor_band_screens("el_gap_bands_local");
 
 	let	hover = null;
@@ -3824,6 +4575,19 @@ function
 	}
 
 	const	measures = [];
+
+	for (const mark of editor.gap_marks || [])
+	{
+		const	a = workspace_world_to_screen(mark.x1, mark.y1);
+		const	b = workspace_world_to_screen(mark.x2, mark.y2);
+
+		measures.push({
+			x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+			value: Math.round(Math.hypot(mark.x2 - mark.x1,
+				mark.y2 - mark.y1)),
+			gap: true
+		});
+	}
 
 	for (const measure of editor_measures())
 	{
@@ -3930,6 +4694,7 @@ function
 		spaces: frame ? editor_space_zones(frame) : [],
 		margins: margins,
 		paddings: paddings,
+		space_label: space_label,
 		gaps: gaps,
 		guides: guides,
 		measures: measures,
@@ -4060,14 +4825,14 @@ function
 		const	cw = Math.abs(snapshot.width * sx);
 		const	ch = Math.abs(snapshot.height * sy);
 
-		child.width = Math.max(1, Math.round(cw));
-		child.height = Math.max(1, Math.round(ch));
+		child.width = Math.max(1, editor_round(cw));
+		child.height = Math.max(1, editor_round(ch));
 
-		child.x = Math.round(sx >= 0
+		child.x = editor_round(sx >= 0
 			? snapshot.x * sx
 			: width - (snapshot.x + snapshot.width) * -sx);
 
-		child.y = Math.round(sy >= 0
+		child.y = editor_round(sy >= 0
 			? snapshot.y * sy
 			: height - (snapshot.y + snapshot.height) * -sy);
 
@@ -4230,8 +4995,8 @@ function
 		bottom = swap;
 	}
 
-	const	width = Math.max(1, Math.round(right - left));
-	const	height = Math.max(1, Math.round(bottom - top));
+	const	width = Math.max(1, editor_round(right - left));
+	const	height = Math.max(1, editor_round(bottom - top));
 
 	const	offset = editor_rotate_point(
 		(left + right) / 2 - cx, (top + bottom) / 2 - cy, 0, 0, base.rotation
@@ -4239,8 +5004,8 @@ function
 
 	object.width = width;
 	object.height = height;
-	object.x = Math.round(cx + offset.x - width / 2);
-	object.y = Math.round(cy + offset.y - height / 2);
+	object.x = editor_round(cx + offset.x - width / 2);
+	object.y = editor_round(cy + offset.y - height / 2);
 
 	if (event.ctrlKey)
 	{
@@ -4512,6 +5277,7 @@ function
 	editor.start_client_y = event.clientY;
 	editor.start_world = workspace_screen_to_world(event.clientX, event.clientY);
 	editor.guides = [];
+	editor.gap_marks = [];
 
 	try
 	{
@@ -4527,6 +5293,13 @@ function
 	**	never be reachable.
 	*/
 
+	const	press_rect = workspace.viewport.getBoundingClientRect();
+
+	editor.space_point = {
+		x: event.clientX - press_rect.left,
+		y: event.clientY - press_rect.top
+	};
+
 	const	space = editor_space_at(event.clientX, event.clientY);
 
 	if (space)
@@ -4539,6 +5312,7 @@ function
 		);
 
 		editor.mode = "space";
+		editor.space_hold = space.name;
 		editor.space = {
 			side: space.side,
 			kind: space.kind,
@@ -4738,8 +5512,8 @@ function
 
 	editor.move_alt = alt_key;
 
-	const	dx = Math.round(editor.last_world.x - editor.start_world.x);
-	const	dy = Math.round(editor.last_world.y - editor.start_world.y);
+	const	dx = editor_round(editor.last_world.x - editor.start_world.x);
+	const	dy = editor_round(editor.last_world.y - editor.start_world.y);
 
 	for (let i = 0; i < editor.selection.length; i++)
 	{
@@ -4765,7 +5539,7 @@ function
 		return (false);
 
 	if (editor.mode !== "move" && editor.mode !== "resize" &&
-		editor.mode !== "rotate")
+		editor.mode !== "rotate" && editor.mode !== "space")
 		return (false);
 
 	editor_pointer_move({
@@ -4785,6 +5559,22 @@ function
 function
 	editor_pointer_move(event)
 {
+	/*
+	**	Taken before anything branches, so it is as true during a drag as it
+	**	is on a plain hover. The readout rides on it, and so does each strip
+	**	of spacing deciding whether the pointer is inside it.
+	*/
+
+	if (typeof event.clientX === "number")
+	{
+		const	view = workspace.viewport.getBoundingClientRect();
+
+		editor.space_point = {
+			x: event.clientX - view.left,
+			y: event.clientY - view.top
+		};
+	}
+
 	if (editor.pointer_id === null || event.pointerId !== editor.pointer_id)
 	{
 		if (workspace.is_panning || workspace.space)
@@ -4826,6 +5616,8 @@ function
 			editor.ctrl = deep;
 			dirty = true;
 		}
+
+		dirty = true;
 
 		const	space = editor_space_at(event.clientX, event.clientY);
 		const	handle = space
@@ -4962,7 +5754,7 @@ function
 		const	limit = Math.min(frame.width, frame.height) / 2;
 
 		editor.radius_value = Math.max(
-			0, Math.min(Math.round(step / zoom), limit)
+			0, Math.min(editor_round(step / zoom), limit)
 		);
 
 		for (const object of editor.selection)
@@ -4987,9 +5779,9 @@ function
 
 		const	step = event.shiftKey
 			? ((event.ctrlKey || event.metaKey) ? 10 : 15)
-			: 1;
+			: (workspace.space_held ? 0 : 1);
 
-		delta = Math.round(delta / step) * step;
+		delta = step ? Math.round(delta / step) * step : delta;
 
 		editor.rotate_value = delta;
 
@@ -5019,8 +5811,8 @@ function
 
 			const	local = editor_to_local(object.parent, spun.x, spun.y);
 
-			object.x = Math.round(local.x - base.width / 2);
-			object.y = Math.round(local.y - base.height / 2);
+			object.x = editor_round(local.x - base.width / 2);
+			object.y = editor_round(local.y - base.height / 2);
 		}
 
 		editor_commit_selection();
@@ -5074,8 +5866,8 @@ function
 				dx = 0;
 		}
 
-		dx = Math.round(dx);
-		dy = Math.round(dy);
+		dx = editor_round(dx);
+		dy = editor_round(dy);
 
 		const	exclude = editor.clone_sources
 			? editor.selection.concat(editor.clone_sources)
@@ -5098,8 +5890,8 @@ function
 					start.y + dy + extra_y
 				);
 
-				object.x = Math.round(local.x);
-				object.y = Math.round(local.y);
+				object.x = editor_round(local.x);
+				object.y = editor_round(local.y);
 			}
 		};
 
@@ -5111,10 +5903,27 @@ function
 		place(0, 0);
 
 		const	box = editor_model_aabb(editor.selection);
+
+		/*
+		**	Asked before the edges. Neighbours already at a regular interval
+		**	are a stronger statement than any single edge that happens to line
+		**	up nearby, so an axis equal spacing claims is left alone by the
+		**	edge pass rather than being argued over.
+		*/
+
+		const	even = editor_gap_snap(
+			box, editor.selection,
+			event.shiftKey && dx === 0, event.shiftKey && dy === 0
+		);
+
 		const	snap = editor_snap_rect(
 			box, editor.selection,
-			event.shiftKey && dx === 0, event.shiftKey && dy === 0, false
+			!!even.dx || (event.shiftKey && dx === 0),
+			!!even.dy || (event.shiftKey && dy === 0), false
 		);
+
+		snap.dx += even.dx;
+		snap.dy += even.dy;
 
 		if (snap.dx || snap.dy)
 		{
@@ -5193,10 +6002,10 @@ function
 					}
 				}
 
-				object.x = Math.round(object.x);
-				object.y = Math.round(object.y);
-				object.width = Math.max(1, Math.round(object.width));
-				object.height = Math.max(1, Math.round(object.height));
+				object.x = editor_round(object.x);
+				object.y = editor_round(object.y);
+				object.width = Math.max(1, editor_round(object.width));
+				object.height = Math.max(1, editor_round(object.height));
 
 				if (snap.dx || snap.dy)
 				{
@@ -5211,6 +6020,7 @@ function
 			else
 			{
 				editor.guides = [];
+			editor.gap_marks = [];
 			}
 
 			editor_commit_selection();
@@ -5303,10 +6113,10 @@ function
 			const	ny0 = anchor_y + (h0 - anchor_y) * sy;
 			const	ny1 = anchor_y + (h1 - anchor_y) * sy;
 
-			object.x = Math.round(Math.min(nx0, nx1) - origin.x);
-			object.y = Math.round(Math.min(ny0, ny1) - origin.y);
-			object.width = Math.max(1, Math.round(Math.abs(nx1 - nx0)));
-			object.height = Math.max(1, Math.round(Math.abs(ny1 - ny0)));
+			object.x = editor_round(Math.min(nx0, nx1) - origin.x);
+			object.y = editor_round(Math.min(ny0, ny1) - origin.y);
+			object.width = Math.max(1, editor_round(Math.abs(nx1 - nx0)));
+			object.height = Math.max(1, editor_round(Math.abs(ny1 - ny0)));
 
 			if (event.ctrlKey)
 				editor_resize_children(object, base, sx, sy);
@@ -5348,6 +6158,7 @@ function
 			editor.marquee = null;
 			editor.drop_target = null;
 			editor.guides = [];
+			editor.gap_marks = [];
 			editor.mode = "idle";
 			editor.handle = null;
 
