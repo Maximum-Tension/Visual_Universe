@@ -1462,6 +1462,85 @@ function
 		return ({from: Math.min(center_a, far_b), to: Math.max(center_a, far_b)});
 	};
 
+	/*
+	**	Every edge that ends up in line gets its own guide, not only the one
+	**	the offset was taken from. Two shapes of the same height sitting level
+	**	agree on their tops, their middles and their bottoms all at once, and
+	**	drawing one of the three leaves it looking like a coincidence rather
+	**	than an alignment.
+	**
+	**	The rect handed in is the settled one, so the guide describes where the
+	**	shape has actually come to rest rather than where the pointer is.
+	*/
+
+	const	lay = function (axis, picks, entries, shift, near_min, near_max)
+	{
+		const	seen = {};
+
+		for (const pick of picks)
+			for (const entry of entries)
+			{
+				if (Math.abs(pick.at + shift - entry.at) > 0.5)
+					continue ;
+
+				const	other = entry.rect;
+				const	key = entry.at.toFixed(2);
+
+				const	extent = span(
+					near_min, near_max,
+					axis === "x" ? other.y : other.x,
+					axis === "x"
+						? other.y + other.height
+						: other.x + other.width
+				);
+
+				const	crossings = [];
+
+				const	edges = [near_min, near_max,
+					axis === "x" ? other.y : other.x,
+					axis === "x"
+						? other.y + other.height
+						: other.x + other.width];
+
+				for (const edge of edges)
+					if (edge > Math.min(extent.from, extent.to) + 0.5 &&
+						edge < Math.max(extent.from, extent.to) - 0.5)
+						crossings.push(edge);
+
+				/*
+				**	One line per position. Several neighbours can agree on the
+				**	same edge, and stacking a line on each of them only draws
+				**	the same line over and over; instead the one line is
+				**	stretched to take them all in.
+				*/
+
+				const	had = seen[key];
+
+				if (had)
+				{
+					had.from = Math.min(had.from, extent.from);
+					had.to = Math.max(had.to, extent.to);
+
+					for (const edge of crossings)
+						if (had.crossings.indexOf(edge) < 0)
+							had.crossings.push(edge);
+
+					continue ;
+				}
+
+				seen[key] = {
+					axis: axis,
+					at: entry.at,
+					rect: other,
+					from: extent.from,
+					to: extent.to,
+					crossings: crossings
+				};
+
+				guides.push(seen[key]);
+			}
+	};
+
 	if (!lock_x && pick_x.length)
 	{
 		const	best = editor_snap_axis(pick_x, xs, threshold);
@@ -1470,26 +1549,7 @@ function
 		{
 			dx = best.diff;
 
-			const	extent = span(
-				rect.y, rect.y + rect.height,
-				best.rect.y, best.rect.y + best.rect.height);
-
-			const	crossings = [];
-
-			for (const edge of [rect.y, rect.y + rect.height,
-				best.rect.y, best.rect.y + best.rect.height])
-				if (edge > Math.min(extent.from, extent.to) + 0.5 &&
-					edge < Math.max(extent.from, extent.to) - 0.5)
-					crossings.push(edge);
-
-			guides.push({
-				axis: "x",
-				at: best.at,
-				rect: best.rect,
-				from: extent.from,
-				to: extent.to,
-				crossings: crossings
-			});
+			lay("x", pick_x, xs, dx, rect.y, rect.y + rect.height);
 		}
 	}
 
@@ -1501,30 +1561,31 @@ function
 		{
 			dy = best.diff;
 
-			const	extent = span(
-				rect.x, rect.x + rect.width,
-				best.rect.x, best.rect.x + best.rect.width);
-
-			const	crossings = [];
-
-			for (const edge of [rect.x, rect.x + rect.width,
-				best.rect.x, best.rect.x + best.rect.width])
-				if (edge > Math.min(extent.from, extent.to) + 0.5 &&
-					edge < Math.max(extent.from, extent.to) - 0.5)
-					crossings.push(edge);
-
-			guides.push({
-				axis: "y",
-				at: best.at,
-				rect: best.rect,
-				from: extent.from,
-				to: extent.to,
-				crossings: crossings
-			});
+			lay("y", pick_y, ys, dy, rect.x, rect.x + rect.width);
 		}
 	}
 
+	/*
+	**	The far edge of a neighbour the same size, which lines up as a
+	**	consequence of the near one doing so. lay() already walks every edge
+	**	that ends up in line, so anything it has drawn is skipped here rather
+	**	than stacked a second time on top of itself.
+	*/
+
 	const	paired = [];
+
+	const	drawn = function (axis, at)
+	{
+		for (const guide of guides)
+			if (guide.axis === axis && Math.abs(guide.at - at) < 0.5)
+				return (true);
+
+		for (const guide of paired)
+			if (guide.axis === axis && Math.abs(guide.at - at) < 0.5)
+				return (true);
+
+		return (false);
+	};
 
 	for (const guide of guides)
 	{
@@ -1534,7 +1595,8 @@ function
 			continue ;
 
 		if (guide.axis === "x" && rect.width === rect_b.width &&
-			rect.x + dx === rect_b.x)
+			rect.x + dx === rect_b.x &&
+			!drawn("x", rect_b.x + rect_b.width))
 		{
 			paired.push({
 				axis: "x",
@@ -1545,7 +1607,8 @@ function
 		}
 
 		if (guide.axis === "y" && rect.height === rect_b.height &&
-			rect.y + dy === rect_b.y)
+			rect.y + dy === rect_b.y &&
+			!drawn("y", rect_b.y + rect_b.height))
 		{
 			paired.push({
 				axis: "y",
@@ -5926,14 +5989,39 @@ function
 		snap.dy += even.dy;
 
 		if (snap.dx || snap.dy)
-		{
 			place(snap.dx, snap.dy);
+
+		{
+			/*
+			**	Run again over where the shapes have actually come to rest.
+			**	Reading the guides off the pass that worked out the offset
+			**	described the pointer instead, so they drifted on while a
+			**	snapped shape sat still.
+			*/
 
 			const	settled = editor_model_aabb(editor.selection);
 
 			editor_snap_rect(
 				settled, editor.selection,
-				event.shiftKey && dx === 0, event.shiftKey && dy === 0, false
+				!!even.dx || (event.shiftKey && dx === 0),
+				!!even.dy || (event.shiftKey && dy === 0), false
+			);
+
+			/*
+			**	The spacing marks are laid out again over the settled box as
+			**	well. They are drawn down the middle of the shape they belong
+			**	to, and taking that middle from the pass that works out the
+			**	offset put them where the pointer was rather than where the
+			**	shape came to rest, so they slid about while it sat still.
+			**
+			**	Whatever this pass reports is thrown away: the offset has
+			**	already been applied, and asking again is only a way of
+			**	getting the marks drawn in the right place.
+			*/
+
+			editor_gap_snap(
+				settled, editor.selection,
+				event.shiftKey && dx === 0, event.shiftKey && dy === 0
 			);
 		}
 
