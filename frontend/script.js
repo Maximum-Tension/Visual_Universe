@@ -1,6 +1,6 @@
 
 const   SETTINGS = {
-        smooth_on_zoom: false,
+        smooth_on_zoom: true,
         freeze_pages: true,
         hold_to_activate: 1000,
         paste_html_as_page: false,
@@ -1075,7 +1075,8 @@ function
 }
 
 function
-        workspace_bake_one(object, index, zoom, world_x, world_y, base_x, base_y)
+        workspace_bake_one(object, index, zoom, world_x, world_y, base_x, base_y,
+                base_scale)
 {
         if (!object.dom)
                 return (null);
@@ -1219,6 +1220,27 @@ function
                 return (false);
         };
 
+        /*
+        **      Anything the stylesheet places for itself (a percentage, an auto
+        **      axis) is left to the old path. Everything numeric is placed exactly.
+        */
+
+        const   loose = (workspace_is_frame(object) && zoom !== 1) ||
+                (verbatim && (auto_axis("left") || auto_axis("top") ||
+                        non_px(pinned("left", "right") ? css.right : css.left) ||
+                        non_px(pinned("top", "bottom") ? css.bottom : css.top) ||
+                        non_px(css.width) || non_px(css.height)));
+
+        if (!loose)
+                return (workspace_bake_exact(
+                        object, index, zoom, ax, ay, x0, y0, x1, y1,
+                        base_x, base_y, base_scale || WORKSPACE_UNIT,
+                        edge, shell, pinned
+                ));
+
+        delete object.dom.__bake;
+        object.bake_k = null;
+
         if (!emit("left", "right", "width", x0, x1, parent_w))
         {
                 if (pinned("left", "right"))
@@ -1311,9 +1333,6 @@ function
                 **      get no transition so they never lag behind during layout changes.
                 */
 
-                if (workspace_smoothing() && !workspace.interacting)
-                        object.dom.style.transition =
-                                (drift.x || drift.y) ? "transform 0.08s ease" : "";
 
                 object.dom.style.transform = nudge && spin
                         ? nudge + " " + spin
@@ -1338,6 +1357,258 @@ function
         return ({ax: ax, ay: ay, x0: x0, y0: y0});
 }
 
+/*
+**      Exact placement.
+**
+**      The renderer lays a box out on whole layout pixels, and under the camera
+**      scale one layout pixel is one world pixel, so any fraction in a size is
+**      rounded off a whole world pixel at a time. The position already had the
+**      same trouble and hands its fraction to the transform; the size does the
+**      same here. The css box is written at a whole size and the transform
+**      scales it back to the exact one, so the right and bottom edges land where
+**      the model says rather than on the nearest pixel.
+**
+**      A scaled box scales its children with it, so they are laid out in its css
+**      space: every length is divided by the parent's scale on the way in and
+**      the transform puts it back. Each element's own scale only ever corrects
+**      its own rounding, so nothing compounds down the tree.
+**
+**      Whole-pixel geometry comes out exactly as before: same styles, same
+**      transform, no scale.
+*/
+
+const   WORKSPACE_UNIT = {x: 1, y: 1};
+
+function
+        workspace_fine()
+{
+        return (workspace.camera.zoom > 1);
+}
+
+function
+        workspace_clean(value)
+{
+        return (Math.abs(value) < 1e-9 ? 0 : value);
+}
+
+function
+        workspace_css_span(visual, rigid)
+{
+        const   whole = Math.round(visual);
+
+        if (rigid || Math.abs(visual - whole) < 1e-6)
+                return (visual);
+
+        return (Math.max(1, whole));
+}
+
+/*
+**      Frames hold a document of their own, and flow children are laid out by
+**      the browser inside the box, so neither can be scaled without stretching
+**      what is inside. Those keep a 1:1 css space and the old rounding.
+*/
+
+function
+        workspace_rigid(object)
+{
+        if (workspace_is_frame(object))
+                return (true);
+
+        for (const child of object.children)
+                if (child.flow)
+                        return (true);
+
+        return (false);
+}
+
+function
+        workspace_bake_exact(object, index, zoom, ax, ay, x0, y0, x1, y1,
+                base_x, base_y, scale_in, edge, shell, pinned)
+{
+        const   node = object.dom;
+        const   style = node.style;
+        const   sx = scale_in.x;
+        const   sy = scale_in.y;
+
+        const   parent_w = object.parent ? object.parent.width : 0;
+        const   parent_h = object.parent ? object.parent.height : 0;
+
+        /*
+        **      Where the border box has to end up, in the parent's true units,
+        **      measured from its padding edge, which is what left/top count from.
+        */
+
+        const   vx = x0 - base_x;
+        const   vy = y0 - base_y;
+        const   vw = Math.max(0, x1 - x0);
+        const   vh = Math.max(0, y1 - y0);
+
+        /*
+        **      Zoomed out, a fraction of a world pixel is less than a screen pixel,
+        **      so the element is drawn on whole pixels with no scale or nudge. The
+        **      model keeps its exact numbers; only the drawing is coarse.
+        */
+
+        const   fine = workspace_fine();
+        const   rigid = !fine || workspace_rigid(object);
+        const   bw = workspace_css_span(vw, rigid);
+        const   bh = workspace_css_span(vh, rigid);
+        const   kx = bw === vw || !bw ? 1 : vw / bw;
+        const   ky = bh === vh || !bh ? 1 : vh / bh;
+
+        /*
+        **      lx/ly are where the layout actually puts the border box, in the
+        **      parent's css space. The transform makes up the difference.
+        */
+
+        let     lx = 0;
+        let     ly = 0;
+
+        if (pinned("left", "right"))
+        {
+                const   right = Math.round(
+                        (parent_w * zoom - (vx + vw)) / sx - edge.right * zoom
+                );
+
+                style.removeProperty("left");
+                style.right = right + "px";
+                lx = parent_w * zoom / sx - right - edge.right * zoom - bw;
+        }
+        else
+        {
+                const   left = Math.round(vx / sx - edge.left * zoom);
+
+                style.removeProperty("right");
+                style.left = left + "px";
+                lx = left + edge.left * zoom;
+        }
+
+        if (pinned("top", "bottom"))
+        {
+                const   bottom = Math.round(
+                        (parent_h * zoom - (vy + vh)) / sy - edge.bottom * zoom
+                );
+
+                style.removeProperty("top");
+                style.bottom = bottom + "px";
+                ly = parent_h * zoom / sy - bottom - edge.bottom * zoom - bh;
+        }
+        else
+        {
+                const   top = Math.round(vy / sy - edge.top * zoom);
+
+                style.removeProperty("bottom");
+                style.top = top + "px";
+                ly = top + edge.top * zoom;
+        }
+
+        style.zIndex = index;
+        style.width = Math.max(0, bw - shell.x * zoom) + "px";
+        style.height = Math.max(0, bh - shell.y * zoom) + "px";
+
+        const   tx = fine ? workspace_clean(vx - sx * lx) : 0;
+        const   ty = fine ? workspace_clean(vy - sy * ly) : 0;
+
+        const   spin = object.rotation
+                ? "rotate(" + object.rotation + "deg)"
+                : "";
+
+        const   plain = sx === 1 && sy === 1 && kx === 1 && ky === 1;
+
+        let     transform = "";
+
+        if (plain)
+        {
+                const   nudge = (tx || ty)
+                        ? "translate(" + tx + "px, " + ty + "px)"
+                        : "";
+
+                transform = nudge && spin ? nudge + " " + spin : (nudge || spin);
+
+                if (object.bake_origin || workspace_is_frame(object))
+                        style.transformOrigin = "";
+
+                object.bake_origin = false;
+        }
+        else
+        {
+                /*
+                **      Read right to left: size the css box to the true one, turn
+                **      it about its true centre, put it in place in the parent's
+                **      true units, then step back into the parent's css units.
+                */
+
+                const   parts = [];
+
+                if (sx !== 1 || sy !== 1)
+                        parts.push("scale(" + (1 / sx) + ", " + (1 / sy) + ")");
+
+                if (tx || ty)
+                        parts.push("translate(" + tx + "px, " + ty + "px)");
+
+                if (spin)
+                        parts.push(
+                                "translate(" + (vw / 2) + "px, " + (vh / 2) + "px) " +
+                                spin + " " +
+                                "translate(" + (-vw / 2) + "px, " + (-vh / 2) + "px)"
+                        );
+
+                if (kx !== 1 || ky !== 1)
+                        parts.push("scale(" + kx + ", " + ky + ")");
+
+                transform = parts.join(" ");
+                style.transformOrigin = "0 0";
+                object.bake_origin = true;
+        }
+
+
+        style.transform = transform;
+
+        /*
+        **      Radii are written in the css space too, so they are divided by the
+        **      scale to come out round, and the same size, once it is applied.
+        */
+
+        const   px = function (value, k)
+        {
+                return (workspace_snap_bake((value || 0) * zoom / k) + "px");
+        };
+
+        if (object.radius_corners)
+        {
+                const   c = object.radius_corners;
+                const   row = function (k)
+                {
+                        return (px(c.nw, k) + " " + px(c.ne, k) + " " +
+                                px(c.se, k) + " " + px(c.sw, k));
+                };
+
+                style.borderRadius = kx === ky ? row(kx) : row(kx) + " / " + row(ky);
+        }
+        else if (object.radius !== undefined)
+                style.borderRadius = kx === ky
+                        ? px(object.radius, kx)
+                        : px(object.radius, kx) + " / " + px(object.radius, ky);
+
+        /*
+        **      What the element really is, for anything that measures it. The
+        **      browser's offsetLeft and friends are whole numbers and know nothing
+        **      of the transform, so read through them the fraction is lost again.
+        **      el_offset_box() only trusts this while the styles are still the
+        **      ones written here.
+        */
+
+        node.__bake = {
+                key: el_bake_key(style),
+                lx: lx, ly: ly, bw: bw, bh: bh,
+                left: vx, top: vy, width: vw, height: vh
+        };
+
+        object.bake_k = {x: kx, y: ky};
+
+        return ({ax: ax, ay: ay, x0: x0, y0: y0, k: object.bake_k});
+}
+
 function
         workspace_smoothing()
 {
@@ -1345,14 +1616,15 @@ function
 }
 
 function
-        workspace_bake_list(list, zoom, world_x, world_y, base_x, base_y)
+        workspace_bake_list(list, zoom, world_x, world_y, base_x, base_y, scale)
 {
         for (let i = 0; i < list.length; i++)
         {
                 const   object = list[i];
 
                 const   placed = workspace_bake_one(
-                        object, i, zoom, world_x, world_y, base_x, base_y
+                        object, i, zoom, world_x, world_y, base_x, base_y,
+                        scale || WORKSPACE_UNIT
                 );
 
                 if (!placed || !object.children.length)
@@ -1369,7 +1641,8 @@ function
 
                 workspace_bake_list(
                         object.children, zoom,
-                        placed.ax, placed.ay, placed.x0, placed.y0
+                        placed.ax, placed.ay, placed.x0, placed.y0,
+                        placed.k || WORKSPACE_UNIT
                 );
         }
 }
@@ -1419,9 +1692,19 @@ function
 
         workspace.painting = true;
 
+        /*
+        **      Only the direct parent's css space matters here, and the parent is
+        **      not being rebaked, so the scale it was last baked with still holds.
+        */
+
+        const   scale = parent && parent.type !== "page" && parent.bake_k
+                ? parent.bake_k
+                : WORKSPACE_UNIT;
+
         const   placed = workspace_bake_one(
                 object, index, zoom, wx, wy,
-                workspace_snap_bake(wx * zoom), workspace_snap_bake(wy * zoom)
+                workspace_snap_bake(wx * zoom), workspace_snap_bake(wy * zoom),
+                scale
         );
 
         if (placed && object.children.length &&
@@ -1432,7 +1715,8 @@ function
                 else
                         workspace_bake_list(
                                 object.children, zoom,
-                                placed.ax, placed.ay, placed.x0, placed.y0
+                                placed.ax, placed.ay, placed.x0, placed.y0,
+                                placed.k || WORKSPACE_UNIT
                         );
         }
 
@@ -1528,6 +1812,7 @@ function
 
         zoom = 1;
         workspace.baked_zoom = 1;
+        workspace.baked_fine = workspace_fine();
 
         workspace_rescale_space(workspace.objects, zoom);
 
@@ -1566,9 +1851,49 @@ function
                 {
                         workspace.bake_timer = null;
                         workspace_bake();
+                        workspace_raster_refresh();
                 },
                 workspace.bake_delay
         );
+}
+
+
+/*
+**      The content layer keeps whatever resolution it was last drawn at. Once a
+**      zoom settles it is let go of for a frame so it is drawn again at the zoom
+**      on screen: always with auto smoothing, and on the way out without it, so
+**      nothing is left drawn at a deep zoom after zooming back out.
+*/
+
+function
+        workspace_raster_refresh()
+{
+        const   zoom = workspace.camera.zoom;
+        const   last = workspace.raster_zoom || 1;
+
+        workspace.raster_peak = Math.max(workspace.raster_peak || 1, zoom);
+
+        const   due = SETTINGS.smooth_on_zoom
+                ? Math.abs(Math.log(zoom / last)) > 0.05
+                : zoom < workspace.raster_peak * 0.9;
+
+        if (!due)
+                return ;
+
+        workspace.raster_zoom = zoom;
+        workspace.raster_peak = zoom;
+
+        const   content = workspace.content;
+
+        content.style.willChange = "auto";
+
+        requestAnimationFrame(function ()
+        {
+                requestAnimationFrame(function ()
+                {
+                        content.style.willChange = "";
+                });
+        });
 }
 
 
@@ -1848,8 +2173,7 @@ function
                         workspace.zoom_glide = 0;
                         workspace.zoom_goal = null;
 
-                        if (workspace_smoothing())
-                                workspace_bake_schedule();
+                        workspace_bake_schedule();
 
                         return ;
                 }
@@ -1877,8 +2201,7 @@ function
         workspace_interact(true);
         workspace_update();
 
-        if (workspace_smoothing())
-                workspace_bake_schedule();
+        workspace_bake_schedule();
 }
 
 
@@ -2107,6 +2430,13 @@ function
 function
         workspace_update()
 {
+        if (workspace.baked_fine !== undefined && !workspace.painting &&
+                workspace_fine() !== workspace.baked_fine)
+        {
+                workspace_bake();
+                return ;
+        }
+
         const   zoom = workspace.camera.zoom;
         const   step = workspace_grid_step(zoom, 12);
         const   grid_size = step * zoom;
@@ -2117,23 +2447,6 @@ function
         workspace.dom.style.backgroundSize     = grid_size + "px " + grid_size + "px";
         workspace.dom.style.backgroundPosition =
                 (tx % grid_size) + "px " + (ty % grid_size) + "px";
-
-        /*
-        **      When auto-smooth is enabled and nothing is actively gliding (zoom or
-        **      pan rAF loop), let the CSS engine interpolate the content transform
-        **      instead of jumping.  During an active glide the rAF loop already runs
-        **      at 60 fps, so a CSS transition would only fight it; it is cleared
-        **      while the glide is running and restored once motion settles.
-        */
-
-        if (SETTINGS.smooth_on_zoom &&
-                !workspace.zoom_glide &&
-                !workspace.pan_glide &&
-                !workspace.interacting)
-                workspace.content.style.transition = "transform 0.12s ease";
-        else
-                workspace.content.style.transition = "";
-
         workspace.content.style.transform =
                 "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
 

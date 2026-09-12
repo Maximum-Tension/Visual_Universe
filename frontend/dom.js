@@ -250,9 +250,65 @@ function
 	return (el_scale(element));
 }
 
+/*
+**	The styles an exact bake depends on, as one string, so a record of the bake
+**	can tell whether anything has written over them since.
+*/
+
+function
+	el_bake_key(style)
+{
+	return ([style.left, style.top, style.right, style.bottom,
+		style.width, style.height, style.transform].join("|"));
+}
+
+/*
+**	The exact box workspace_bake_exact() placed, if it still stands.
+**
+**	offsetLeft and friends are whole numbers and ignore transforms, while the
+**	bake carries every fraction in the transform, so reading the element back
+**	through them lands the selection frame, the snapping and the model on
+**	whole pixels again. The record is only used while the element still wears
+**	the styles it was written with and the layout still agrees with it, so an
+**	edit made from outside (the inspector, a stylesheet) is measured as usual.
+*/
+
+function
+	el_baked_box(element)
+{
+	const	bake = element.__bake;
+
+	if (!bake || typeof element.offsetWidth !== "number" || !element.style)
+		return (null);
+
+	if (el_bake_key(element.style) !== bake.key)
+		return (null);
+
+	if (!element.offsetParent || element.offsetParent !== element.parentElement)
+		return (null);
+
+	if (Math.abs(element.offsetLeft - bake.lx) >= 1 ||
+		Math.abs(element.offsetTop - bake.ly) >= 1 ||
+		Math.abs(element.offsetWidth - bake.bw) >= 1 ||
+		Math.abs(element.offsetHeight - bake.bh) >= 1)
+		return (null);
+
+	return ({
+		left: bake.left,
+		top: bake.top,
+		width: bake.width,
+		height: bake.height
+	});
+}
+
 function
 	el_offset_box(element)
 {
+	const	baked = el_baked_box(element);
+
+	if (baked)
+		return (baked);
+
 	if (typeof element.offsetWidth === "number")
 		return ({
 			left: element.offsetLeft,

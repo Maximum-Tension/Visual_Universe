@@ -3737,6 +3737,13 @@ function
 		? editor.space.side
 		: null;
 
+	/*
+	**	While one is being dragged it is the only one shown: the rest belong to
+	**	values that are not being changed and only crowd the edge being read.
+	*/
+
+	const	solo = held ? editor.space_hold : null;
+
 	if (!held && editor.mode !== "idle")
 		return ([]);
 
@@ -3769,73 +3776,179 @@ function
 		axes.height - thick < SETTINGS.space_room)
 		return ([]);
 
-	const	out = [];
+	/*
+	**	First where every button sits on its own wall, then which pair each one
+	**	is caught up in, then how it is drawn.
+	*/
+
+	const	walls = {};
 
 	for (const side of SPACE_SIDES)
 	{
 		const	axis = editor_space_axis(axes, side);
+		const	pad = values.padding[side] || 0;
+		const	mar = values.margin[side] || 0;
 
 		/*
 		**	Screen bearing of the tangent. The artwork is drawn tip up, so a
 		**	turn of (bearing - 90) lays its length along the edge.
 		*/
 
-		const	bearing = Math.atan2(axis.tangent.y, axis.tangent.x) *
-			180 / Math.PI;
+		walls[side] = {
+			axis: axis,
+			bearing: Math.atan2(axis.tangent.y, axis.tangent.x) * 180 / Math.PI,
+			pad: pad,
+			mar: mar,
 
-		const	pad = values.padding[side] || 0;
-		const	mar = values.margin[side] || 0;
+			/*
+			**	Each pill is stood off the surface on its own side rather than
+			**	the pair being pushed out together, so neither one sits on the
+			**	border of the element when its side reads zero.
+			*/
 
-		/*
-		**	Each pill is stood off the surface on its own side rather than the
-		**	pair being pushed out together, so neither one sits on the border
-		**	of the element when its side reads zero.
-		*/
-
-		const	reach = {
-			padding: -(pad * zoom + SETTINGS.space_offset),
-			margin: mar * zoom + SETTINGS.space_offset
+			reach: {
+				padding: -(pad * zoom + SETTINGS.space_offset),
+				margin: mar * zoom + SETTINGS.space_offset
+			},
+			blank: {padding: !pad, margin: !mar}
 		};
+	}
 
-		const	blank = {padding: !pad, margin: !mar};
+	/*
+	**	A pair is always a margin and a padding lying on one line across the
+	**	box, told apart only along the normal, and is worked out in the frame
+	**	of the margin's wall. That is the margin and padding of one wall, or a
+	**	margin and the padding of the wall facing it, which a narrow box or a
+	**	negative margin can bring together from opposite sides. Positions are
+	**	measured along the margin wall's outward normal, so the facing padding
+	**	is read from the far edge, a box's thickness away.
+	*/
+
+	const	pair_of = function (margin_side, padding_side)
+	{
+		const	home = walls[margin_side];
+		const	away = walls[padding_side];
+		const	vertical = margin_side === "left" || margin_side === "right";
+		const	across = vertical ? axes.width : axes.height;
+
+		const	r_margin = home.reach.margin;
+		const	r_padding = margin_side === padding_side
+			? away.reach.padding
+			: -across - away.reach.padding;
 
 		/*
 		**	Once the margin has crossed to the inner side of the padding the
 		**	partner is over the other shoulder, so the tapers turn round.
 		*/
 
-		const	crossed = reach.margin < reach.padding;
-
-		/*
-		**	Their edges meet when the gap between them is half of one width
-		**	plus half of the other, and a cut pill is narrower than a whole
-		**	one, so the meeting point depends on which two are in play.
-		*/
+		const	crossed = r_margin < r_padding;
 
 		/*
 		**	Centre distance at which the first state comes in: their edges meet
-		**	at half of one width plus half of the other, and the slack brings
-		**	it forward a touch so the plain artwork is not held right up to
+		**	at half of one width plus half of the other, and the slack brings it
+		**	forward a touch so the plain artwork is not held right up to
 		**	contact. A cut pill being narrower moves this in by half a unit,
 		**	which is what keeps the two families in step.
 		*/
 
 		const	touch = (
-			(blank.padding ? SPACE_ART.half : SPACE_ART.normal)["default"]
+			(away.blank.padding ? SPACE_ART.half : SPACE_ART.normal)["default"]
 				.width +
-			(blank.margin ? SPACE_ART.half : SPACE_ART.normal)["default"]
+			(home.blank.margin ? SPACE_ART.half : SPACE_ART.normal)["default"]
 				.width
 		) / 2 + SETTINGS.space_slack;
 
 		const	level = editor_space_level(
-			Math.abs(reach.margin - reach.padding) / unit, touch
+			Math.abs(r_margin - r_padding) / unit, touch
 		);
 
-		const	shift = (level === null ? 0 : SPACE_SEAM[level]) * unit;
+		return ({
+			frame: margin_side,
+			margin: margin_side + ":margin",
+			padding: padding_side + ":padding",
+			crossed: crossed,
+			level: level,
+			shift: (level === null ? 0 : SPACE_SEAM[level]) * unit
+		});
+	};
+
+	/*
+	**	Every button starts out paired with its own wall, which also sets which
+	**	way a whole one leans while nothing is near. Facing pairs that have
+	**	actually come together then take over, closest first, and only when
+	**	neither button is already caught up with something closer, so a button
+	**	is never drawn as half of two pairs at once.
+	*/
+
+	const	state = {};
+	const	own = {};
+
+	for (const side of SPACE_SIDES)
+	{
+		own[side] = pair_of(side, side);
+		state[side + ":margin"] = own[side];
+		state[side + ":padding"] = own[side];
+	}
+
+	const	facing = [];
+
+	for (const side of SPACE_SIDES)
+	{
+		const	pair = pair_of(side, SPACE_FACING[side]);
+
+		if (pair.level !== null)
+			facing.push(pair);
+	}
+
+	facing.sort(function (a, b) { return (b.level - a.level); });
+
+	for (const pair of facing)
+	{
+		const	m = state[pair.margin];
+		const	p = state[pair.padding];
+
+		if ((m.level !== null && m.level >= pair.level) ||
+			(p.level !== null && p.level >= pair.level))
+			continue ;
+
+		/*
+		**	Whoever is left behind by the pair it was in goes back to resting.
+		*/
+
+		for (const name of [m.margin, m.padding, p.margin, p.padding])
+			if (state[name] === m || state[name] === p)
+				state[name] = Object.assign({}, own[name.split(":")[0]],
+					{level: null, shift: 0});
+
+		state[pair.margin] = pair;
+		state[pair.padding] = pair;
+	}
+
+	const	out = [];
+
+	for (const side of SPACE_SIDES)
+	{
+		const	wall = walls[side];
+		const	axis = wall.axis;
 
 		for (const kind of SPACE_KINDS)
 		{
-			const	art = editor_space_art(blank[kind], level, crossed);
+			const	pair = state[side + ":" + kind];
+			const	frame = walls[pair.frame];
+			const	foreign = pair.frame !== side;
+			const	blank = wall.blank[kind];
+			const	level = pair.level;
+
+			/*
+			**	A button drawn in the other wall's frame is a mirror image of
+			**	how that wall's own padding would sit. A whole one is simply
+			**	given that wall's reflection; a cut one has to keep its flat
+			**	face on its own edge, so the lean comes out the other way.
+			*/
+
+			const	art = editor_space_art(
+				blank, level, foreign && blank ? !pair.crossed : pair.crossed
+			);
 
 			/*
 			**	Boxed to the plain frame of its own family rather than to
@@ -3845,8 +3958,7 @@ function
 			**	which reads as the pair juddering as you drag.
 			*/
 
-			const	box = (blank[kind] ? SPACE_ART.half : SPACE_ART.normal)
-				["default"];
+			const	box = (blank ? SPACE_ART.half : SPACE_ART.normal)["default"];
 
 			const	head = kind === "padding" ? -1 : 1;
 
@@ -3856,9 +3968,9 @@ function
 			**	through it rather than swapping sides with it.
 			*/
 
-			const	slide = head * shift;
+			const	slide = head * pair.shift;
 
-			const	spin = bearing - 90 + (kind === "padding" ? 180 : 0);
+			const	spin = wall.bearing - 90 + (kind === "padding" ? 180 : 0);
 
 			const	side_sign = kind === "padding" ? 1 : -1;
 
@@ -3869,12 +3981,12 @@ function
 			**	turned so its tip leans at its partner.
 			*/
 
-			const	want = blank[kind]
+			const	want = blank
 				? side_sign
-				: -side_sign * (crossed ? -1 : 1) *
+				: -side_sign * (pair.crossed ? -1 : 1) *
 					(SPACE_TIP_AT_PARTNER ? 1 : -1);
 
-			const	rest = axis.hand * side_sign;
+			const	rest = (blank ? axis : frame.axis).hand * side_sign;
 
 			/*
 			**	Pinned by the near end, the one the shapes retreat away from as
@@ -3891,10 +4003,10 @@ function
 			].join(" ");
 
 			const	cx = axis.mid.x + axis.tangent.x * slide +
-				axis.normal.x * reach[kind];
+				axis.normal.x * wall.reach[kind];
 
 			const	cy = axis.mid.y + axis.tangent.y * slide +
-				axis.normal.y * reach[kind];
+				axis.normal.y * wall.reach[kind];
 
 			/*
 			**	A button with something to adjust answers from further off; one
@@ -3902,7 +4014,7 @@ function
 			**	spacing at all stays clean until the pointer is right on it.
 			*/
 
-			const	value = kind === "margin" ? mar : pad;
+			const	value = kind === "margin" ? wall.mar : wall.pad;
 
 			const	room = value
 				? SETTINGS.space_reveal
@@ -3911,7 +4023,12 @@ function
 			const	near = point &&
 				Math.hypot(point.x - cx, point.y - cy) <= room;
 
-			if (!near && held !== side)
+			if (solo)
+			{
+				if (solo !== side + ":" + kind)
+					continue ;
+			}
+			else if (!near)
 				continue ;
 
 			out.push({
@@ -3970,8 +4087,8 @@ function
 	if (editor.space_hold === zone.name)
 		return (false);
 
-	if (other.kind === "padding")
-		return (true);
+	if (zone.kind !== other.kind)
+		return (zone.kind === "margin");
 
 	if (editor.space_hold === other.name)
 		return (true);
@@ -4003,10 +4120,18 @@ function
 		let	want = 0;
 		let	away = 0;
 
-		if (zone.kind === "margin")
-			for (const other of zones)
+		for (const other of zones)
 			{
 				if (other === zone || other.side === zone.side)
+					continue ;
+
+				/*
+				**	A margin and the padding of the wall facing it are a pair
+				**	like any other and layer into each other in place.
+				*/
+
+				if (other.kind !== zone.kind &&
+					SPACE_FACING[zone.side] === other.side)
 					continue ;
 
 				/*
@@ -4888,14 +5013,17 @@ function
 		const	cw = Math.abs(snapshot.width * sx);
 		const	ch = Math.abs(snapshot.height * sy);
 
-		child.width = Math.max(1, editor_round(cw));
-		child.height = Math.max(1, editor_round(ch));
+		const	keep_x = editor_same(sx, 1);
+		const	keep_y = editor_same(sy, 1);
 
-		child.x = editor_round(sx >= 0
+		child.width = keep_x ? snapshot.width : Math.max(1, editor_round(cw));
+		child.height = keep_y ? snapshot.height : Math.max(1, editor_round(ch));
+
+		child.x = keep_x ? snapshot.x : editor_round(sx >= 0
 			? snapshot.x * sx
 			: width - (snapshot.x + snapshot.width) * -sx);
 
-		child.y = editor_round(sy >= 0
+		child.y = keep_y ? snapshot.y : editor_round(sy >= 0
 			? snapshot.y * sy
 			: height - (snapshot.y + snapshot.height) * -sy);
 
@@ -4975,6 +5103,80 @@ function
 	return (out);
 }
 
+
+/*
+**	One axis of a resize, [a, b] against where it started, [base_a, base_b].
+**
+**	Both ends where they were: the axis is not being resized, nothing moves.
+**	One end where it was: that end is the anchor and stays exactly put, while
+**	the end being dragged lands on the grain.
+**	Both ends moved: the resize is about the centre, which stays exactly put,
+**	and the change in size is what goes on the grain, two units at a time, so
+**	both edges stay as on or off the grid as they already were.
+*/
+
+function
+	editor_same(a, b)
+{
+	return (Math.abs(a - b) < 1e-9);
+}
+
+function
+	editor_resize_span(a, b, base_a, base_b)
+{
+	const	fixed_a = editor_same(a, base_a);
+	const	fixed_b = editor_same(b, base_b);
+
+	if (fixed_a && fixed_b)
+		return ({low: Math.min(base_a, base_b), high: Math.max(base_a, base_b)});
+
+	if (fixed_a || fixed_b)
+	{
+		const	anchor = fixed_a ? base_a : base_b;
+		const	moving = fixed_a ? b : a;
+		const	side = moving > anchor ? 1 : (moving < anchor ? -1 : (fixed_a ? 1 : -1));
+
+		let		edge = editor_round(moving);
+
+		if ((edge - anchor) * side < 1)
+			edge = anchor + side;
+
+		return ({low: Math.min(anchor, edge), high: Math.max(anchor, edge)});
+	}
+
+	const	mid = (a + b) / 2;
+	const	was = Math.abs(base_b - base_a) / 2;
+	const	half = Math.max(0.5, was + editor_round(Math.abs(b - a) / 2 - was));
+
+	return ({low: mid - half, high: mid + half});
+}
+
+/*
+**	The same for one object inside a scaled selection. An edge that sits on
+**	the anchor does not move and keeps its exact place; otherwise it is the
+**	old rounding.
+*/
+
+function
+	editor_scale_span(a, b, base_a, base_b)
+{
+	if (editor_same(a, base_a) && editor_same(b, base_b))
+		return ({low: base_a, high: base_b});
+
+	const	low = Math.min(a, b);
+	const	high = Math.max(a, b);
+	const	size = Math.max(1, editor_round(high - low));
+
+	if (editor_same(low, base_a))
+		return ({low: base_a, high: base_a + size});
+
+	if (editor_same(high, base_b))
+		return ({low: base_b - size, high: base_b});
+
+	const	start = editor_round(low);
+
+	return ({low: start, high: start + size});
+}
 
 function
 	editor_resize_single(object, base, world, handle, event)
@@ -5058,17 +5260,43 @@ function
 		bottom = swap;
 	}
 
-	const	width = Math.max(1, editor_round(right - left));
-	const	height = Math.max(1, editor_round(bottom - top));
+	/*
+	**	Only what the handle moves is put on the grain. The edge being held
+	**	still (or the centre, with alt) keeps its exact place, and an axis
+	**	the handle does not touch keeps its exact position and size, so a
+	**	fractional position survives a resize and vice versa.
+	*/
 
-	const	offset = editor_rotate_point(
-		(left + right) / 2 - cx, (top + bottom) / 2 - cy, 0, 0, base.rotation
+	const	span_x = editor_resize_span(
+		box.left, box.right, box.base_left, box.base_right
 	);
+
+	const	span_y = editor_resize_span(
+		box.top, box.bottom, box.base_top, box.base_bottom
+	);
+
+	const	width = span_x.high - span_x.low;
+	const	height = span_y.high - span_y.low;
 
 	object.width = width;
 	object.height = height;
-	object.x = editor_round(cx + offset.x - width / 2);
-	object.y = editor_round(cy + offset.y - height / 2);
+
+	if (!base.rotation)
+	{
+		object.x = span_x.low;
+		object.y = span_y.low;
+	}
+	else
+	{
+		const	offset = editor_rotate_point(
+			(span_x.low + span_x.high) / 2 - cx,
+			(span_y.low + span_y.high) / 2 - cy,
+			0, 0, base.rotation
+		);
+
+		object.x = cx + offset.x - width / 2;
+		object.y = cy + offset.y - height / 2;
+	}
 
 	if (event.ctrlKey)
 	{
@@ -5584,8 +5812,8 @@ function
 		const	start = editor.origin_world[i];
 		const	local = editor_to_local(object.parent, start.x + dx, start.y + dy);
 
-		object.x = Math.round(local.x);
-		object.y = Math.round(local.y);
+		object.x = editor_round(local.x);
+		object.y = editor_round(local.y);
 	}
 
 	editor_commit_selection();
@@ -5940,12 +6168,24 @@ function
 			world.x, world.y, exclude
 		);
 
+		/*
+		**	An axis held still by shift is not being moved, so it is left
+		**	exactly as it was rather than being rounded onto the grain.
+		*/
+
+		const	lock_x = event.shiftKey && dx === 0;
+		const	lock_y = event.shiftKey && dy === 0;
+
 		const	place = function (extra_x, extra_y)
 		{
 			for (let i = 0; i < editor.selection.length; i++)
 			{
 				const	object = editor.selection[i];
 				const	start = editor.origin_world[i];
+				const	held = editor.origin_geometry[i];
+				const	home = held && editor.origin_parents &&
+					editor.origin_parents[i] &&
+					object.parent === editor.origin_parents[i].parent;
 
 				const	local = editor_to_local(
 					object.parent,
@@ -5953,8 +6193,13 @@ function
 					start.y + dy + extra_y
 				);
 
-				object.x = editor_round(local.x);
-				object.y = editor_round(local.y);
+				object.x = home && lock_x && !extra_x
+					? held.x
+					: editor_round(local.x);
+
+				object.y = home && lock_y && !extra_y
+					? held.y
+					: editor_round(local.y);
 			}
 		};
 
@@ -6090,10 +6335,8 @@ function
 					}
 				}
 
-				object.x = editor_round(object.x);
-				object.y = editor_round(object.y);
-				object.width = Math.max(1, editor_round(object.width));
-				object.height = Math.max(1, editor_round(object.height));
+				object.width = Math.max(1, object.width);
+				object.height = Math.max(1, object.height);
 
 				if (snap.dx || snap.dy)
 				{
@@ -6201,10 +6444,18 @@ function
 			const	ny0 = anchor_y + (h0 - anchor_y) * sy;
 			const	ny1 = anchor_y + (h1 - anchor_y) * sy;
 
-			object.x = editor_round(Math.min(nx0, nx1) - origin.x);
-			object.y = editor_round(Math.min(ny0, ny1) - origin.y);
-			object.width = Math.max(1, editor_round(Math.abs(nx1 - nx0)));
-			object.height = Math.max(1, editor_round(Math.abs(ny1 - ny0)));
+			const	fit_x = editor_scale_span(
+				nx0 - origin.x, nx1 - origin.x, base.x, base.x + base.width
+			);
+
+			const	fit_y = editor_scale_span(
+				ny0 - origin.y, ny1 - origin.y, base.y, base.y + base.height
+			);
+
+			object.x = fit_x.low;
+			object.y = fit_y.low;
+			object.width = fit_x.high - fit_x.low;
+			object.height = fit_y.high - fit_y.low;
 
 			if (event.ctrlKey)
 				editor_resize_children(object, base, sx, sy);
