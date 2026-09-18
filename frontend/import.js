@@ -23,8 +23,7 @@ function
 
 	try
 	{
-		return (!!page.dom.contentDocument &&
-			!!page.dom.contentDocument.body);
+		return (!!page.dom.contentDocument && !!page.dom.contentDocument.body);
 	}
 	catch (error)
 	{
@@ -50,9 +49,11 @@ function
 	if (!doc)
 		return (false);
 
-	const	head = (base ? '<base href="' + base + '">' : "") +
+	const	head = (
+		(base ? '<base href="' + base + '">' : "") +
 		"<style id=\"editor_style\">.is_editing{outline:none;cursor:text;" +
-		"caret-color:#0d66ff;}</style>";
+		"caret-color:#0d66ff;}</style>"
+	);
 
 	doc.open();
 
@@ -83,10 +84,12 @@ function
 	const	root = doc.documentElement || {};
 	const	view = doc.defaultView;
 
-	return ({
-		x: (view ? view.pageXOffset : 0) || root.scrollLeft || 0,
-		y: (view ? view.pageYOffset : 0) || root.scrollTop || 0
-	});
+	return (
+		{
+			x: (view ? view.pageXOffset : 0) || root.scrollLeft || 0,
+			y: (view ? view.pageYOffset : 0) || root.scrollTop || 0
+		}
+	);
 }
 
 function
@@ -96,20 +99,24 @@ function
 	const	scroll = import_scroll(doc);
 	const	scale = import_scale();
 
-	return ({
-		x: (rect.left + scroll.x) / scale,
-		y: (rect.top + scroll.y) / scale,
-		width: rect.width / scale,
-		height: rect.height / scale
-	});
+	return (
+		{
+			x: (rect.left + scroll.x) / scale,
+			y: (rect.top + scroll.y) / scale,
+			width: rect.width / scale,
+			height: rect.height / scale
+		}
+	);
 }
 
 function
 	import_inline(node)
 {
 	for (const child of node.children)
+	{
 		if (IMPORT.inline.indexOf(child.tagName.toUpperCase()) < 0)
 			return (false);
+	}
 
 	return (true);
 }
@@ -157,8 +164,10 @@ function
 		return ;
 
 	for (const text of found)
+	{
 		if (IMPORT.font_text.indexOf(text) < 0)
 			IMPORT.font_text += text + "\n";
+	}
 
 	import_fonts_apply(document);
 }
@@ -175,13 +184,11 @@ function
 	{
 		tag = doc.createElement("style");
 		tag.id = id;
-
 		(doc.head || doc.documentElement).appendChild(tag);
 	}
 
 	return (tag);
 }
-
 
 function
 	import_fonts_apply(doc)
@@ -195,7 +202,6 @@ function
 		return (false);
 
 	tag.textContent = IMPORT.font_text;
-
 	return (true);
 }
 
@@ -254,9 +260,7 @@ function
 	};
 
 	if (kind === "text")
-		props.font_size = Math.round(
-			(parseFloat(computed.fontSize) || 16) / scale
-		);
+		props.font_size = Math.round((parseFloat(computed.fontSize) || 16) / scale);
 
 	const	radius = parseFloat(computed.borderTopLeftRadius);
 
@@ -278,7 +282,6 @@ function
 		return (false);
 
 	workspace_measure(object);
-
 	object.flow = false;
 	object.x = Math.round(object.x);
 	object.y = Math.round(object.y);
@@ -299,7 +302,7 @@ function
 	return (
 		text.replace(
 			/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi,
-			function (whole, quote, target)
+			function(whole, quote, target)
 			{
 				if (/^(data:|blob:|https?:|#)/i.test(target))
 					return (whole);
@@ -323,7 +326,7 @@ function
 	if (!base)
 		return ;
 
-	const	fix = function (element, attribute)
+	const	fix = function(element, attribute)
 	{
 		const	value = element.getAttribute(attribute);
 
@@ -337,9 +340,7 @@ function
 		catch (error) {}
 	};
 
-	const	all = [clone].concat(
-		Array.prototype.slice.call(clone.querySelectorAll("*"))
-	);
+	const	all = [clone].concat(Array.prototype.slice.call(clone.querySelectorAll("*")));
 
 	for (const element of all)
 	{
@@ -356,23 +357,27 @@ function
 		{
 			const	parts = element.getAttribute("srcset").split(",");
 
-			element.setAttribute("srcset", parts.map(function (entry)
-			{
-				const	bits = entry.trim().split(/\s+/);
+			element.setAttribute(
+				"srcset",
+				parts.map(
+					function(entry)
+					{
+						const	bits = entry.trim().split(/\s+/);
 
-				try
-				{
-					bits[0] = new URL(bits[0], base).href;
-				}
-				catch (error) {}
+						try
+						{
+							bits[0] = new URL(bits[0], base).href;
+						}
+						catch (error) {}
 
-				return (bits.join(" "));
-			}).join(", "));
+						return (bits.join(" "));
+					}
+				).join(", ")
+			);
 		}
 
 		if (element.style && element.style.cssText)
-			element.style.cssText =
-				import_css_urls(element.style.cssText, base);
+			element.style.cssText = import_css_urls(element.style.cssText, base);
 	}
 }
 
@@ -380,27 +385,27 @@ function
 	import_disarm(node)
 {
 	const	saved = [];
-
-	const	all = [node].concat(
-		Array.prototype.slice.call(node.querySelectorAll("*"))
-	);
+	const	all = [node].concat(Array.prototype.slice.call(node.querySelectorAll("*")));
 
 	for (const element of all)
 	{
 		const	drop = [];
 
 		for (const attribute of element.attributes)
+		{
 			if (attribute.name.indexOf("on") === 0)
 				drop.push(attribute.name);
+		}
 
 		for (const name of drop)
 		{
-			saved.push({
-				node: element,
-				name: name,
-				value: element.getAttribute(name)
-			});
-
+			saved.push(
+				{
+					node: element,
+					name: name,
+					value: element.getAttribute(name)
+				}
+			);
 			element.removeAttribute(name);
 		}
 	}
@@ -412,7 +417,6 @@ function
 
 	return (saved);
 }
-
 
 function
 	import_rearm(saved)
@@ -438,13 +442,9 @@ function
 		return (false);
 
 	target = target || document;
-
 	import_fonts_apply(target);
-
 	object.disarmed = import_disarm(node);
-
 	import_absolutize(node, node.baseURI || doc.baseURI);
-
 	return (true);
 }
 
@@ -458,14 +458,11 @@ function
 	{
 		workspace_measure(object);
 		workspace_update();
-
 		return (true);
 	}
 
 	const	node = object.dom;
-	const	view = node.ownerDocument
-		? node.ownerDocument.defaultView
-		: null;
+	const	view = node.ownerDocument ? node.ownerDocument.defaultView : null;
 
 	if (!view)
 		return (false);
@@ -484,10 +481,8 @@ function
 	layout_commit(object);
 	workspace_bake_subtree(object);
 	workspace_update();
-
 	return (true);
 }
-
 
 function
 	import_move(event)
@@ -497,7 +492,6 @@ function
 
 	const	doc = IMPORT.page.doc;
 	const	node = doc.elementFromPoint(event.clientX, event.clientY);
-
 
 	if (!node || node === doc.body || node === doc.documentElement)
 		return ;
@@ -511,7 +505,6 @@ function
 		x: base.x + box.x, y: base.y + box.y,
 		width: box.width, height: box.height
 	};
-
 	editor_notify();
 }
 
@@ -527,10 +520,8 @@ function
 	const	page = IMPORT.page;
 	const	source = IMPORT.hover;
 	const	doc = page.doc;
-	const	view = doc.defaultView;
 	const	box = import_rect(source, doc);
 	const	base = editor_to_world(page, 0, 0);
-
 	const	node = source.cloneNode(true);
 
 	import_absolutize(node, source.baseURI || doc.baseURI);
@@ -548,13 +539,13 @@ function
 	const	list = workspace.objects;
 	const	index = list.indexOf(object);
 
-	editor_history_push({
-		undo: function () { workspace_object_detach(object); },
-		redo: function () { workspace_object_attach(object, null, index); }
-	});
-
+	editor_history_push(
+		{
+			undo: function(){workspace_object_detach(object);},
+			redo: function(){workspace_object_attach(object, null, index);}
+		}
+	);
 	layout_commit(object);
-
 	workspace_bake();
 	editor_select([object], false);
 }
@@ -564,22 +555,25 @@ function
 {
 	const	route = (endpoint || "/proxy") + "?url=" + encodeURIComponent(target);
 
-	return (fetch(route)
-		.then(function (response)
-		{
-			if (!response.ok)
-				throw new Error("proxy returned " + response.status);
+	return (
+		fetch(route).then(
+			function(response)
+			{
+				if (!response.ok)
+					throw new Error("proxy returned " + response.status);
 
-			return (response.text());
-		})
-		.then(function (html)
-		{
-			const	loaded = import_set_html(page, html, target);
+				return (response.text());
+			}
+		).then(
+			function(html)
+			{
+				const	loaded = import_set_html(page, html, target);
 
-			workspace_bake();
-
-			return (loaded);
-		}));
+				workspace_bake();
+				return (loaded);
+			}
+		)
+	);
 }
 
 function
@@ -608,16 +602,18 @@ function
 	if (box.width < 1 || box.height < 1)
 		return (null);
 
-	return ({
-		node: node,
-		doc: doc,
-		page: page,
-		rect: {
-			x: base.x + box.x, y: base.y + box.y,
-			width: box.width, height: box.height
-		},
-		local: {x: box.x, y: box.y}
-	});
+	return (
+		{
+			node: node,
+			doc: doc,
+			page: page,
+			rect: {
+				x: base.x + box.x, y: base.y + box.y,
+				width: box.width, height: box.height
+			},
+			local: {x: box.x, y: box.y}
+		}
+	);
 }
 
 function
@@ -637,11 +633,12 @@ function
 
 	const	index = page.children.indexOf(object);
 
-	editor_history_push({
-		undo: function () { workspace_object_detach(object); },
-		redo: function () { workspace_object_attach(object, page, index); }
-	});
-
+	editor_history_push(
+		{
+			undo: function(){workspace_object_detach(object);},
+			redo: function(){workspace_object_attach(object, page, index);}
+		}
+	);
 	layout_commit(object);
 	IMPORT.rect = null;
 	workspace_bake();
@@ -661,9 +658,7 @@ function
 	for (const node of originals)
 	{
 		const	box = import_rect(node, doc);
-		const	object = import_adopt(
-			node, doc, page, {x: box.x, y: box.y}, 0, false
-		);
+		const	object = import_adopt(node, doc, page, {x: box.x, y: box.y}, 0, false);
 
 		if (object)
 			made.push(object);

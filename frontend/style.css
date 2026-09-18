@@ -153,3 +153,13 @@ body
 {
 	pointer-events: auto;
 }
+/*
+**	Taken out of paint while it is off camera. The box stays where it is, so
+**	nothing moves and nothing is measured differently; only the contents are
+**	skipped, which is where the raster cost of a deep zoom sits.
+*/
+
+#content .off_view
+{
+	content-visibility: hidden;
+}

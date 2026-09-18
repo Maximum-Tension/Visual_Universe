@@ -4,7 +4,6 @@ const	LAYOUT_AXES = [
 	{start: "top",  end: "bottom", size: "height"}
 ];
 
-
 function
 	layout_unit(value)
 {
@@ -23,7 +22,7 @@ function
 	if (unit === "px" || unit === "")
 		return (1);
 
-	if (!element || typeof css_unit_scale !== "function")
+	if (!element || typeof(css_unit_scale) !== "function")
 		return (null);
 
 	return (css_unit_scale(element, property, unit));
@@ -36,10 +35,7 @@ function
 		return (null);
 
 	const	text = String(value).trim();
-
-	const	calc = text.match(
-		/^calc\(\s*(-?[\d.]+)%\s*([+-])\s*(-?[\d.]+)px\s*\)$/i
-	);
+	const	calc = text.match(/^calc\(\s*(-?[\d.]+)%\s*([+-])\s*(-?[\d.]+)px\s*\)$/i);
 
 	if (calc)
 	{
@@ -66,17 +62,15 @@ function
 	return (number * scale);
 }
 
-
 function
 	layout_format(template, value, parent_size, element, property)
 {
-	const	text = template === undefined || template === null
+	const	text = (
+		template === undefined || template === null
 		? ""
-		: String(template).trim();
-
-	const	calc = text.match(
-		/^calc\(\s*(-?[\d.]+)%\s*([+-])\s*(-?[\d.]+)px\s*\)$/i
+		: String(template).trim()
 	);
+	const	calc = text.match(/^calc\(\s*(-?[\d.]+)%\s*([+-])\s*(-?[\d.]+)px\s*\)$/i);
 
 	if (calc)
 	{
@@ -104,21 +98,10 @@ function
 	return (layout_trim(value / scale, layout_places() + 2) + unit);
 }
 
-
-/*
-**	How finely a length is worth writing out.
-**
-**	Two decimals is plenty at ordinary zooms and keeps the css readable, but a
-**	hundredth of a world unit is a visible step once the view is magnified
-**	enough: at 256x it is two and a half screen pixels, which puts a grid back
-**	under anything trying to move by less than that. The precision therefore
-**	climbs with the zoom, far enough to stay under a device pixel.
-*/
-
 function
 	layout_places()
 {
-	if (typeof workspace === "undefined" || !workspace.camera)
+	if (typeof(workspace) === "undefined" || !workspace.camera)
 		return (2);
 
 	const	scale = (workspace.camera.zoom || 1) * (workspace.dpr || 1);
@@ -162,7 +145,6 @@ function
 	return ({position: 0, size: fallback});
 }
 
-
 function
 	layout_resolve(object, parent_width, parent_height)
 {
@@ -177,16 +159,13 @@ function
 		object.css, LAYOUT_AXES[1], parent_height, object.height, object.dom
 	);
 
-	const	margin = object.dom
-		? el_margins(object.dom)
-		: {left: 0, top: 0};
+	const	margin = object.dom ? el_margins(object.dom) : {left: 0, top: 0};
 
 	object.x = x.position + margin.left;
 	object.y = y.position + margin.top;
 	object.width = Math.max(1, x.size);
 	object.height = Math.max(1, y.size);
 }
-
 
 function
 	layout_resolve_list(list, parent_width, parent_height)
@@ -200,55 +179,58 @@ function
 	}
 }
 
-
 function
 	layout_commit_axis(css, axis, position, size, parent_size, element)
 {
 	const	has_start = css[axis.start] !== undefined && css[axis.start] !== null;
 	const	has_end = css[axis.end] !== undefined && css[axis.end] !== null;
-
-	const	has_size = css[axis.size] !== undefined &&
-		css[axis.size] !== null && css[axis.size] !== "auto";
-
+	const	has_size = css[axis.size] !== undefined && css[axis.size] !== null && css[axis.size] !== "auto";
 	const	auto = css.auto && css.auto[axis.start];
 
 	if (auto && !has_start && !has_end)
 	{
 		if (!has_size)
-			css[axis.size] = layout_format(
-				null, size, parent_size, element, axis.size
-			);
+			css[axis.size] = layout_format(null, size, parent_size, element, axis.size);
 
 		return ;
 	}
 
 	if (has_start)
+	{
 		css[axis.start] = layout_format(
 			css[axis.start], position, parent_size, element, axis.start
 		);
+	}
 
 	if (has_end)
+	{
 		css[axis.end] = layout_format(
 			css[axis.end], parent_size - (position + size), parent_size,
 			element, axis.end
 		);
+	}
 
 	if (has_size)
+	{
 		css[axis.size] = layout_format(
 			css[axis.size], size, parent_size, element, axis.size
 		);
+	}
 
 	if (!has_start && !has_end)
+	{
 		css[axis.start] = layout_format(
 			null, position, parent_size, element, axis.start
 		);
+	}
 
 	if (!has_size && !(has_start && has_end))
+	{
 		css[axis.size] = layout_format(
 			null, size, parent_size, element, axis.size
 		);
+	}
 }
-
 
 function
 	layout_commit(object)
@@ -259,22 +241,17 @@ function
 	const	parent = object.parent;
 	const	parent_width = parent ? parent.width : 0;
 	const	parent_height = parent ? parent.height : 0;
-
-	const	margin = object.dom
-		? el_margins(object.dom)
-		: {left: 0, top: 0};
+	const	margin = object.dom ? el_margins(object.dom) : {left: 0, top: 0};
 
 	layout_commit_axis(
 		object.css, LAYOUT_AXES[0],
 		object.x - margin.left, object.width, parent_width, object.dom
 	);
-
 	layout_commit_axis(
 		object.css, LAYOUT_AXES[1],
 		object.y - margin.top, object.height, parent_height, object.dom
 	);
 }
-
 
 function
 	layout_commit_tree(object)
@@ -285,39 +262,35 @@ function
 		layout_commit_tree(child);
 }
 
-
 function
 	layout_default(x, y, width, height)
 {
-	return ({
-		left: x + "px",
-		top: y + "px",
-		width: width + "px",
-		height: height + "px"
-	});
+	return (
+		{
+			left: x + "px",
+			top: y + "px",
+			width: width + "px",
+			height: height + "px"
+		}
+	);
 }
-
-/*
-**	left/top place the margin box, object.x/y are the border box. Every seed
-**	of a fresh css block has to subtract the margin the same way
-**	layout_commit() does, or layout_resolve() reads the value back one
-**	margin lower than it was written. Requires object.dom to be in the
-**	document already, otherwise getComputedStyle has nothing to report.
-*/
 
 function
 	layout_default_object(object)
 {
-	const	edge = object.dom && typeof el_margins === "function"
+	const	edge = (
+		object.dom && typeof(el_margins) === "function"
 		? el_margins(object.dom)
-		: {left: 0, top: 0};
+		: {left: 0, top: 0}
+	);
 
-	return (layout_default(
-		object.x - edge.left, object.y - edge.top,
-		object.width, object.height
-	));
+	return (
+		layout_default(
+			object.x - edge.left, object.y - edge.top,
+			object.width, object.height
+		)
+	);
 }
-
 
 function
 	layout_declarations(object)
@@ -344,11 +317,20 @@ function
 		rules["border-radius"] = object.radius + "px";
 
 	if (object.style)
+	{
 		for (const key in object.style)
-			rules[key.replace(/[A-Z]/g, function (c)
-			{
-				return ("-" + c.toLowerCase());
-			})] = object.style[key];
+		{
+			rules[
+				key.replace(
+					/[A-Z]/g,
+					function(c)
+					{
+						return ("-" + c.toLowerCase());
+					}
+				)
+			] = object.style[key];
+		}
+	}
 
 	const	parts = [];
 
@@ -357,7 +339,6 @@ function
 
 	return (parts.join("; "));
 }
-
 
 function
 	layout_export_node(object, depth)
@@ -381,23 +362,19 @@ function
 		const	own = clone.getAttribute("style") || "";
 
 		clone.setAttribute("style", style + (own ? "; " + own : ""));
-
 		return (pad + clone.outerHTML);
 	}
 
 	if (object.type === "image")
-		return (pad + '<img src="' + (object.src || "") +
-			'" style="' + style + '">');
+		return (pad + '<img src="' + (object.src || "") + '" style="' + style + '">');
 
 	if (object.type === "video")
-		return (pad + '<video src="' + (object.src || "") +
-			'" style="' + style + '"></video>');
+		return (pad + '<video src="' + (object.src || "") + '" style="' + style + '"></video>');
 
 	const	tag = object.type === "text" ? "p" : "div";
 
 	if (object.type === "text")
-		return (pad + "<" + tag + ' style="' + style + '">' +
-			object.dom.innerHTML + "</" + tag + ">");
+		return (pad + "<" + tag + ' style="' + style + '">' + object.dom.innerHTML + "</" + tag + ">");
 
 	const	inner = [];
 
@@ -407,10 +384,8 @@ function
 	if (!inner.length)
 		return (pad + "<div style=\"" + style + "\"></div>");
 
-	return (pad + '<div style="' + style + '">\n' +
-		inner.join("\n") + "\n" + pad + "</div>");
+	return (pad + '<div style="' + style + '">\n' + inner.join("\n") + "\n" + pad + "</div>");
 }
-
 
 function
 	layout_export(object)
@@ -423,14 +398,14 @@ function
 	for (const child of object.children)
 		inner.push(layout_export_node(child, 3));
 
-	return ('<!DOCTYPE html>\n<html>\n<head>\n  <meta charset="utf-8">\n' +
+	return (
+		'<!DOCTYPE html>\n<html>\n<head>\n  <meta charset="utf-8">\n' +
 		'  <style>html,body{margin:0;padding:0;width:100%;height:100%;}</style>\n' +
-		"</head>\n<body>\n" + inner.join("\n") + "\n</body>\n</html>");
+		"</head>\n<body>\n" + inner.join("\n") + "\n</body>\n</html>"
+	);
 }
 
-
 const	LAYOUT_MODES = ["start", "end", "stretch", "center", "scale"];
-
 
 function
 	layout_axis_of(name)
@@ -438,29 +413,24 @@ function
 	return (name === "y" ? LAYOUT_AXES[1] : LAYOUT_AXES[0]);
 }
 
-
 function
 	layout_mode(object, name)
 {
 	const	axis = layout_axis_of(name);
 	const	css = object.css || {};
-
 	const	start = css[axis.start];
 	const	end = css[axis.end];
 	const	size = css[axis.size];
-
-	const	pct = function (value)
+	const	pct = function(value)
 	{
-		return (typeof value === "string" && value.slice(-1) === "%");
+		return (typeof(value) === "string" && value.slice(-1) === "%");
+	};
+	const	calc = function(value)
+	{
+		return (typeof(value) === "string" && value.indexOf("calc(") === 0);
 	};
 
-	const	calc = function (value)
-	{
-		return (typeof value === "string" && value.indexOf("calc(") === 0);
-	};
-
-	if (start !== undefined && end !== undefined &&
-		(size === undefined || size === "auto"))
+	if (start !== undefined && end !== undefined && (size === undefined || size === "auto"))
 		return ("stretch");
 
 	if (calc(start))
@@ -475,7 +445,6 @@ function
 	return ("start");
 }
 
-
 function
 	layout_set_mode(object, name, mode)
 {
@@ -484,11 +453,7 @@ function
 
 	const	axis = layout_axis_of(name);
 	const	parent = object.parent;
-
-	const	parent_size = parent
-		? (name === "y" ? parent.height : parent.width)
-		: 0;
-
+	const	parent_size = parent ? (name === "y" ? parent.height : parent.width) : 0;
 	const	position = name === "y" ? object.y : object.x;
 	const	size = name === "y" ? object.height : object.width;
 	const	trailing = parent_size - (position + size);
@@ -517,23 +482,15 @@ function
 		const	offset = position - parent_size / 2;
 		const	sign = offset < 0 ? "-" : "+";
 
-		object.css[axis.start] = "calc(50% " + sign + " " +
-			Math.abs(Math.round(offset * 100) / 100) + "px)";
-
+		object.css[axis.start] = "calc(50% " + sign + " " + Math.abs(Math.round(offset * 100) / 100) + "px)";
 		object.css[axis.size] = size + "px";
 	}
 	else
 	{
-		object.css[axis.start] = parent_size
-			? (Math.round(position / parent_size * 10000) / 100) + "%"
-			: "0%";
-
-		object.css[axis.size] = parent_size
-			? (Math.round(size / parent_size * 10000) / 100) + "%"
-			: size + "px";
+		object.css[axis.start] = parent_size ? (Math.round(position / parent_size * 10000) / 100) + "%" : "0%";
+		object.css[axis.size] = parent_size ? (Math.round(size / parent_size * 10000) / 100) + "%" : size + "px";
 	}
 }
-
 
 const	LAYOUT_GEOMETRY = [
 	"left", "top", "right", "bottom", "width", "height",
@@ -541,15 +498,13 @@ const	LAYOUT_GEOMETRY = [
 	"border-radius"
 ];
 
-
 function
 	layout_adopt_axis(css, axis, style)
 {
 	const	dom_start = style.getPropertyValue(axis.start).trim();
 	const	dom_end = style.getPropertyValue(axis.end).trim();
 	const	dom_size = style.getPropertyValue(axis.size).trim();
-
-	const	live = function (value)
+	const	live = function(value)
 	{
 		return (value !== "" && value !== "auto" ? value : null);
 	};
@@ -579,7 +534,6 @@ function
 	css.auto[axis.start] = start === null && end === null;
 }
 
-
 function
 	layout_absorb(object)
 {
@@ -590,7 +544,6 @@ function
 		return (false);
 
 	const	style = object.dom.style;
-
 	const	live = el_local(object.dom);
 
 	if (!object.css)
@@ -598,20 +551,10 @@ function
 
 	layout_adopt_axis(object.css, LAYOUT_AXES[0], style);
 	layout_adopt_axis(object.css, LAYOUT_AXES[1], style);
-
-	/*
-	**	el_local() reads offsetLeft/offsetTop, which are already the border
-	**	box position, i.e. the margin has been walked past. object.x/y use
-	**	that same border box convention (layout_sync assigns live.x/live.y
-	**	straight across), so adding el_margins() here counted it twice and
-	**	the style MutationObserver fed the surplus back in on every write.
-	*/
-
 	object.x = live.x;
 	object.y = live.y;
 	object.width = Math.max(1, live.width);
 	object.height = Math.max(1, live.height);
-
 	layout_commit(object);
 
 	if (object.imported)
@@ -639,53 +582,53 @@ function
 	return (true);
 }
 
-
 function
 	layout_watch(object)
 {
 	if (!window.MutationObserver || object.watcher)
 		return ;
 
-	object.watcher = new MutationObserver(function ()
-	{
-		/*
-		**	A style or class edit can change the margin, so the bake cache
-		**	has to be dropped even when nothing else is done here.
-		*/
-
-		object.margin_cached = false;
-
-		if (workspace.painting)
-			return ;
-
-		if (typeof editor !== "undefined" && editor.mode !== "idle")
-			return ;
-
-		if (!layout_absorb(object))
-			return ;
-
-		workspace_bake_subtree(object);
-		workspace_update();
-	});
-
-	object.watcher.observe(object.dom, {
-		attributes: true,
-		attributeFilter: ["style", "class"]
-	});
-
-	if (window.ResizeObserver && !object.sizer)
-	{
-		object.sizer = new ResizeObserver(function ()
+	object.watcher = new MutationObserver(
+		function()
 		{
+			object.margin_cached = false;
+
 			if (workspace.painting)
 				return ;
 
-			if (typeof editor !== "undefined" && editor.mode !== "idle")
+			if (typeof(editor) !== "undefined" && editor.mode !== "idle")
 				return ;
 
-			if (layout_sync(object))
-				workspace_update();
-		});
+			if (!layout_absorb(object))
+				return ;
+
+			workspace_bake_subtree(object);
+			workspace_update();
+		}
+	);
+	object.watcher.observe(
+		object.dom,
+		{
+			attributes: true,
+			attributeFilter: ["style", "class"]
+		}
+	);
+
+	if (window.ResizeObserver && !object.sizer)
+	{
+		object.sizer = new ResizeObserver(
+			function()
+			{
+				if (workspace.painting)
+					return ;
+
+				if (typeof(editor) !== "undefined" && editor.mode !== "idle")
+					return ;
+
+				if (layout_sync(object))
+					workspace_update();
+			}
+		);
 
 		object.sizer.observe(object.dom);
 	}
@@ -705,10 +648,12 @@ function
 	if (!live.width && !live.height)
 		return (false);
 
-	const	same = Math.abs(live.x - object.x) < 0.5 &&
+	const	same = (
+		Math.abs(live.x - object.x) < 0.5 &&
 		Math.abs(live.y - object.y) < 0.5 &&
 		Math.abs(live.width - object.width) < 0.5 &&
-		Math.abs(live.height - object.height) < 0.5;
+		Math.abs(live.height - object.height) < 0.5
+	);
 
 	if (same)
 		return (false);
@@ -717,10 +662,9 @@ function
 	object.y = live.y;
 	object.width = live.width;
 	object.height = live.height;
-
 	layout_commit(object);
 
-	if (typeof editor_notify === "function")
+	if (typeof(editor_notify) === "function")
 		editor_notify();
 
 	return (true);
@@ -735,7 +679,7 @@ function
 	if (workspace.painting)
 		return ;
 
-	if (typeof editor === "undefined" || editor.mode !== "idle")
+	if (typeof(editor) === "undefined" || editor.mode !== "idle")
 		return ;
 
 	const	seen = [];
@@ -756,5 +700,5 @@ function
 		workspace_update();
 }
 
-if (typeof window !== "undefined")
+if (typeof(window) !== "undefined")
 	window.setInterval(layout_poll, 250);

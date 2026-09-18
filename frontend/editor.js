@@ -54,17 +54,16 @@ const	editor = {
 function
 	editor_sync_focus()
 {
-	const	doms = editor.selection
-		.map(function (object) { return (object.dom || null); })
-		.filter(function (dom) { return (dom !== null); });
-
-	const	next = doms.length === 0 ? null :
-		doms.length === 1 ? doms[0] : doms;
-
-	const	same = next === focus_object ||
-		(Array.isArray(next) && Array.isArray(focus_object) &&
-			next.length === focus_object.length &&
-			next.every(function (dom, i) { return (dom === focus_object[i]); }));
+	const	doms = (
+		editor.selection
+		.map(function(object){return (object.dom || null);})
+		.filter(function(dom){return (dom !== null);})
+	);
+	const	next = doms.length === 0 ? null : doms.length === 1 ? doms[0] : doms;
+	const	same = (
+		next === focus_object || (Array.isArray(next) && Array.isArray(focus_object) &&
+		next.length === focus_object.length && next.every(function(dom, i){return (dom === focus_object[i]);}))
+	);
 
 	if (same)
 		return ;
@@ -94,13 +93,15 @@ function
 {
 	editor.listeners.push(callback);
 
-	return (function ()
-	{
-		const	index = editor.listeners.indexOf(callback);
+	return (
+		function()
+		{
+			const	index = editor.listeners.indexOf(callback);
 
-		if (index >= 0)
-			editor.listeners.splice(index, 1);
-	});
+			if (index >= 0)
+				editor.listeners.splice(index, 1);
+		}
+	);
 }
 
 function
@@ -122,8 +123,7 @@ function
 	editor_chain(object)
 {
 	const	chain = [];
-
-	let	node = object;
+	let		node = object;
 
 	while (node)
 	{
@@ -137,7 +137,7 @@ function
 function
 	editor_page_scroll(page)
 {
-	if (!page || page.type !== "page" || typeof import_scroll !== "function")
+	if (!page || page.type !== "page" || typeof(import_scroll) !== "function")
 		return ({x: 0, y: 0});
 
 	let	doc = null;
@@ -206,9 +206,7 @@ function
 		x -= node.x;
 		y -= node.y;
 
-		const	point = editor_rotate_point(
-			x, y, node.width / 2, node.height / 2, -node.rotation
-		);
+		const	point = editor_rotate_point(x, y, node.width / 2, node.height / 2, -node.rotation);
 
 		x = point.x;
 		y = point.y;
@@ -232,24 +230,6 @@ function
 	return (angle);
 }
 
-/*
-**	Margin, padding and gap bands all arrive in the element's own local
-**	space, so they go through one projection path. Anything fixed for
-**	nested parents or rotation is fixed for all three at once.
-*/
-
-/*
-**	A ring goes through the same projection as a band, but keeps its four edge
-**	thicknesses so the overlay can draw it as one frame with mitred corners
-**	instead of four strips that have to argue over the corners.
-*/
-
-/*
-**	Where the pointer is in world space, or null when it has not been seen.
-**	Used to work out which strip of spacing it is over, since a strip is only
-**	shaded while the pointer is actually in it.
-*/
-
 function
 	editor_pointer_world()
 {
@@ -258,10 +238,12 @@ function
 
 	const	rect = workspace.viewport.getBoundingClientRect();
 
-	return (workspace_screen_to_world(
-		rect.left + editor.space_point.x,
-		rect.top + editor.space_point.y
-	));
+	return (
+		workspace_screen_to_world(
+			rect.left + editor.space_point.x,
+			rect.top + editor.space_point.y
+		)
+	);
 }
 
 function
@@ -282,9 +264,9 @@ function
 function
 	editor_ring_screens(reader)
 {
-	const	read = typeof window !== "undefined" ? window[reader] : null;
+	const	read = typeof(window) !== "undefined" ? window[reader] : null;
 
-	if (typeof read !== "function")
+	if (typeof(read) !== "function")
 		return ([]);
 
 	const	zoom = workspace.camera.zoom;
@@ -294,8 +276,7 @@ function
 	for (const object of editor.selection)
 	{
 		const	node = object.dom || object;
-
-		let	ring = null;
+		let		ring = null;
 
 		try
 		{
@@ -309,43 +290,46 @@ function
 		if (!ring || !(ring.width > 0) || !(ring.height > 0))
 			continue ;
 
-		const	quad = editor_project(object, [
-			{x: ring.x, y: ring.y},
-			{x: ring.x + ring.width, y: ring.y},
-			{x: ring.x + ring.width, y: ring.y + ring.height},
-			{x: ring.x, y: ring.y + ring.height}
-		]);
+		const	quad = editor_project(
+			object,
+			[
+				{x: ring.x, y: ring.y},
+				{x: ring.x + ring.width, y: ring.y},
+				{x: ring.x + ring.width, y: ring.y + ring.height},
+				{x: ring.x, y: ring.y + ring.height}
+			]
+		);
 
 		const	a = workspace_world_to_screen(quad[0].x, quad[0].y);
 		const	b = workspace_world_to_screen(quad[1].x, quad[1].y);
 		const	d = workspace_world_to_screen(quad[3].x, quad[3].y);
-
-		/*
-		**	Over the frame itself, not the hole in the middle of it.
-		*/
-
 		const	local = point ? editor_quad_local(quad, point.x, point.y) : null;
-
-		const	hot = !!local && local.x >= 0 && local.y >= 0 &&
+		const	hot = (
+			!!local && local.x >= 0 && local.y >= 0 &&
 			local.x <= local.width && local.y <= local.height &&
-			!(local.x > ring.edge.left &&
+			!(
+				local.x > ring.edge.left &&
 				local.y > ring.edge.top &&
 				local.x < local.width - ring.edge.right &&
-				local.y < local.height - ring.edge.bottom);
+				local.y < local.height - ring.edge.bottom
+			)
+		);
 
-		out.push({
-			x: a.x, y: a.y,
-			width: Math.hypot(b.x - a.x, b.y - a.y),
-			height: Math.hypot(d.x - a.x, d.y - a.y),
-			angle: editor_world_angle(object),
-			hot: hot,
-			edge: {
-				top: ring.edge.top * zoom,
-				right: ring.edge.right * zoom,
-				bottom: ring.edge.bottom * zoom,
-				left: ring.edge.left * zoom
+		out.push(
+			{
+				x: a.x, y: a.y,
+				width: Math.hypot(b.x - a.x, b.y - a.y),
+				height: Math.hypot(d.x - a.x, d.y - a.y),
+				angle: editor_world_angle(object),
+				hot: hot,
+				edge: {
+					top: ring.edge.top * zoom,
+					right: ring.edge.right * zoom,
+					bottom: ring.edge.bottom * zoom,
+					left: ring.edge.left * zoom
+				}
 			}
-		});
+		);
 	}
 
 	return (out);
@@ -354,9 +338,9 @@ function
 function
 	editor_band_screens(reader)
 {
-	const	read = typeof window !== "undefined" ? window[reader] : null;
+	const	read = typeof(window) !== "undefined" ? window[reader] : null;
 
-	if (typeof read !== "function")
+	if (typeof(read) !== "function")
 		return ([]);
 
 	const	out = [];
@@ -365,8 +349,7 @@ function
 	for (const object of editor.selection)
 	{
 		const	node = object.dom || object;
-
-		let	bands = [];
+		let		bands = [];
 
 		try
 		{
@@ -382,27 +365,31 @@ function
 		for (const band of bands)
 		{
 			if (!(band.width > 0) || !(band.height > 0))
-				continue;
+				continue ;
 
-			const	quad = editor_project(object, [
-				{x: band.x, y: band.y},
-				{x: band.x + band.width, y: band.y},
-				{x: band.x + band.width, y: band.y + band.height},
-				{x: band.x, y: band.y + band.height}
-			]);
-
+			const	quad = editor_project(
+				object,
+				[
+					{x: band.x, y: band.y},
+					{x: band.x + band.width, y: band.y},
+					{x: band.x + band.width, y: band.y + band.height},
+					{x: band.x, y: band.y + band.height}
+				]
+			);
 			const	a = workspace_world_to_screen(quad[0].x, quad[0].y);
 			const	b = workspace_world_to_screen(quad[1].x, quad[1].y);
 			const	d = workspace_world_to_screen(quad[3].x, quad[3].y);
 
-			out.push({
-				x: a.x, y: a.y,
-				width: Math.hypot(b.x - a.x, b.y - a.y),
-				height: Math.hypot(d.x - a.x, d.y - a.y),
-				angle: angle,
-				inset: !!band.inset,
-				hot: editor_inside_quad(quad, point)
-			});
+			out.push(
+				{
+					x: a.x, y: a.y,
+					width: Math.hypot(b.x - a.x, b.y - a.y),
+					height: Math.hypot(d.x - a.x, d.y - a.y),
+					angle: angle,
+					inset: !!band.inset,
+					hot: editor_inside_quad(quad, point)
+				}
+			);
 		}
 	}
 
@@ -414,68 +401,64 @@ function
 {
 	const	node = object.dom || object;
 	const	box = el_local(node);
-
-	const	spin = function (list, cx, cy, degrees)
+	const	spin = function(list, cx, cy, degrees)
 	{
 		if (!degrees)
 			return (list);
 
-		return (list.map(function (point)
-		{
-			return (editor_rotate_point(point.x, point.y, cx, cy, degrees));
-		}));
+		return (
+			list.map(
+				function(point)
+				{
+					return (editor_rotate_point(point.x, point.y, cx, cy, degrees));
+				}
+			)
+		);
 	};
 
-	let	out = spin(points, box.width / 2, box.height / 2,
-		el_rotation(node));
-
+	let	out = spin(points, box.width / 2, box.height / 2, el_rotation(node));
 	let	walker = node;
 
 	while (walker)
 	{
 		const	parent = el_parent(walker);
-
-		/*
-		**	el_local() reports offsetLeft/offsetTop, which are measured from
-		**	the offsetParent, while this walk climbs DOM parents. The two
-		**	chains only agree when every ancestor is positioned, so ask for
-		**	the box relative to the DOM parent we are actually about to step
-		**	into. Without this, a static wrapper or a bordered ancestor
-		**	shifts every band by the amount it contributes.
-		*/
-
-		const	local = parent && parent.tagName !== "IFRAME" &&
-			typeof el_child_local === "function"
+		const	local = (
+			parent && parent.tagName !== "IFRAME" &&
+			typeof(el_child_local) === "function"
 			? el_child_local(parent, walker)
-			: el_local(walker);
+			: el_local(walker)
+		);
 
-		out = out.map(function (point)
-		{
-			return ({x: point.x + local.x, y: point.y + local.y});
-		});
+		out = out.map(
+			function(point)
+			{
+				return ({x: point.x + local.x, y: point.y + local.y});
+			}
+		);
 
 		if (!parent)
 			break ;
 
-		if (walker.ownerDocument !== document &&
-			parent.tagName === "IFRAME")
+		if (walker.ownerDocument !== document && parent.tagName === "IFRAME")
 		{
 			const	view = walker.ownerDocument.defaultView;
 			const	sx = view ? (view.pageXOffset || 0) : 0;
 			const	sy = view ? (view.pageYOffset || 0) : 0;
 
 			if (sx || sy)
-				out = out.map(function (point)
-				{
-					return ({x: point.x - sx, y: point.y - sy});
-				});
+			{
+				out = out.map(
+					function(point)
+					{
+						return ({x: point.x - sx, y: point.y - sy});
+					}
+				);
+			}
 		}
 
 		const	frame = el_local(parent);
 
-		out = spin(out, frame.width / 2, frame.height / 2,
-			el_rotation(parent));
-
+		out = spin(out, frame.width / 2, frame.height / 2, el_rotation(parent));
 		walker = parent;
 	}
 
@@ -487,12 +470,17 @@ function
 {
 	const	box = el_local(object.dom || object);
 
-	return (editor_project(object, [
-		{x: 0, y: 0},
-		{x: box.width, y: 0},
-		{x: box.width, y: box.height},
-		{x: 0, y: box.height}
-	]));
+	return (
+		editor_project(
+			object,
+			[
+				{x: 0, y: 0},
+				{x: box.width, y: 0},
+				{x: box.width, y: box.height},
+				{x: 0, y: box.height}
+			]
+		)
+	);
 }
 
 function
@@ -502,7 +490,6 @@ function
 	const	ay = corners[1].y - corners[0].y;
 	const	bx = corners[3].x - corners[0].x;
 	const	by = corners[3].y - corners[0].y;
-
 	const	width = Math.hypot(ax, ay);
 	const	height = Math.hypot(bx, by);
 
@@ -512,12 +499,14 @@ function
 	const	dx = wx - corners[0].x;
 	const	dy = wy - corners[0].y;
 
-	return ({
-		x: (dx * ax + dy * ay) / width,
-		y: (dx * bx + dy * by) / height,
-		width: width,
-		height: height
-	});
+	return (
+		{
+			x: (dx * ax + dy * ay) / width,
+			y: (dx * bx + dy * by) / height,
+			width: width,
+			height: height
+		}
+	);
 }
 
 function
@@ -528,8 +517,7 @@ function
 	if (!local)
 		return (false);
 
-	return (local.x >= 0 && local.y >= 0 &&
-		local.x <= local.width && local.y <= local.height);
+	return (local.x >= 0 && local.y >= 0 && local.x <= local.width && local.y <= local.height);
 }
 
 function
@@ -542,7 +530,6 @@ function
 	{
 		const	cx = object.x + object.width / 2;
 		const	cy = object.y + object.height / 2;
-
 		const	points = [
 			{x: object.x, y: object.y},
 			{x: object.x + object.width, y: object.y},
@@ -552,10 +539,7 @@ function
 
 		for (const point of points)
 		{
-			const	spun = editor_rotate_point(
-				point.x, point.y, cx, cy, object.rotation || 0
-			);
-
+			const	spun = editor_rotate_point(point.x, point.y, cx, cy, object.rotation || 0);
 			const	world = editor_to_world(object.parent, spun.x, spun.y);
 
 			min_x = Math.min(min_x, world.x);
@@ -568,11 +552,13 @@ function
 	if (!isFinite(min_x))
 		return ({x: 0, y: 0, width: 0, height: 0});
 
-	return ({
-		x: min_x, y: min_y,
-		width: max_x - min_x,
-		height: max_y - min_y
-	});
+	return (
+		{
+			x: min_x, y: min_y,
+			width: max_x - min_x,
+			height: max_y - min_y
+		}
+	);
 }
 
 function
@@ -584,6 +570,7 @@ function
 	let	max_y = -Infinity;
 
 	for (const object of objects)
+	{
 		for (const corner of editor_corners(object))
 		{
 			min_x = Math.min(min_x, corner.x);
@@ -591,6 +578,7 @@ function
 			max_x = Math.max(max_x, corner.x);
 			max_y = Math.max(max_y, corner.y);
 		}
+	}
 
 	return ({x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y});
 }
@@ -606,36 +594,40 @@ function
 		const	object = editor.selection[0];
 		const	corners = editor_corners(object);
 
-		return ({
-			single: true,
-			object: object,
-			angle: editor_world_angle(object),
-			corners: corners,
-			width: el_world(object.dom || object).width,
-			height: el_world(object.dom || object).height,
-			center: {
-				x: (corners[0].x + corners[2].x) / 2,
-				y: (corners[0].y + corners[2].y) / 2
+		return (
+			{
+				single: true,
+				object: object,
+				angle: editor_world_angle(object),
+				corners: corners,
+				width: el_world(object.dom || object).width,
+				height: el_world(object.dom || object).height,
+				center: {
+					x: (corners[0].x + corners[2].x) / 2,
+					y: (corners[0].y + corners[2].y) / 2
+				}
 			}
-		});
+		);
 	}
 
 	const	box = editor_aabb(editor.selection);
 
-	return ({
-		single: false,
-		object: null,
-		angle: 0,
-		corners: [
-			{x: box.x, y: box.y},
-			{x: box.x + box.width, y: box.y},
-			{x: box.x + box.width, y: box.y + box.height},
-			{x: box.x, y: box.y + box.height}
-		],
-		width: box.width,
-		height: box.height,
-		center: {x: box.x + box.width / 2, y: box.y + box.height / 2}
-	});
+	return (
+		{
+			single: false,
+			object: null,
+			angle: 0,
+			corners: [
+				{x: box.x, y: box.y},
+				{x: box.x + box.width, y: box.y},
+				{x: box.x + box.width, y: box.y + box.height},
+				{x: box.x, y: box.y + box.height}
+			],
+			width: box.width,
+			height: box.height,
+			center: {x: box.x + box.width / 2, y: box.y + box.height / 2}
+		}
+	);
 }
 
 function
@@ -643,15 +635,17 @@ function
 {
 	const	c = frame.corners;
 
-	const	mid = function (a, b)
+	const	mid = function(a, b)
 	{
 		return ({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2});
 	};
 
-	return ({
-		nw: c[0], n: mid(c[0], c[1]), ne: c[1], e: mid(c[1], c[2]),
-		se: c[2], s: mid(c[2], c[3]), sw: c[3], w: mid(c[3], c[0])
-	});
+	return (
+		{
+			nw: c[0], n: mid(c[0], c[1]), ne: c[1], e: mid(c[1], c[2]),
+			se: c[2], s: mid(c[2], c[3]), sw: c[3], w: mid(c[3], c[0])
+		}
+	);
 }
 
 function
@@ -688,8 +682,7 @@ function
 	editor_page_chain(object)
 {
 	const	pages = [];
-
-	let	node = object ? object.parent : null;
+	let		node = object ? object.parent : null;
 
 	while (node)
 	{
@@ -706,8 +699,7 @@ function
 	editor_pages_awake()
 {
 	const	awake = [];
-
-	const	climb = function (object)
+	const	climb = function(object)
 	{
 		while (object)
 		{
@@ -723,7 +715,7 @@ function
 	for (const object of editor.selection)
 		climb(object);
 
-	if (typeof IMPORT !== "undefined" && IMPORT.page)
+	if (typeof(IMPORT) !== "undefined" && IMPORT.page)
 		climb(IMPORT.page);
 
 	return (awake);
@@ -732,21 +724,23 @@ function
 function
 	editor_pages_freeze()
 {
-	if (typeof workspace_pages_freeze === "function")
+	if (typeof(workspace_pages_freeze) === "function")
 		workspace_pages_freeze(editor_pages_awake());
 }
 
 function
 	editor_pages_lock()
 {
-	workspace_walk(workspace.objects, function (object)
-	{
-		if (object.type !== "page")
-			return ;
+	workspace_walk(
+		workspace.objects,
+		function(object)
+		{
+			if (object.type !== "page")
+				return ;
 
-		object.dom.style.pointerEvents =
-			object.live && editor.scope === object ? "auto" : "none";
-	});
+			object.dom.style.pointerEvents = object.live && editor.scope === object ? "auto" : "none";
+		}
+	);
 }
 
 function
@@ -770,9 +764,8 @@ function
 {
 	const	parent = list.length ? list[0].parent : null;
 	const	page = parent ? editor_nearest_page(parent) : null;
-
-	let	qx = wx;
-	let	qy = wy;
+	let		qx = wx;
+	let		qy = wy;
 
 	if (page)
 	{
@@ -782,10 +775,7 @@ function
 		qy = local.y;
 	}
 
-	const	candidates = spatial_query(
-		parent, qx - pad, qy - pad, qx + pad, qy + pad
-	);
-
+	const	candidates = spatial_query(parent, qx - pad, qy - pad, qx + pad, qy + pad);
 	const	indices = new Map();
 
 	for (let i = 0; i < list.length; i++)
@@ -794,22 +784,27 @@ function
 	const	found = new Set(candidates);
 
 	for (const object of list)
+	{
 		if (!object.spatial_cells && !found.has(object))
 		{
 			candidates.push(object);
 			found.add(object);
 		}
+	}
 
-	const	ordered = candidates.filter(function (object)
-	{
-		return (indices.has(object));
-	});
+	const	ordered = candidates.filter(
+		function(object)
+		{
+			return (indices.has(object));
+		}
+	);
 
-	ordered.sort(function (a, b)
-	{
-		return (indices.get(a) - indices.get(b));
-	});
-
+	ordered.sort(
+		function(a, b)
+		{
+			return (indices.get(a) - indices.get(b));
+		}
+	);
 	return (ordered);
 }
 
@@ -856,9 +851,8 @@ function
 	for (const object of exclude)
 		editor_subtree(object, skip);
 
-	let	found = null;
-
-	const	walk = function (list)
+	let		found = null;
+	const	walk = function(list)
 	{
 		const	ordered = editor_spatial_ordered(list, wx, wy, 4);
 
@@ -883,7 +877,6 @@ function
 	};
 
 	walk(workspace.objects);
-
 	return (found);
 }
 
@@ -891,8 +884,7 @@ function
 	editor_page_snapshot(object)
 {
 	const	pages = [];
-
-	const	visit = function (node)
+	const	visit = function(node)
 	{
 		if (node.type === "page" && !node.clone_pending)
 		{
@@ -919,14 +911,16 @@ function
 				body = host ? host.innerHTML : null;
 			}
 
-			pages.push({
-				object: node,
-				src: node.src || node.dom.getAttribute("src"),
-				html: node.html,
-				base: node.base,
-				body: body,
-				scroll: scroll
-			});
+			pages.push(
+				{
+					object: node,
+					src: node.src || node.dom.getAttribute("src"),
+					html: node.html,
+					base: node.base,
+					body: body,
+					scroll: scroll
+				}
+			);
 		}
 
 		for (const child of node.children)
@@ -934,7 +928,6 @@ function
 	};
 
 	visit(object);
-
 	return (pages);
 }
 
@@ -969,7 +962,7 @@ function
 			child.sizer = null;
 		}
 
-		if (typeof layout_watch === "function")
+		if (typeof(layout_watch) === "function")
 			layout_watch(child);
 
 		if (child.children.length)
@@ -989,8 +982,10 @@ function
 			page.src = entry.src;
 			page.dom.setAttribute("src", entry.src);
 		}
-		else if (entry.html !== undefined && entry.html !== null &&
-			typeof import_set_html === "function")
+		else if (
+			entry.html !== undefined && entry.html !== null &&
+			typeof(import_set_html) === "function"
+		)
 			import_set_html(page, entry.html, entry.base);
 		else if (entry.body !== null && entry.body !== undefined)
 		{
@@ -1003,7 +998,6 @@ function
 			if (host)
 			{
 				host.innerHTML = entry.body;
-
 				editor_page_rebind(page, host);
 			}
 		}
@@ -1011,7 +1005,7 @@ function
 		if (!entry.scroll.x && !entry.scroll.y)
 			continue ;
 
-		const	restore = function ()
+		const	restore = function()
 		{
 			try
 			{
@@ -1020,9 +1014,7 @@ function
 				if (view)
 					view.scrollTo(entry.scroll.x, entry.scroll.y);
 			}
-			catch (error)
-			{
-			}
+			catch (error) {}
 		};
 
 		page.dom.addEventListener("load", restore, {once: true});
@@ -1039,7 +1031,6 @@ function
 
 	workspace_object_detach(object);
 	workspace_object_attach(object, parent, undefined);
-
 	layout_commit(object);
 
 	if (pages.length)
@@ -1067,15 +1058,6 @@ function
 
 	return (editor_in_scope(hit));
 }
-
-/*
-**	Topmost already selected object under the point. Once something is
-**	focused, a plain press inside it should keep hold of it: without this,
-**	any object that happens to sit on top -- a sibling, an overlay, a child
-**	of a neighbour -- becomes the hit, and editor_resolve() then climbs to
-**	whatever sits directly in the current scope, which is usually the parent.
-**	That is why ctrl-dragging worked while focus-then-drag did not.
-*/
 
 function
 	editor_selected_at(wx, wy)
@@ -1114,29 +1096,20 @@ function
 	editor_capture(object)
 {
 	const	node = object.dom;
-	const	live = node
-		? el_local(node)
-		: {x: object.x, y: object.y,
-			width: object.width, height: object.height};
-
-	/*
-	**	el_local() comes from offsetLeft and friends, which the browser hands
-	**	back as whole numbers however the element was actually placed. Reading
-	**	geometry back through them therefore rubs out any fraction, which is
-	**	what used to flatten a free drag the moment it was let go of.
-	**
-	**	So where the live figure only differs from the one already held by the
-	**	rounding itself, the held one is kept. Anything larger than that is a
-	**	real move the layout made on its own, and wins as before.
-	*/
-
-	const	exact = function (measured, held)
+	const	live = (
+		node ? el_local(node) : {
+			x: object.x,
+			y: object.y,
+			width: object.width,
+			height: object.height
+		}
+	);
+	const	exact = function(measured, held)
 	{
-		return (typeof held === "number" && Math.abs(measured - held) <= 0.5
-			? held
-			: measured);
+		return (
+			typeof(held) === "number" && Math.abs(measured - held) <= 0.5 ? held : measured
+		);
 	};
-
 	const	snapshot = {
 		x: exact(live.x, object.x),
 		y: exact(live.y, object.y),
@@ -1144,9 +1117,7 @@ function
 		height: exact(live.height, object.height),
 		rotation: node ? el_rotation(node) : object.rotation,
 		radius: object.radius,
-		radius_corners: object.radius_corners
-			? Object.assign({}, object.radius_corners)
-			: null,
+		radius_corners: object.radius_corners ? Object.assign({}, object.radius_corners) : null,
 		font_size: object.font_size,
 		css: object.css ? Object.assign({}, object.css) : null,
 		children: []
@@ -1167,9 +1138,7 @@ function
 	object.height = snapshot.height;
 	object.rotation = snapshot.rotation;
 	object.radius = snapshot.radius;
-	object.radius_corners = snapshot.radius_corners
-		? Object.assign({}, snapshot.radius_corners)
-		: null;
+	object.radius_corners = snapshot.radius_corners ? Object.assign({}, snapshot.radius_corners) : null;
 
 	if (snapshot.css)
 		object.css = Object.assign({}, snapshot.css);
@@ -1197,26 +1166,23 @@ function
 	editor_history_discard(entries)
 {
 	for (const entry of entries)
-		if (entry && typeof entry.discard === "function")
+	{
+		if (entry && typeof(entry.discard) === "function")
 			entry.discard();
+	}
 }
 
 function
 	editor_history_push(entry)
 {
-	editor_history_discard(
-		editor.history.slice(editor.history_index + 1)
-	);
-
+	editor_history_discard(editor.history.slice(editor.history_index + 1));
 	editor.history.length = editor.history_index + 1;
 	editor.history.push(entry);
 
 	const	limit = SETTINGS.history_limit;
 
 	if (limit > 0 && editor.history.length > limit)
-		editor_history_discard(
-			editor.history.splice(0, editor.history.length - limit)
-		);
+		editor_history_discard(editor.history.splice(0, editor.history.length - limit));
 
 	editor.history_index = editor.history.length - 1;
 }
@@ -1229,10 +1195,8 @@ function
 
 	editor.history[editor.history_index].undo();
 	editor.history_index--;
-
 	workspace_bake();
 	editor_notify();
-
 	return (true);
 }
 
@@ -1244,10 +1208,8 @@ function
 
 	editor.history_index++;
 	editor.history[editor.history_index].redo();
-
 	workspace_bake();
 	editor_notify();
-
 	return (true);
 }
 
@@ -1259,14 +1221,9 @@ function
 	if (!edges)
 		return (mask);
 
-	const	mode_x = typeof layout_mode === "function"
-		? layout_mode(child, "left")
-		: "start";
-	const	mode_y = typeof layout_mode === "function"
-		? layout_mode(child, "top")
-		: "start";
-
-	const	tracks = function (mode, edge)
+	const	mode_x = typeof(layout_mode) === "function" ? layout_mode(child, "left") : "start";
+	const	mode_y = typeof(layout_mode) === "function" ? layout_mode(child, "top") : "start";
+	const	tracks = function(mode, edge)
 	{
 		if (mode === "stretch" || mode === "scale" || mode === "center")
 			return (true);
@@ -1295,45 +1252,44 @@ function
 	return (mask);
 }
 
-
 function
 	editor_snap_candidates(moving, include_children, edges, region)
 {
-	const	scope = editor.selection.length
-		? editor_page_scope(editor.selection[0])
-		: null;
-
+	const	scope = editor.selection.length ? editor_page_scope(editor.selection[0]) : null;
 	const	skip = [];
 
 	if (include_children)
+	{
 		for (const object of moving)
 			skip.push(object);
+	}
 	else
+	{
 		for (const object of moving)
 			editor_subtree(object, skip);
+	}
 
 	const	list = [];
 	const	root = scope ? scope.children : workspace.objects;
-
-	const	nearby = function (items)
+	const	nearby = function(items)
 	{
 		if (!region || !items.length)
 			return (items);
 
 		const	parent = items[0].parent;
-		const	found = spatial_query(
-			parent, region.min_x, region.min_y, region.max_x, region.max_y
-		);
+		const	found = spatial_query(parent, region.min_x, region.min_y, region.max_x, region.max_y);
 		const	set = new Set(found);
 
 		for (const object of items)
+		{
 			if (!object.spatial_cells)
 				set.add(object);
+		}
 
-		return (items.filter(function (object) { return (set.has(object)); }));
+		return (items.filter(function(object){return (set.has(object));}));
 	};
 
-	const	collect = function (items, mask)
+	const	collect = function(items, mask)
 	{
 		for (const object of nearby(items))
 		{
@@ -1350,9 +1306,13 @@ function
 	collect(root, null);
 
 	if (include_children)
+	{
 		for (const object of moving)
+		{
 			for (const child of object.children)
 				collect([child], editor_snap_child_mask(child, edges));
+		}
+	}
 
 	if (scope)
 		list.push({rect: editor_rect(scope), mask: null});
@@ -1360,13 +1320,13 @@ function
 	return (list);
 }
 
-
 function
 	editor_snap_axis(values, candidates, threshold)
 {
 	let	best = null;
 
 	for (const value of values)
+	{
 		for (const candidate of candidates)
 		{
 			const	diff = candidate.at - value.at;
@@ -1377,6 +1337,7 @@ function
 			if (best === null || Math.abs(diff) < Math.abs(best.diff))
 				best = {diff: diff, at: candidate.at, rect: candidate.rect};
 		}
+	}
 
 	return (best);
 }
@@ -1384,32 +1345,16 @@ function
 function
 	editor_snap_rect(rect, moving, lock_x, lock_y, include_children, edges)
 {
-	/*
-	**	Space asks for free movement, so the guides let go along with the
-	**	whole-pixel grain. Snapping to a neighbour would put back exactly the
-	**	pull that was being asked away.
-	*/
-
 	if (workspace.space_held)
 	{
-		/*
-		**	Cleared as well as skipped. Leaving the last set on screen would
-		**	go on claiming an alignment that is no longer being held to, and
-		**	they come straight back when the key does.
-		*/
-
 		editor.guides = [];
 		editor.gap_marks = [];
-
 		return ({dx: 0, dy: 0, guides: []});
 	}
 
 	const	threshold = SETTINGS.snap_distance / workspace.camera.zoom;
 	const	region = workspace_visible_bounds(SETTINGS.snap_view_margin);
-	const	candidates = editor_snap_candidates(
-		moving, include_children, edges, region
-	);
-
+	const	candidates = editor_snap_candidates(moving, include_children, edges, region);
 	const	xs = [];
 	const	ys = [];
 
@@ -1436,25 +1381,25 @@ function
 	}
 
 	const	guides = [];
-
-	let	dx = 0;
-	let	dy = 0;
-
-	const	pick_x = !edges
+	let		dx = 0;
+	let		dy = 0;
+	const	pick_x = (
+		!edges
 		? [{at: rect.x, kind: "min"}, {at: rect.x + rect.width / 2, kind: "mid"},
-			{at: rect.x + rect.width, kind: "max"}]
+		{at: rect.x + rect.width, kind: "max"}]
 		: (edges.x === "min"
-			? [{at: rect.x, kind: "min"}]
-			: (edges.x === "max" ? [{at: rect.x + rect.width, kind: "max"}] : []));
-
-	const	pick_y = !edges
+		? [{at: rect.x, kind: "min"}]
+		: (edges.x === "max" ? [{at: rect.x + rect.width, kind: "max"}] : []))
+	);
+	const	pick_y = (
+		!edges
 		? [{at: rect.y, kind: "min"}, {at: rect.y + rect.height / 2, kind: "mid"},
-			{at: rect.y + rect.height, kind: "max"}]
+		{at: rect.y + rect.height, kind: "max"}]
 		: (edges.y === "min"
-			? [{at: rect.y, kind: "min"}]
-			: (edges.y === "max" ? [{at: rect.y + rect.height, kind: "max"}] : []));
-
-	const	span = function (a_min, a_max, b_min, b_max)
+		? [{at: rect.y, kind: "min"}]
+		: (edges.y === "max" ? [{at: rect.y + rect.height, kind: "max"}] : []))
+	);
+	const	span = function(a_min, a_max, b_min, b_max)
 	{
 		const	center_a = (a_min + a_max) / 2;
 		const	far_b = center_a <= (b_min + b_max) / 2 ? b_max : b_min;
@@ -1462,22 +1407,12 @@ function
 		return ({from: Math.min(center_a, far_b), to: Math.max(center_a, far_b)});
 	};
 
-	/*
-	**	Every edge that ends up in line gets its own guide, not only the one
-	**	the offset was taken from. Two shapes of the same height sitting level
-	**	agree on their tops, their middles and their bottoms all at once, and
-	**	drawing one of the three leaves it looking like a coincidence rather
-	**	than an alignment.
-	**
-	**	The rect handed in is the settled one, so the guide describes where the
-	**	shape has actually come to rest rather than where the pointer is.
-	*/
-
-	const	lay = function (axis, picks, entries, shift, near_min, near_max)
+	const	lay = function(axis, picks, entries, shift, near_min, near_max)
 	{
 		const	seen = {};
 
 		for (const pick of picks)
+		{
 			for (const entry of entries)
 			{
 				if (Math.abs(pick.at + shift - entry.at) > 0.5)
@@ -1485,34 +1420,27 @@ function
 
 				const	other = entry.rect;
 				const	key = entry.at.toFixed(2);
-
 				const	extent = span(
 					near_min, near_max,
 					axis === "x" ? other.y : other.x,
-					axis === "x"
-						? other.y + other.height
-						: other.x + other.width
+					axis === "x" ? other.y + other.height : other.x + other.width
 				);
-
 				const	crossings = [];
-
-				const	edges = [near_min, near_max,
+				const	edges = [
+					near_min,
+					near_max,
 					axis === "x" ? other.y : other.x,
-					axis === "x"
-						? other.y + other.height
-						: other.x + other.width];
+					axis === "x" ? other.y + other.height : other.x + other.width
+				];
 
 				for (const edge of edges)
-					if (edge > Math.min(extent.from, extent.to) + 0.5 &&
-						edge < Math.max(extent.from, extent.to) - 0.5)
+				{
+					if (
+						edge > Math.min(extent.from, extent.to) + 0.5 &&
+						edge < Math.max(extent.from, extent.to) - 0.5
+					)
 						crossings.push(edge);
-
-				/*
-				**	One line per position. Several neighbours can agree on the
-				**	same edge, and stacking a line on each of them only draws
-				**	the same line over and over; instead the one line is
-				**	stretched to take them all in.
-				*/
+				}
 
 				const	had = seen[key];
 
@@ -1522,8 +1450,10 @@ function
 					had.to = Math.max(had.to, extent.to);
 
 					for (const edge of crossings)
+					{
 						if (had.crossings.indexOf(edge) < 0)
 							had.crossings.push(edge);
+					}
 
 					continue ;
 				}
@@ -1539,6 +1469,7 @@ function
 
 				guides.push(seen[key]);
 			}
+		}
 	};
 
 	if (!lock_x && pick_x.length)
@@ -1548,7 +1479,6 @@ function
 		if (best)
 		{
 			dx = best.diff;
-
 			lay("x", pick_x, xs, dx, rect.y, rect.y + rect.height);
 		}
 	}
@@ -1560,29 +1490,24 @@ function
 		if (best)
 		{
 			dy = best.diff;
-
 			lay("y", pick_y, ys, dy, rect.x, rect.x + rect.width);
 		}
 	}
 
-	/*
-	**	The far edge of a neighbour the same size, which lines up as a
-	**	consequence of the near one doing so. lay() already walks every edge
-	**	that ends up in line, so anything it has drawn is skipped here rather
-	**	than stacked a second time on top of itself.
-	*/
-
 	const	paired = [];
-
-	const	drawn = function (axis, at)
+	const	drawn = function(axis, at)
 	{
 		for (const guide of guides)
+		{
 			if (guide.axis === axis && Math.abs(guide.at - at) < 0.5)
 				return (true);
+		}
 
 		for (const guide of paired)
+		{
 			if (guide.axis === axis && Math.abs(guide.at - at) < 0.5)
 				return (true);
+		}
 
 		return (false);
 	};
@@ -1594,28 +1519,36 @@ function
 		if (!rect_b)
 			continue ;
 
-		if (guide.axis === "x" && rect.width === rect_b.width &&
+		if (
+			guide.axis === "x" && rect.width === rect_b.width &&
 			rect.x + dx === rect_b.x &&
-			!drawn("x", rect_b.x + rect_b.width))
+			!drawn("x", rect_b.x + rect_b.width)
+		)
 		{
-			paired.push({
-				axis: "x",
-				at: rect_b.x + rect_b.width,
-				from: guide.from,
-				to: guide.to
-			});
+			paired.push(
+				{
+					axis: "x",
+					at: rect_b.x + rect_b.width,
+					from: guide.from,
+					to: guide.to
+				}
+			);
 		}
 
-		if (guide.axis === "y" && rect.height === rect_b.height &&
+		if (
+			guide.axis === "y" && rect.height === rect_b.height &&
 			rect.y + dy === rect_b.y &&
-			!drawn("y", rect_b.y + rect_b.height))
+			!drawn("y", rect_b.y + rect_b.height)
+		)
 		{
-			paired.push({
-				axis: "y",
-				at: rect_b.y + rect_b.height,
-				from: guide.from,
-				to: guide.to
-			});
+			paired.push(
+				{
+					axis: "y",
+					at: rect_b.y + rect_b.height,
+					from: guide.from,
+					to: guide.to
+				}
+			);
 		}
 	}
 
@@ -1623,53 +1556,33 @@ function
 		guides.push(guide);
 
 	editor.guides = guides;
-
 	return ({dx: dx, dy: dy});
 }
-
-/*
-**	Equal spacing snapping.
-**
-**	Neighbours already sitting at a regular interval set an expectation, so a
-**	rect arriving at the end of such a run, or dropping into the middle of a
-**	pair, is pulled onto the spacing they already keep rather than onto any
-**	one edge. Two shapes are enough to make a run: the gap between them is the
-**	interval, and a third joining them is asked to match it.
-**
-**	Reported alongside the offset are the spans that were matched, which the
-**	overlay draws the same way it draws any other measurement.
-*/
 
 function
 	editor_gap_run(rect, moving, axis)
 {
 	const	region = workspace_visible_bounds(SETTINGS.snap_view_margin);
 	const	entries = editor_snap_candidates(moving, false, null, region);
-
 	const	near = axis === "x" ? "y" : "x";
 	const	size = axis === "x" ? "width" : "height";
 	const	across = axis === "x" ? "height" : "width";
-
 	const	out = [];
 
 	for (const entry of entries)
 	{
 		const	other = entry.rect;
 
-		/*
-		**	Only things standing alongside the rect count. A shape off on
-		**	another row has nothing to say about the spacing on this one.
-		*/
-
-		if (other[near] >= rect[near] + rect[across] ||
-			rect[near] >= other[near] + other[across])
+		if (
+			other[near] >= rect[near] + rect[across] ||
+			rect[near] >= other[near] + other[across]
+		)
 			continue ;
 
 		out.push({from: other[axis], to: other[axis] + other[size]});
 	}
 
-	out.sort(function (a, b) { return (a.from - b.from); });
-
+	out.sort(function(a, b){return (a.from - b.from);});
 	return (out);
 }
 
@@ -1685,10 +1598,8 @@ function
 	const	threshold = SETTINGS.snap_distance / workspace.camera.zoom;
 	const	start = rect[axis];
 	const	end = start + rect[size];
-
-	let	best = null;
-
-	const	offer = function (place, spans)
+	let		best = null;
+	const	offer = function(place, spans)
 	{
 		const	shift = place - start;
 
@@ -1710,24 +1621,21 @@ function
 		if (gap <= 0.5)
 			continue ;
 
-		/*
-		**	Carrying the run on past either end.
-		*/
-
-		offer(right.to + gap, [
-			{from: left.to, to: right.from},
-			{from: right.to, to: right.to + gap}
-		]);
-
-		offer(left.from - gap - rect[size], [
-			{from: left.from - gap, to: left.from},
-			{from: left.to, to: right.from}
-		]);
+		offer(
+			right.to + gap,
+			[
+				{from: left.to, to: right.from},
+				{from: right.to, to: right.to + gap}
+			]
+		);
+		offer(
+			left.from - gap - rect[size],
+			[
+				{from: left.from - gap, to: left.from},
+				{from: left.to, to: right.from}
+			]
+		);
 	}
-
-	/*
-	**	Or landing between a pair with the same room either side.
-	*/
 
 	for (let i = 1; i < run.length; i++)
 	{
@@ -1743,10 +1651,13 @@ function
 		if (start > right.from || end < left.to)
 			continue ;
 
-		offer(left.to + each, [
-			{from: left.to, to: left.to + each},
-			{from: left.to + each + rect[size], to: right.from}
-		]);
+		offer(
+			left.to + each,
+			[
+				{from: left.to, to: left.to + each},
+				{from: left.to + each + rect[size], to: right.from}
+			]
+		);
 	}
 
 	return (best);
@@ -1772,22 +1683,26 @@ function
 		if (!found[axis])
 			continue ;
 
-		const	mid = axis === "x"
-			? rect.y + rect.height / 2
-			: rect.x + rect.width / 2;
+		const	mid = axis === "x" ? rect.y + rect.height / 2 : rect.x + rect.width / 2;
 
 		for (const span of found[axis].spans)
-			marks.push(axis === "x"
-				? {x1: span.from, y1: mid, x2: span.to, y2: mid}
-				: {x1: mid, y1: span.from, x2: mid, y2: span.to});
+		{
+			marks.push(
+				axis === "x" ?
+				{x1: span.from, y1: mid, x2: span.to, y2: mid} :
+				{x1: mid, y1: span.from, x2: mid, y2: span.to}
+			);
+		}
 	}
 
 	editor.gap_marks = marks;
 
-	return ({
-		dx: found.x ? found.x.shift : 0,
-		dy: found.y ? found.y.shift : 0
-	});
+	return (
+		{
+			dx: found.x ? found.x.shift : 0,
+			dy: found.y ? found.y.shift : 0
+		}
+	);
 }
 
 const	PAGE_CLONE_QUEUE = {
@@ -1801,9 +1716,7 @@ function
 {
 	twin.clone_pending = true;
 	twin.is_twin = true;
-
 	PAGE_CLONE_QUEUE.items.push({source: object, twin: twin});
-
 	editor_page_clone_worker_start();
 }
 
@@ -1814,19 +1727,20 @@ function
 		return ;
 
 	PAGE_CLONE_QUEUE.running = true;
-
 	requestAnimationFrame(editor_page_clone_worker_step);
 }
 
 function
 	editor_page_clone_worker_step()
 {
-	const	deadline = (typeof performance !== "undefined" ? performance.now() : Date.now())
-		+ PAGE_CLONE_QUEUE.frame_budget_ms;
+	const	deadline = (
+		(typeof(performance) !== "undefined" ? performance.now() : Date.now()) +
+		PAGE_CLONE_QUEUE.frame_budget_ms
+	);
 
 	while (PAGE_CLONE_QUEUE.items.length)
 	{
-		const	now = typeof performance !== "undefined" ? performance.now() : Date.now();
+		const	now = typeof(performance) !== "undefined" ? performance.now() : Date.now();
 
 		if (now >= deadline)
 			break ;
@@ -1852,15 +1766,12 @@ function
 		return ;
 
 	const	placeholder = twin.dom;
-	const	real_node = twin.src
-		? document.createElement("iframe")
-		: object.dom.cloneNode(true);
+	const	real_node = twin.src ? document.createElement("iframe") : object.dom.cloneNode(true);
 
 	if (twin.src)
 		real_node.setAttribute("src", twin.src);
 
 	placeholder.parentNode.replaceChild(real_node, placeholder);
-
 	twin.dom = real_node;
 	real_node.__obj = twin;
 
@@ -1870,18 +1781,13 @@ function
 		twin.watcher = null;
 	}
 
-	if (typeof layout_watch === "function")
+	if (typeof(layout_watch) === "function")
 		layout_watch(twin);
 
 	if (!twin.src)
 	{
-		const	twin_host = typeof workspace_page_host === "function"
-			? workspace_page_host(twin)
-			: null;
-
-		const	source_host = typeof workspace_page_host === "function"
-			? workspace_page_host(object)
-			: null;
+		const	twin_host = typeof(workspace_page_host) === "function" ? workspace_page_host(twin) : null;
+		const	source_host = typeof(workspace_page_host) === "function" ? workspace_page_host(object) : null;
 
 		if (twin_host && source_host)
 		{
@@ -1896,10 +1802,9 @@ function
 	}
 
 	workspace_bake_subtree(twin);
-
 	twin.clone_pending = false;
 
-	if (typeof editor_notify === "function")
+	if (typeof(editor_notify) === "function")
 		editor_notify();
 }
 
@@ -1916,8 +1821,7 @@ function
 		return (editor_clone_node(object, placeholder, parent, index));
 	}
 
-	return (editor_clone_node(object, object.dom.cloneNode(true),
-		parent, index));
+	return (editor_clone_node(object, object.dom.cloneNode(true), parent, index));
 }
 
 function
@@ -1926,7 +1830,6 @@ function
 	const	node = document.createElement("div");
 
 	node.className = "obj_page_placeholder";
-
 	return (node);
 }
 
@@ -1944,14 +1847,10 @@ function
 		live: object.live,
 		html: object.html,
 		base: object.base,
-		radius_corners: object.radius_corners
-			? Object.assign({}, object.radius_corners)
-			: null
+		radius_corners: object.radius_corners ? Object.assign({}, object.radius_corners) : null
 	};
 
-	const	twin = workspace_object_wrap(
-		node, object.type, props, parent, index
-	);
+	const	twin = workspace_object_wrap(node, object.type, props, parent, index);
 
 	if (!twin)
 		return (null);
@@ -1968,9 +1867,7 @@ function
 		twin.html = object.html;
 		twin.base = object.base;
 		twin.children = [];
-
 		editor_defer_page_clone(object, twin);
-
 		return (twin);
 	}
 
@@ -1998,7 +1895,7 @@ function
 {
 	const	nodes = host ? Array.prototype.slice.call(host.children) : [];
 	const	out = [];
-	let	node_index = 0;
+	let		node_index = 0;
 
 	for (let i = 0; i < sources.length; i++)
 	{
@@ -2046,9 +1943,7 @@ function
 		live: source.live,
 		html: source.html,
 		base: source.base,
-		radius_corners: source.radius_corners
-			? Object.assign({}, source.radius_corners)
-			: null
+		radius_corners: source.radius_corners ? Object.assign({}, source.radius_corners) : null
 	};
 
 	const	twin = workspace_object_wrap(node, source.type, props, parent, undefined);
@@ -2062,16 +1957,12 @@ function
 	if (source.type === "page")
 	{
 		if (source.src)
-		{
 			return (twin);
-		}
 
 		twin.html = source.html;
 		twin.base = source.base;
 		twin.children = [];
-
 		editor_defer_page_clone(source, twin);
-
 		return (twin);
 	}
 
@@ -2085,17 +1976,17 @@ function
 
 		const	at = Array.prototype.indexOf.call(child_nodes, child.dom);
 		const	child_node = at >= 0 ? node.children[at] : null;
-
-		const	child_twin = child_node
+		const	child_twin = (
+			child_node
 			? editor_rebind_clone(child, child_node, twin)
-			: editor_clone(child, twin, undefined);
+			: editor_clone(child, twin, undefined)
+		);
 
 		if (child_twin)
 			out.push(child_twin);
 	}
 
 	twin.children = out;
-
 	return (twin);
 }
 
@@ -2104,18 +1995,18 @@ function
 {
 	const	target = parent !== undefined ? parent : editor.scope;
 	const	object = workspace_object_create(type, props || {}, target, undefined);
-
 	const	list = target ? target.children : workspace.objects;
 	const	index = list.indexOf(object);
 
-	editor_history_push({
-		undo: function () { workspace_object_detach(object); },
-		redo: function () { workspace_object_attach(object, target, index); }
-	});
+	editor_history_push(
+		{
+			undo: function(){workspace_object_detach(object);},
+			redo: function(){workspace_object_attach(object, target, index);}
+		}
+	);
 
 	workspace_bake();
 	editor_select([object], false);
-
 	return (object);
 }
 
@@ -2131,9 +2022,13 @@ function
 	if (!add)
 		editor.selection = objects.slice();
 	else
+	{
 		for (const object of objects)
+		{
 			if (editor.selection.indexOf(object) < 0)
 				editor.selection.push(object);
+		}
+	}
 
 	editor_sync_focus();
 	editor_notify();
@@ -2149,10 +2044,15 @@ function
 function
 	editor_select_all()
 {
-	editor_select(editor_scope_list().filter(function (object)
-	{
-		return (!object.locked);
-	}), false);
+	editor_select(
+		editor_scope_list().filter(
+			function(object)
+			{
+				return (!object.locked);
+			}
+		),
+		false
+	);
 }
 
 function
@@ -2162,7 +2062,6 @@ function
 		return ;
 
 	editor_hold_cancel();
-
 	editor.scope = object;
 	editor.selection = [];
 	editor_notify();
@@ -2181,7 +2080,6 @@ function
 
 	editor.scope = previous.parent;
 	editor.selection = [previous];
-
 	editor_notify();
 }
 
@@ -2203,20 +2101,17 @@ function
 		records.push({object: object, parent: parent, index: list.indexOf(object)});
 	}
 
-	records.sort(function (a, b) { return (a.index - b.index); });
+	records.sort(function(a, b){return (a.index - b.index);});
 
-	const	remove = function ()
+	const	remove = function()
 	{
 		for (let i = records.length - 1; i >= 0; i--)
 			workspace_object_detach(records[i].object);
 	};
-
-	const	restore = function ()
+	const	restore = function()
 	{
 		for (const record of records)
-			workspace_object_attach(
-				record.object, record.parent, record.index
-			);
+			workspace_object_attach(record.object, record.parent, record.index);
 	};
 
 	if (editor.hover && targets.indexOf(editor.hover) >= 0)
@@ -2225,20 +2120,20 @@ function
 	if (editor.hold_timer !== null)
 		editor_hold_cancel();
 
-	editor_history_push({
-		undo: restore,
-		redo: remove,
-		discard: function ()
+	editor_history_push(
 		{
-			for (const record of records)
-				workspace_object_release(record.object);
+			undo: restore,
+			redo: remove,
+			discard: function()
+			{
+				for (const record of records)
+					workspace_object_release(record.object);
+			}
 		}
-	});
+	);
 
 	remove();
-
 	editor.selection = [];
-
 	workspace_bake();
 	editor_notify();
 }
@@ -2262,7 +2157,6 @@ function
 
 		copy.x += dx;
 		copy.y += dy;
-
 		copies.push(copy);
 	}
 
@@ -2277,25 +2171,26 @@ function
 		records.push({object: copy, parent: copy.parent, index: list.indexOf(copy)});
 	}
 
-	editor_history_push({
-		undo: function ()
+	editor_history_push(
 		{
-			for (const record of records)
-				workspace_object_detach(record.object);
-		},
-		redo: function ()
-		{
-			for (const record of records)
-				workspace_object_attach(record.object, record.parent, record.index);
+			undo: function()
+			{
+				for (const record of records)
+					workspace_object_detach(record.object);
+			},
+			redo: function()
+			{
+				for (const record of records)
+					workspace_object_attach(record.object, record.parent, record.index);
+			}
 		}
-	});
+	);
 
 	for (const copy of copies)
 		layout_commit(copy);
 
 	workspace_bake();
 	editor_select(copies, false);
-
 	return (copies);
 }
 
@@ -2314,27 +2209,27 @@ function
 	{
 		const	list = object.parent ? object.parent.children : workspace.objects;
 
-		records.push({
-			object: object, parent: object.parent,
-			index: list.indexOf(object), x: object.x, y: object.y
-		});
+		records.push(
+			{
+				object: object, parent: object.parent,
+				index: list.indexOf(object), x: object.x, y: object.y
+			}
+		);
 	}
 
-	const	origin = parent
-		? editor_to_world(parent, 0, 0)
-		: {x: 0, y: 0};
-
+	const	origin = parent ? editor_to_world(parent, 0, 0) : {x: 0, y: 0};
 	const	group = workspace_object_create(
 		"group",
 		{
-			x: bbox.x - origin.x, y: bbox.y - origin.y,
-			width: bbox.width, height: bbox.height
+			x: bbox.x - origin.x,
+			y: bbox.y - origin.y,
+			width: bbox.width,
+			height: bbox.height
 		},
 		parent,
 		undefined
 	);
-
-	const	apply = function ()
+	const	apply = function()
 	{
 		for (const record of records)
 		{
@@ -2342,39 +2237,37 @@ function
 
 			workspace_object_detach(record.object);
 			workspace_object_attach(record.object, group, undefined);
-
 			record.object.x = world.x - bbox.x;
 			record.object.y = world.y - bbox.y;
 		}
 	};
 
 	apply();
-
-	editor_history_push({
-		undo: function ()
+	editor_history_push(
 		{
-			for (const record of records)
+			undo: function()
 			{
-				workspace_object_detach(record.object);
-				workspace_object_attach(record.object, record.parent, record.index);
-				record.object.x = record.x;
-				record.object.y = record.y;
-			}
+				for (const record of records)
+				{
+					workspace_object_detach(record.object);
+					workspace_object_attach(record.object, record.parent, record.index);
+					record.object.x = record.x;
+					record.object.y = record.y;
+				}
 
-			workspace_object_detach(group);
-		},
-		redo: function ()
-		{
-			workspace_object_attach(group, parent, undefined);
-			apply();
+				workspace_object_detach(group);
+			},
+			redo: function()
+			{
+				workspace_object_attach(group, parent, undefined);
+				apply();
+			}
 		}
-	});
+	);
 
 	layout_commit_tree(group);
-
 	workspace_bake();
 	editor_select([group], false);
-
 	return (group);
 }
 
@@ -2382,7 +2275,7 @@ function
 	editor_ungroup()
 {
 	const	groups = editor.selection.filter(
-		function (object) { return (object.type === "group"); }
+		function(object){return (object.type === "group");}
 	);
 
 	if (!groups.length)
@@ -2398,10 +2291,15 @@ function
 		const	index = list.indexOf(group);
 		const	children = group.children.slice();
 
-		records.push({
-			group: group, parent: parent, index: index, children: children,
-			positions: children.map(function (c) { return ({x: c.x, y: c.y}); })
-		});
+		records.push(
+			{
+				group: group,
+				parent: parent,
+				index: index,
+				children: children,
+				positions: children.map(function(c){return ({x: c.x, y: c.y});})
+			}
+		);
 
 		const	origin = parent ? editor_to_world(parent, 0, 0) : {x: 0, y: 0};
 
@@ -2411,55 +2309,52 @@ function
 
 			workspace_object_detach(child);
 			workspace_object_attach(child, parent, undefined);
-
 			child.x = world.x - origin.x;
 			child.y = world.y - origin.y;
-
 			freed.push(child);
 		}
 
 		workspace_object_detach(group);
 	}
 
-	editor_history_push({
-		undo: function ()
+	editor_history_push(
 		{
-			for (const record of records)
+			undo: function()
 			{
-				workspace_object_attach(record.group, record.parent, record.index);
-
-				for (let i = 0; i < record.children.length; i++)
+				for (const record of records)
 				{
-					workspace_object_detach(record.children[i]);
-					workspace_object_attach(record.children[i], record.group, undefined);
-					record.children[i].x = record.positions[i].x;
-					record.children[i].y = record.positions[i].y;
+					workspace_object_attach(record.group, record.parent, record.index);
+
+					for (let i = 0; i < record.children.length; i++)
+					{
+						workspace_object_detach(record.children[i]);
+						workspace_object_attach(record.children[i], record.group, undefined);
+						record.children[i].x = record.positions[i].x;
+						record.children[i].y = record.positions[i].y;
+					}
 				}
-			}
-		},
-		redo: function ()
-		{
-			for (const record of records)
+			},
+			redo: function()
 			{
-				const	origin = record.parent
-					? editor_to_world(record.parent, 0, 0)
-					: {x: 0, y: 0};
-
-				for (const child of record.children)
+				for (const record of records)
 				{
-					const	world = editor_to_world(child.parent, child.x, child.y);
+					const	origin = record.parent ? editor_to_world(record.parent, 0, 0) : {x: 0, y: 0};
 
-					workspace_object_detach(child);
-					workspace_object_attach(child, record.parent, undefined);
+					for (const child of record.children)
+					{
+						const	world = editor_to_world(child.parent, child.x, child.y);
 
-					child.x = world.x - origin.x;
-					child.y = world.y - origin.y;
+						workspace_object_detach(child);
+						workspace_object_attach(child, record.parent, undefined);
+						child.x = world.x - origin.x;
+						child.y = world.y - origin.y;
+					}
+
+					workspace_object_detach(record.group);
 				}
-
-				workspace_object_detach(record.group);
 			}
 		}
-	});
+	);
 
 	for (const child of freed)
 		layout_commit(child);
@@ -2483,14 +2378,13 @@ function
 		records.push({object: object, list: list, index: list.indexOf(object)});
 	}
 
-	const	apply = function (dir)
+	const	apply = function(dir)
 	{
 		for (const record of records)
 		{
 			const	list = record.list;
 			const	from = list.indexOf(record.object);
-
-			let	to = from;
+			let		to = from;
 
 			if (dir === "front")
 				to = list.length - 1;
@@ -2507,20 +2401,21 @@ function
 	};
 
 	apply(direction);
-
-	editor_history_push({
-		undo: function ()
+	editor_history_push(
 		{
-			for (const record of records)
+			undo: function()
 			{
-				const	from = record.list.indexOf(record.object);
+				for (const record of records)
+				{
+					const	from = record.list.indexOf(record.object);
 
-				record.list.splice(from, 1);
-				record.list.splice(record.index, 0, record.object);
-			}
-		},
-		redo: function () { apply(direction); }
-	});
+					record.list.splice(from, 1);
+					record.list.splice(record.index, 0, record.object);
+				}
+			},
+			redo: function(){apply(direction);}
+		}
+	);
 
 	workspace_bake();
 }
@@ -2534,12 +2429,12 @@ function
 	const	before = object.rotation;
 
 	object.rotation = degrees;
-
-	editor_history_push({
-		undo: function () { object.rotation = before; },
-		redo: function () { object.rotation = degrees; }
-	});
-
+	editor_history_push(
+		{
+			undo: function(){object.rotation = before;},
+			redo: function(){object.rotation = degrees;}
+		}
+	);
 	workspace_bake();
 	editor_notify();
 }
@@ -2553,11 +2448,12 @@ function
 	const	before = object.dom.innerHTML;
 
 	object.dom.innerHTML = html;
-
-	editor_history_push({
-		undo: function () { object.dom.innerHTML = before; },
-		redo: function () { object.dom.innerHTML = html; }
-	});
+	editor_history_push(
+		{
+			undo: function(){object.dom.innerHTML = before;},
+			redo: function(){object.dom.innerHTML = html;}
+		}
+	);
 
 	editor_notify();
 }
@@ -2578,10 +2474,12 @@ function
 	const	rect = frame.getBoundingClientRect();
 	const	scale = frame.offsetWidth ? rect.width / frame.offsetWidth : 1;
 
-	return ({
-		x: (client_x - rect.left) / (scale || 1),
-		y: (client_y - rect.top) / (scale || 1)
-	});
+	return (
+		{
+			x: (client_x - rect.left) / (scale || 1),
+			y: (client_y - rect.top) / (scale || 1)
+		}
+	);
 }
 
 function
@@ -2607,8 +2505,7 @@ function
 
 	const	x = point.x;
 	const	y = point.y;
-
-	let	range = null;
+	let		range = null;
 
 	if (doc.caretRangeFromPoint)
 		range = doc.caretRangeFromPoint(x, y);
@@ -2629,18 +2526,22 @@ function
 	if (!selection)
 		return ;
 
-	if (range && !object.dom.contains(
+	if (
+		range && !object.dom.contains(
 		range.startContainer.nodeType === 1
-			? range.startContainer
-			: range.startContainer.parentNode))
+		? range.startContainer
+		: range.startContainer.parentNode)
+	)
 		range = null;
 
 	if (!range)
 	{
 		const	anchor = selection.anchorNode;
 
-		if (keep && anchor && object.dom.contains(
-			anchor.nodeType === 1 ? anchor : anchor.parentNode))
+		if (
+			keep && anchor && object.dom.contains(
+			anchor.nodeType === 1 ? anchor : anchor.parentNode)
+		)
 			return ;
 
 		range = doc.createRange();
@@ -2697,12 +2598,14 @@ function
 	if (!targets.length)
 		return (false);
 
-	const	locking = !targets.every(function (object)
-	{
-		return (object.locked);
-	});
+	const	locking = !targets.every(
+		function(object)
+		{
+			return (object.locked);
+		}
+	);
 
-	const	apply = function (state)
+	const	apply = function(state)
 	{
 		for (const object of targets)
 		{
@@ -2717,16 +2620,17 @@ function
 
 	apply(locking);
 
-	editor_history_push({
-		undo: function () { apply(!locking); },
-		redo: function () { apply(locking); }
-	});
+	editor_history_push(
+		{
+			undo: function(){apply(!locking);},
+			redo: function(){apply(locking);}
+		}
+	);
 
 	if (locking)
 		editor.selection = [];
 
 	editor_notify();
-
 	return (locking);
 }
 
@@ -2760,7 +2664,6 @@ function
 		return (false);
 
 	object.dom.style.pointerEvents = on ? "none" : "auto";
-
 	return (true);
 }
 
@@ -2772,7 +2675,7 @@ function
 	if (!doc)
 		return (false);
 
-	editor.media_wheel = function (event)
+	editor.media_wheel = function(event)
 	{
 		if (!event.ctrlKey && !event.metaKey)
 			return ;
@@ -2790,9 +2693,11 @@ function
 		);
 	};
 
-	doc.addEventListener("wheel", editor.media_wheel,
-		{capture: true, passive: false});
-
+	doc.addEventListener(
+		"wheel",
+		editor.media_wheel,
+		{capture: true, passive: false}
+	);
 	return (true);
 }
 
@@ -2804,7 +2709,7 @@ function
 	if (!doc)
 		return (false);
 
-	editor.media_keys = function (event)
+	editor.media_keys = function(event)
 	{
 		editor_alt_track(event);
 
@@ -2826,20 +2731,20 @@ function
 
 		const	command = event.ctrlKey || event.metaKey;
 
-		if (event.key === "Escape" ||
+		if (
+			event.key === "Escape" ||
 			(command && event.key.toLowerCase() === "z") ||
-			(command && event.key.toLowerCase() === "y"))
+			(command && event.key.toLowerCase() === "y")
+		)
 		{
 			event.preventDefault();
 			event.stopPropagation();
-
 			editor_key_down(event);
 		}
 	};
 
 	doc.addEventListener("keydown", editor.media_keys, true);
 	doc.addEventListener("keyup", editor.media_keys, true);
-
 	return (true);
 }
 
@@ -2865,21 +2770,19 @@ function
 		if (object.dom.blur)
 			object.dom.blur();
 	}
-	catch (error)
-	{
-	}
+	catch (error) {}
 
 	try
 	{
 		window.focus();
 
-		if (document.activeElement && document.activeElement.blur &&
-			document.activeElement !== document.body)
+		if (
+			document.activeElement && document.activeElement.blur &&
+			document.activeElement !== document.body
+		)
 			document.activeElement.blur();
 	}
-	catch (error)
-	{
-	}
+	catch (error) {}
 }
 
 function
@@ -2912,7 +2815,6 @@ function
 		return (false);
 
 	editor_media_end();
-
 	editor.media = object;
 
 	for (const page of editor_page_chain(object))
@@ -2924,13 +2826,10 @@ function
 		object.dom.controls = true;
 
 	object.dom.classList.add("is_media");
-
 	editor_media_wheel_bind(object);
 	editor_media_keys_bind(object);
-
 	editor_sync_media_focus();
 	editor_notify();
-
 	return (true);
 }
 
@@ -2952,9 +2851,7 @@ function
 
 	object.dom.style.pointerEvents = "";
 	object.dom.classList.remove("is_media");
-
 	editor.media = null;
-
 	editor_pages_lock();
 	editor_notify();
 }
@@ -2984,8 +2881,7 @@ function
 
 	const	height = Math.max(1, Math.ceil(natural / scale));
 	const	width = Math.max(1, Math.ceil(widest / scale));
-
-	let	changed = false;
+	let		changed = false;
 
 	if (height !== object.height)
 	{
@@ -3005,7 +2901,6 @@ function
 	layout_commit(object);
 	workspace_bake_subtree(object);
 	workspace_update();
-
 	return (true);
 }
 
@@ -3024,7 +2919,7 @@ function
 		on_down: null,
 		on_input: null
 	};
-	editor.editing_text.on_input = function ()
+	editor.editing_text.on_input = function()
 	{
 		editor_text_fit(object);
 		editor_notify();
@@ -3039,21 +2934,24 @@ function
 	object.dom.classList.add("is_editing");
 	editor_text_focus(object, client_x, client_y, false);
 
-	if (typeof requestAnimationFrame === "function")
-		requestAnimationFrame(function ()
-		{
-			if (editor.editing_text && editor.editing_text.object === object)
-				editor_text_focus(object, client_x, client_y, false);
-		});
+	if (typeof(requestAnimationFrame) === "function")
+	{
+		requestAnimationFrame(
+			function()
+			{
+				if (editor.editing_text && editor.editing_text.object === object)
+					editor_text_focus(object, client_x, client_y, false);
+			}
+		);
+	}
 
 	if (doc !== document)
 	{
-		editor.editing_text.on_down = function (event)
+		editor.editing_text.on_down = function(event)
 		{
 			if (!object.dom.contains(event.target))
 				editor_text_edit_end();
 		};
-
 		doc.addEventListener("pointerdown", editor.editing_text.on_down, true);
 		doc.addEventListener("keydown", editor_key_down, true);
 	}
@@ -3076,7 +2974,6 @@ function
 
 	object.dom.contentEditable = "false";
 	object.dom.classList.remove("is_editing");
-
 	editor_text_fit(object);
 
 	if (info.doc.getSelection())
@@ -3095,14 +2992,17 @@ function
 		info.doc.defaultView.frameElement.blur();
 
 	editor.editing_text = null;
-
 	editor_pages_lock();
 
 	if (after !== info.before)
-		editor_history_push({
-			undo: function () { object.dom.innerHTML = info.before; },
-			redo: function () { object.dom.innerHTML = after; }
-		});
+	{
+		editor_history_push(
+			{
+				undo: function(){object.dom.innerHTML = info.before;},
+				redo: function(){object.dom.innerHTML = after;}
+			}
+		);
+	}
 
 	editor_notify();
 }
@@ -3116,9 +3016,13 @@ function
 	const	corners = object.radius_corners || editor_radius_read(object);
 
 	if (corners)
+	{
 		for (const name in corners)
+		{
 			if (corners[name] > 0)
 				return (true);
+		}
+	}
 
 	return (!!object.radius && object.radius > 0);
 }
@@ -3129,12 +3033,16 @@ function
 	if (!editor.selection.length)
 		return (null);
 
-	if (editor.mode === "move" && editor.clone_sources &&
-		editor.clone_sources.length)
+	if (
+		editor.mode === "move" && editor.clone_sources &&
+		editor.clone_sources.length
+	)
 		return (editor.clone_sources);
 
-	if (editor.alt && editor.hover &&
-		editor.selection.indexOf(editor.hover) < 0)
+	if (
+		editor.alt && editor.hover &&
+		editor.selection.indexOf(editor.hover) < 0
+	)
 		return ([editor.hover]);
 
 	return (null);
@@ -3150,18 +3058,14 @@ function
 
 	const	a = editor_aabb(editor.selection);
 	const	b = editor_aabb(target);
-
 	const	a2x = a.x + a.width;
 	const	a2y = a.y + a.height;
 	const	b2x = b.x + b.width;
 	const	b2y = b.y + b.height;
-
 	const	overlap_x = a.x < b2x && b.x < a2x;
 	const	overlap_y = a.y < b2y && b.y < a2y;
-
 	const	out = [];
-
-	const	push = function (x1, y1, x2, y2)
+	const	push = function(x1, y1, x2, y2)
 	{
 		const	value = Math.round(Math.hypot(x2 - x1, y2 - y1));
 
@@ -3171,7 +3075,7 @@ function
 		out.push({x1: x1, y1: y1, x2: x2, y2: y2, value: value});
 	};
 
-	const	guide = function (x1, y1, x2, y2)
+	const	guide = function(x1, y1, x2, y2)
 	{
 		if (Math.abs(x2 - x1) < 0.5 && Math.abs(y2 - y1) < 0.5)
 			return ;
@@ -3188,27 +3092,17 @@ function
 		push(a2x, mid_y, b2x, mid_y);
 		push(mid_x, b.y, mid_x, a.y);
 		push(mid_x, a2y, mid_x, b2y);
-
 		return (out);
 	}
 
-	/*
-	**	Anchored on the selection, the way a ruler is: the horizontal
-	**	measure sits at the selection's own middle and the vertical one
-	**	at its centre line, so the two meet the selection instead of
-	**	crossing each other somewhere in between.
-	*/
 	const	anchor_x = a.x + a.width / 2;
 	const	anchor_y = a.y + a.height / 2;
-
 	const	edge_x = b.x >= a2x ? b.x : (b2x <= a.x ? b2x : null);
 	const	edge_y = b.y >= a2y ? b.y : (b2y <= a.y ? b2y : null);
 
 	if (!overlap_x)
 	{
-		const	y = overlap_y
-			? (Math.max(a.y, b.y) + Math.min(a2y, b2y)) / 2
-			: anchor_y;
+		const	y = overlap_y ? (Math.max(a.y, b.y) + Math.min(a2y, b2y)) / 2 : anchor_y;
 
 		if (b.x >= a2x)
 			push(a2x, y, b.x, y);
@@ -3221,9 +3115,7 @@ function
 
 	if (!overlap_y)
 	{
-		const	x = overlap_x
-			? (Math.max(a.x, b.x) + Math.min(a2x, b2x)) / 2
-			: anchor_x;
+		const	x = overlap_x ? (Math.max(a.x, b.x) + Math.min(a2x, b2x)) / 2 : anchor_x;
 
 		if (b.y >= a2y)
 			push(x, a2y, x, b.y);
@@ -3260,15 +3152,19 @@ function
 	const	rects = [];
 
 	for (const name of HANDLE_PINS)
-		rects.push({
-			name: name,
-			x: points[name].x - size / 2,
-			y: points[name].y - size / 2,
-			width: size,
-			height: size,
-			cx: points[name].x,
-			cy: points[name].y
-		});
+	{
+		rects.push(
+			{
+				name: name,
+				x: points[name].x - size / 2,
+				y: points[name].y - size / 2,
+				width: size,
+				height: size,
+				cx: points[name].x,
+				cy: points[name].y
+			}
+		);
+	}
 
 	return (rects);
 }
@@ -3276,41 +3172,32 @@ function
 function
 	editor_frame_axes(frame)
 {
-	const	origin = workspace_world_to_screen(
-		frame.corners[0].x, frame.corners[0].y
-	);
-
-	const	across = workspace_world_to_screen(
-		frame.corners[1].x, frame.corners[1].y
-	);
-
-	const	down = workspace_world_to_screen(
-		frame.corners[3].x, frame.corners[3].y
-	);
-
+	const	origin = workspace_world_to_screen(frame.corners[0].x, frame.corners[0].y);
+	const	across = workspace_world_to_screen(frame.corners[1].x, frame.corners[1].y);
+	const	down = workspace_world_to_screen(frame.corners[3].x, frame.corners[3].y);
 	const	width = Math.hypot(across.x - origin.x, across.y - origin.y);
 	const	height = Math.hypot(down.x - origin.x, down.y - origin.y);
 
-	return ({
-		origin: origin,
-		width: width,
-		height: height,
-		ux: width
+	return (
+		{
+			origin: origin,
+			width: width,
+			height: height,
+			ux: width
 			? {x: (across.x - origin.x) / width, y: (across.y - origin.y) / width}
 			: {x: 1, y: 0},
-		uy: height
+			uy: height
 			? {x: (down.x - origin.x) / height, y: (down.y - origin.y) / height}
 			: {x: 0, y: 1}
-	});
+		}
+	);
 }
-
 
 function
 	editor_frame_local(frame, client_x, client_y)
 {
 	const	rect = workspace.viewport.getBoundingClientRect();
 	const	axes = editor_frame_axes(frame);
-
 	const	dx = (client_x - rect.left) - axes.origin.x;
 	const	dy = (client_y - rect.top) - axes.origin.y;
 
@@ -3324,14 +3211,6 @@ function
 	);
 }
 
-/*
-**	The pin never sits exactly at `value * zoom`: it is floored so it stays
-**	grabbable at radius 0 and capped so it never collides with the resize
-**	handles. Both bounds are screen constants, so in world units they move
-**	with the zoom. Drag code must go through the very same mapping, otherwise
-**	the pin and the cursor disagree by an amount that changes with the zoom.
-*/
-
 function
 	editor_radius_step_limit(axes)
 {
@@ -3341,10 +3220,12 @@ function
 function
 	editor_radius_step(value, axes, zoom)
 {
-	return (Math.min(
-		Math.max(SETTINGS.radius_inset, value * zoom),
-		editor_radius_step_limit(axes)
-	));
+	return (
+		Math.min(
+			Math.max(SETTINGS.radius_inset, value * zoom),
+			editor_radius_step_limit(axes)
+		)
+	);
 }
 
 function
@@ -3355,15 +3236,8 @@ function
 
 	const	axes = editor_frame_axes(frame);
 	const	zoom = workspace.camera.zoom;
-
-	const	corners = frame.single
-		? (frame.object.radius_corners || editor_radius_read(frame.object))
-		: null;
-
-	const	radius = frame.single && frame.object.radius
-		? frame.object.radius
-		: 0;
-
+	const	corners = frame.single ? (frame.object.radius_corners || editor_radius_read(frame.object)) : null;
+	const	radius = frame.single && frame.object.radius ? frame.object.radius : 0;
 	const	limit = editor_radius_step_limit(axes);
 
 	if (limit < SETTINGS.radius_inset)
@@ -3374,67 +3248,27 @@ function
 	for (const name of HANDLE_PINS)
 	{
 		const	value = corners ? (corners[name] || 0) : radius;
-
 		const	step = editor_radius_step(value, axes, zoom);
-
 		const	sx = name.indexOf("w") >= 0 ? step : axes.width - step;
 		const	sy = name.indexOf("n") >= 0 ? step : axes.height - step;
-
 		const	flip_x = name.indexOf("w") >= 0 ? 1 : -1;
 
-		out.push({
-			name: name,
-			cx: axes.origin.x + axes.ux.x * sx + axes.uy.x * sy,
-			cy: axes.origin.y + axes.ux.y * sx + axes.uy.y * sy,
-			radius: SETTINGS.radius_size,
-			value: value,
-			step: step,
-			label_dx: axes.ux.x * flip_x - axes.uy.x,
-			label_dy: axes.ux.y * flip_x - axes.uy.y
-		});
+		out.push(
+			{
+				name: name,
+				cx: axes.origin.x + axes.ux.x * sx + axes.uy.x * sy,
+				cy: axes.origin.y + axes.ux.y * sx + axes.uy.y * sy,
+				radius: SETTINGS.radius_size,
+				value: value,
+				step: step,
+				label_dx: axes.ux.x * flip_x - axes.uy.x,
+				label_dy: axes.ux.y * flip_x - axes.uy.y
+			}
+		);
 	}
 
 	return (out);
 }
-
-/*
-**	Margin and padding setter buttons.
-**
-**	One pair per side, both lying flat along the edge and sliding along its
-**	outward normal: the padding pill inward, the margin pill outward. The
-**	pair shares a fixed slot the length of a whole pill, centred on the edge;
-**	padding hangs from the head of that slot and margin from the tail, so as
-**	the two close in along the normal they shorten and step aside for each
-**	other along the edge instead of colliding. Neither one blocks the other,
-**	so a margin dragged past the padding simply passes through it.
-**
-**	The texture is picked from how far the two pills overlap across the
-**	normal, counted in the four units of a pill's width:
-**
-**	    clear of each other .... default.svg
-**	    edges touching ......... 0.svg
-**	    1, 2, 3 units in ....... 1.svg, 2.svg, 3.svg
-**	    4, same coordinate ..... 4.svg
-**
-**	A side worth zero, or one that was never set, uses unset.svg laid against
-**	the edge instead.
-*/
-
-/*
-**	Button artwork, inlined from assets/space-setter-buttons/*.
-**	Those files stay the source of the shapes, but the editor draws from
-**	these paths instead of loading them: a mask or a fetch is blocked by the
-**	origin rules when index.html is opened straight off disk, and the buttons
-**	would silently vanish. Inline geometry has no origin at all.
-**
-**	normal is the whole pill; half is the cut one a side worth zero uses. The
-**	half set carries its own L and R series because a cut shape cannot be
-**	turned into its opposite by reflection the way a whole one can.
-**
-**	Every frame keeps one box and lets the drawn shape retreat inside it as
-**	the state climbs, which is what draws the pair apart. The two boxes stay
-**	put, so the shapes are anchored by their far end, not centred.
-*/
 
 const	SPACE_ART = {
 	normal: {
@@ -3506,89 +3340,30 @@ const	SPACE_ART = {
 };
 
 const	SPACE_LEVELS = 10;
-
-/*
-**	Every frame is drawn at the size of its family's plain one, so a pill is
-**	always the same box whatever state it is in.
-**
-**	How far each pill shifts along the edge in its own state, in artwork
-**	units, the same units the frames are drawn in. It is a shift per pill, not
-**	a distance between them: the leading one goes that far one way and the
-**	trailing one the same the other, so the pair opens by twice the listing.
-**	At rest they sit exactly on top of each other along the edge and are told
-**	apart only across the normal, which is the axis their values live on.
-*/
-
 const	SPACE_SEAM = [0.125, 0.25, 0.5, 0.75, 1, 1.15, 1.3, 1.4, 1.5, 1.5];
-
 const	SPACE_SIDES = ["top", "right", "bottom", "left"];
-
-const	SPACE_FACING = {
-	top: "bottom", bottom: "top", left: "right", right: "left"
-};
-
-/*
-**	Rounding step for a shift drag, climbing a decade at a time as the view
-**	backs off so it stays a useful fraction of what is on screen.
-*/
+const	SPACE_FACING = {top: "bottom", bottom: "top", left: "right", right: "left"};
 
 function
 	editor_space_step_size()
 {
 	const	zoom = workspace.camera.zoom || 1;
-
-	let	step = SETTINGS.space_snap;
+	let		step = SETTINGS.space_snap;
 
 	while (step * zoom < SETTINGS.space_snap_screen)
 		step *= 10;
 
 	return (step);
 }
+
 const	SPACE_KINDS = ["padding", "margin"];
-
-/*
-**	Which way a taper leans in the artwork's own x. Flip this one constant to
-**	turn every tip around, on both families at once, if the pair should point
-**	away from each other rather than at each other.
-*/
-
 const	SPACE_TIP_AT_PARTNER = false;
-
-/*
-**	How far into each other the pair has got, as a state index. The first
-**	state lands a touch before their edges meet and the last has them dead on
-**	top of one another; null means they are still clear of each other and the
-**	plain artwork is used.
-**
-**	Reckoned off the distance between their centres rather than off the gap,
-**	so that a cut pill, being a unit narrower than a whole one, still reaches
-**	the last state at the moment the two share a coordinate rather than a unit
-**	short of it. For two whole pills this comes out at exactly the half unit
-**	of gap per state the artwork is cut for.
-*/
-
-/*
-**	The step every live edit rounds to, in world units.
-**
-**	One world unit normally, which is what keeps geometry on whole pixels.
-**	Holding space lets go of that and rounds to a device pixel instead, so a
-**	zoomed in view can be nudged by what is actually on screen rather than
-**	jumping a whole world unit at a time. Space is already the pan key, but
-**	the pan only takes over when nothing else is going on, so while an edit is
-**	running the key is free to mean this.
-*/
 
 function
 	editor_grain()
 {
-	if (typeof workspace === "undefined" || !workspace.space_held)
+	if (typeof(workspace) === "undefined" || !workspace.space_held)
 		return (1);
-
-	/*
-	**	Nothing at all, rather than a finer step. Space is asking to be let
-	**	off the grid, so the value is passed through untouched, and putting the
-	**	key down or letting it go takes effect on the spot.
-	*/
 
 	return (0);
 }
@@ -3601,9 +3376,7 @@ function
 	if (!grain)
 		return (value);
 
-	return (grain === 1
-		? Math.round(value)
-		: Math.round(value / grain) * grain);
+	return (grain === 1 ? Math.round(value) : Math.round(value / grain) * grain);
 }
 
 function
@@ -3612,15 +3385,11 @@ function
 	if (!(touch > 0) || separation > touch)
 		return (null);
 
-	return (Math.max(0, Math.min(SPACE_LEVELS - 1,
-		Math.round((1 - separation / touch) * (SPACE_LEVELS - 1)))));
+	return (
+		Math.max(0, Math.min(SPACE_LEVELS - 1,
+		Math.round((1 - separation / touch) * (SPACE_LEVELS - 1))))
+	);
 }
-
-/*
-**	The artwork a pill wears. A side worth zero is cut by the edge and takes
-**	the half set, which spells its direction out in L and R rather than
-**	relying on a reflection; anything else takes the whole pill.
-*/
 
 function
 	editor_space_art(blank, level, crossed)
@@ -3636,13 +3405,6 @@ function
 	if (level === SPACE_LEVELS - 1)
 		return (family["LR"]);
 
-	/*
-	**	L and R are picked so the cut pill leans the same way its whole
-	**	counterpart does. A whole one gets there by reflection, which a cut
-	**	one cannot use without throwing its flat face off the edge, so the
-	**	direction has to come out of the artwork instead.
-	*/
-
 	const	lean = SPACE_TIP_AT_PARTNER ? !crossed : crossed;
 
 	return (family[(lean ? "L" : "R") + level]);
@@ -3652,68 +3414,47 @@ function
 	editor_space_values(object)
 {
 	const	node = object.dom || object;
-
-	const	margin = typeof el_margins === "function"
-		? el_margins(node)
-		: {top: 0, right: 0, bottom: 0, left: 0};
-
-	const	padding = typeof el_padding === "function"
-		? el_padding(node)
-		: {top: 0, right: 0, bottom: 0, left: 0};
+	const	margin = typeof(el_margins) === "function" ? el_margins(node) : {top: 0, right: 0, bottom: 0, left: 0};
+	const	padding = typeof(el_padding) === "function" ? el_padding(node) : {top: 0, right: 0, bottom: 0, left: 0};
 
 	return ({margin: margin, padding: padding});
 }
-
-/*
-**	Outward normal and edge tangent of one side, in screen space, plus the
-**	midpoint of that edge. Everything else is expressed in these two vectors,
-**	so rotation and zoom need no special handling anywhere below.
-*/
 
 function
 	editor_space_axis(axes, side)
 {
 	const	vertical = side === "left" || side === "right";
-
 	const	tangent = vertical ? axes.uy : axes.ux;
-
 	const	sign = (side === "right" || side === "bottom") ? 1 : -1;
-	const	normal = vertical
+	const	normal = (
+		vertical
 		? {x: axes.ux.x * sign, y: axes.ux.y * sign}
-		: {x: axes.uy.x * sign, y: axes.uy.y * sign};
-
-	/*
-	**	Which way round the tangent and the normal sit. Taking both straight
-	**	from the frame axes pairs top and right one way and bottom and left
-	**	the other, so a pill's local x points out of the element on two sides
-	**	and into it on the other two. Rotating the artwork to compensate would
-	**	also swing it along the edge, so the difference is carried by the
-	**	mirror instead, which only touches the axis that is actually wrong.
-	*/
-
-	const	hand = Math.sign(
-		tangent.x * normal.y - tangent.y * normal.x
-	) || 1;
-
-	const	corner_x = axes.origin.x +
+		: {x: axes.uy.x * sign, y: axes.uy.y * sign}
+	);
+	const	hand = Math.sign(tangent.x * normal.y - tangent.y * normal.x) || 1;
+	const	corner_x = (
+		axes.origin.x +
 		(side === "right" ? axes.ux.x * axes.width : 0) +
-		(side === "bottom" ? axes.uy.x * axes.height : 0);
-
-	const	corner_y = axes.origin.y +
+		(side === "bottom" ? axes.uy.x * axes.height : 0)
+	);
+	const	corner_y = (
+		axes.origin.y +
 		(side === "right" ? axes.ux.y * axes.width : 0) +
-		(side === "bottom" ? axes.uy.y * axes.height : 0);
-
+		(side === "bottom" ? axes.uy.y * axes.height : 0)
+	);
 	const	span = vertical ? axes.height : axes.width;
 
-	return ({
-		normal: normal,
-		tangent: tangent,
-		hand: hand,
-		mid: {
-			x: corner_x + tangent.x * span / 2,
-			y: corner_y + tangent.y * span / 2
+	return (
+		{
+			normal: normal,
+			tangent: tangent,
+			hand: hand,
+			mid: {
+				x: corner_x + tangent.x * span / 2,
+				y: corner_y + tangent.y * span / 2
+			}
 		}
-	});
+	);
 }
 
 function
@@ -3725,22 +3466,11 @@ function
 	if (editor.selection.length !== 1)
 		return ([]);
 
-	/*
-	**	Put away while a move, a resize or a rotate is under way. Otherwise
-	**	each button answers to the pointer coming near itself rather than near
-	**	its wall, so one that has been pushed well inside by a large padding is
-	**	still reachable where it actually sits. The side being dragged stays
-	**	out for the whole drag wherever the pointer wanders.
-	*/
-
-	const	held = editor.mode === "space" && editor.space
+	const	held = (
+		editor.mode === "space" && editor.space
 		? editor.space.side
-		: null;
-
-	/*
-	**	While one is being dragged it is the only one shown: the rest belong to
-	**	values that are not being changed and only crowd the edge being read.
-	*/
+		: null
+	);
 
 	const	solo = held ? editor.space_hold : null;
 
@@ -3763,23 +3493,11 @@ function
 	if (axes.width < slot || axes.height < slot)
 		return ([]);
 
-	/*
-	**	Dropped once the object itself is too small on screen to carry the
-	**	buttons. Only the object counts: taking the padding off as well meant
-	**	that winding the padding right up read as being zoomed out and pulled
-	**	the buttons away mid-edit, exactly when they were still wanted.
-	*/
-
 	const	thick = full.width * unit + SETTINGS.space_offset * 2;
 
 	if (axes.width - thick < SETTINGS.space_room ||
 		axes.height - thick < SETTINGS.space_room)
 		return ([]);
-
-	/*
-	**	First where every button sits on its own wall, then which pair each one
-	**	is caught up in, then how it is drawn.
-	*/
 
 	const	walls = {};
 
@@ -3789,23 +3507,11 @@ function
 		const	pad = values.padding[side] || 0;
 		const	mar = values.margin[side] || 0;
 
-		/*
-		**	Screen bearing of the tangent. The artwork is drawn tip up, so a
-		**	turn of (bearing - 90) lays its length along the edge.
-		*/
-
 		walls[side] = {
 			axis: axis,
 			bearing: Math.atan2(axis.tangent.y, axis.tangent.x) * 180 / Math.PI,
 			pad: pad,
 			mar: mar,
-
-			/*
-			**	Each pill is stood off the surface on its own side rather than
-			**	the pair being pushed out together, so neither one sits on the
-			**	border of the element when its side reads zero.
-			*/
-
 			reach: {
 				padding: -(pad * zoom + SETTINGS.space_offset),
 				margin: mar * zoom + SETTINGS.space_offset
@@ -3814,72 +3520,40 @@ function
 		};
 	}
 
-	/*
-	**	A pair is always a margin and a padding lying on one line across the
-	**	box, told apart only along the normal, and is worked out in the frame
-	**	of the margin's wall. That is the margin and padding of one wall, or a
-	**	margin and the padding of the wall facing it, which a narrow box or a
-	**	negative margin can bring together from opposite sides. Positions are
-	**	measured along the margin wall's outward normal, so the facing padding
-	**	is read from the far edge, a box's thickness away.
-	*/
-
-	const	pair_of = function (margin_side, padding_side)
+	const	pair_of = function(margin_side, padding_side)
 	{
 		const	home = walls[margin_side];
 		const	away = walls[padding_side];
 		const	vertical = margin_side === "left" || margin_side === "right";
 		const	across = vertical ? axes.width : axes.height;
-
 		const	r_margin = home.reach.margin;
-		const	r_padding = margin_side === padding_side
+		const	r_padding = (
+			margin_side === padding_side
 			? away.reach.padding
-			: -across - away.reach.padding;
-
-		/*
-		**	Once the margin has crossed to the inner side of the padding the
-		**	partner is over the other shoulder, so the tapers turn round.
-		*/
-
+			: -across - away.reach.padding
+		);
 		const	crossed = r_margin < r_padding;
-
-		/*
-		**	Centre distance at which the first state comes in: their edges meet
-		**	at half of one width plus half of the other, and the slack brings it
-		**	forward a touch so the plain artwork is not held right up to
-		**	contact. A cut pill being narrower moves this in by half a unit,
-		**	which is what keeps the two families in step.
-		*/
-
 		const	touch = (
 			(away.blank.padding ? SPACE_ART.half : SPACE_ART.normal)["default"]
 				.width +
 			(home.blank.margin ? SPACE_ART.half : SPACE_ART.normal)["default"]
 				.width
 		) / 2 + SETTINGS.space_slack;
-
 		const	level = editor_space_level(
 			Math.abs(r_margin - r_padding) / unit, touch
 		);
 
-		return ({
-			frame: margin_side,
-			margin: margin_side + ":margin",
-			padding: padding_side + ":padding",
-			crossed: crossed,
-			level: level,
-			shift: (level === null ? 0 : SPACE_SEAM[level]) * unit
-		});
+		return (
+			{
+				frame: margin_side,
+				margin: margin_side + ":margin",
+				padding: padding_side + ":padding",
+				crossed: crossed,
+				level: level,
+				shift: (level === null ? 0 : SPACE_SEAM[level]) * unit
+			}
+		);
 	};
-
-	/*
-	**	Every button starts out paired with its own wall, which also sets which
-	**	way a whole one leans while nothing is near. Facing pairs that have
-	**	actually come together then take over, closest first, and only when
-	**	neither button is already caught up with something closer, so a button
-	**	is never drawn as half of two pairs at once.
-	*/
-
 	const	state = {};
 	const	own = {};
 
@@ -3900,7 +3574,7 @@ function
 			facing.push(pair);
 	}
 
-	facing.sort(function (a, b) { return (b.level - a.level); });
+	facing.sort(function(a, b){return (b.level - a.level);});
 
 	for (const pair of facing)
 	{
@@ -3911,14 +3585,11 @@ function
 			(p.level !== null && p.level >= pair.level))
 			continue ;
 
-		/*
-		**	Whoever is left behind by the pair it was in goes back to resting.
-		*/
-
 		for (const name of [m.margin, m.padding, p.margin, p.padding])
+		{
 			if (state[name] === m || state[name] === p)
-				state[name] = Object.assign({}, own[name.split(":")[0]],
-					{level: null, shift: 0});
+				state[name] = Object.assign({}, own[name.split(":")[0]], {level: null, shift: 0});
+		}
 
 		state[pair.margin] = pair;
 		state[pair.padding] = pair;
@@ -3938,90 +3609,25 @@ function
 			const	foreign = pair.frame !== side;
 			const	blank = wall.blank[kind];
 			const	level = pair.level;
-
-			/*
-			**	A button drawn in the other wall's frame is a mirror image of
-			**	how that wall's own padding would sit. A whole one is simply
-			**	given that wall's reflection; a cut one has to keep its flat
-			**	face on its own edge, so the lean comes out the other way.
-			*/
-
 			const	art = editor_space_art(
 				blank, level, foreign && blank ? !pair.crossed : pair.crossed
 			);
-
-			/*
-			**	Boxed to the plain frame of its own family rather than to
-			**	whatever the state's own artwork measures. A frame that came
-			**	back a shade taller or shorter than its neighbours would
-			**	otherwise shift the pill every time the state ticked over,
-			**	which reads as the pair juddering as you drag.
-			*/
-
 			const	box = (blank ? SPACE_ART.half : SPACE_ART.normal)["default"];
-
 			const	head = kind === "padding" ? -1 : 1;
-
-			/*
-			**	Padding keeps the head of the pair whichever way round the two
-			**	have ended up, so a margin dragged past the padding slides
-			**	through it rather than swapping sides with it.
-			*/
-
 			const	slide = head * pair.shift;
-
 			const	spin = wall.bearing - 90 + (kind === "padding" ? 180 : 0);
-
 			const	side_sign = kind === "padding" ? 1 : -1;
-
-			/*
-			**	Where the artwork's own +x has to end up, measured against the
-			**	outward normal. A cut pill lays its flat face on the edge, so
-			**	that is fixed by the kind alone. A whole one is free, and is
-			**	turned so its tip leans at its partner.
-			*/
-
-			const	want = blank
-				? side_sign
-				: -side_sign * (pair.crossed ? -1 : 1) *
-					(SPACE_TIP_AT_PARTNER ? 1 : -1);
-
+			const	want = (blank ? side_sign : -side_sign * (pair.crossed ? -1 : 1) * (SPACE_TIP_AT_PARTNER ? 1 : -1));
 			const	rest = (blank ? axis : frame.axis).hand * side_sign;
-
-			/*
-			**	Pinned by the near end, the one the shapes retreat away from as
-			**	the state climbs. A frame cut on a longer canvas than the rest
-			**	keeps that end in the same place and simply overhangs at the
-			**	far one, which the stylesheet allows. Anchoring the far end
-			**	instead would push such a frame a whole unit towards its
-			**	partner, closing the pair up rather than opening it.
-			*/
-
 			const	view = [
 				(art.width - box.width) / 2, 0,
 				box.width, box.height
 			].join(" ");
-
-			const	cx = axis.mid.x + axis.tangent.x * slide +
-				axis.normal.x * wall.reach[kind];
-
-			const	cy = axis.mid.y + axis.tangent.y * slide +
-				axis.normal.y * wall.reach[kind];
-
-			/*
-			**	A button with something to adjust answers from further off; one
-			**	sitting at nothing keeps to a tight spot, so an object with no
-			**	spacing at all stays clean until the pointer is right on it.
-			*/
-
+			const	cx = axis.mid.x + axis.tangent.x * slide + axis.normal.x * wall.reach[kind];
+			const	cy = axis.mid.y + axis.tangent.y * slide + axis.normal.y * wall.reach[kind];
 			const	value = kind === "margin" ? wall.mar : wall.pad;
-
-			const	room = value
-				? SETTINGS.space_reveal
-				: SETTINGS.space_reveal_bare;
-
-			const	near = point &&
-				Math.hypot(point.x - cx, point.y - cy) <= room;
+			const	room = value ? SETTINGS.space_reveal : SETTINGS.space_reveal_bare;
+			const	near = point && Math.hypot(point.x - cx, point.y - cy) <= room;
 
 			if (solo)
 			{
@@ -4031,59 +3637,34 @@ function
 			else if (!near)
 				continue ;
 
-			out.push({
-				name: side + ":" + kind,
-				side: side,
-				kind: kind,
-				value: value,
-				art: art,
-				view: view,
-				width: box.width * unit,
-				height: box.height * unit,
-				cx: cx,
-				cy: cy,
-				angle: (spin % 360 + 360) % 360,
-				mirror: want !== rest,
-				tangent: axis.tangent,
-				head: head,
-				grab: Math.max(SETTINGS.space_grab, box.width * unit)
-			});
+			out.push(
+				{
+					name: side + ":" + kind,
+					side: side,
+					kind: kind,
+					value: value,
+					art: art,
+					view: view,
+					width: box.width * unit,
+					height: box.height * unit,
+					cx: cx,
+					cy: cy,
+					angle: (spin % 360 + 360) % 360,
+					mirror: want !== rest,
+					tangent: axis.tangent,
+					head: head,
+					grab: Math.max(SETTINGS.space_grab, box.width * unit)
+				}
+			);
 		}
 	}
 
 	return (editor_space_settle(out));
 }
 
-/*
-**	Buttons from facing walls can end up in the same place on a small object:
-**	a left pair already sitting on top of each other and the right wall's
-**	margin arriving beside them. The pair belongs where it is, so the newcomer
-**	is the one that gives way, stepping along its own wall until it is clear.
-**
-**	The step is eased rather than snapped on. Each frame closes a fraction of
-**	whatever is left to travel, so a button that has to move slides out of the
-**	way instead of jumping, and slides back once there is room again.
-*/
-
-/*
-**	Which of two crowded buttons is the one to move.
-**
-**	A padding never moves: it marks a real edge of the box and belongs where
-**	it is. Between two margins, the one being dragged stays under the pointer
-**	and the other steps aside, and it goes on being the one that stays after
-**	the drop, so letting go does not hand the job over and shuffle them both.
-**	Failing all that the walls are taken in their usual order, which at least
-**	settles it the same way every time.
-*/
-
 function
 	editor_space_gives_way(zone, other)
 {
-	/*
-	**	Asked first: the one being held answers to the pointer and nothing
-	**	else, including a padding it happens to be sitting on.
-	*/
-
 	if (editor.space_hold === zone.name)
 		return (false);
 
@@ -4104,15 +3685,6 @@ function
 
 	const	ease = editor.space_ease;
 	const	clash = SETTINGS.space_clash;
-
-	/*
-	**	Worked out from where the buttons would sit untouched, in one pass,
-	**	before any of it is applied. Measuring against positions that have
-	**	already been stepped aside makes the step part of its own input: the
-	**	button moves off, reads more room, comes back, reads less, and wobbles
-	**	there instead of settling.
-	*/
-
 	const	wants = [];
 
 	for (const zone of zones)
@@ -4125,20 +3697,9 @@ function
 				if (other === zone || other.side === zone.side)
 					continue ;
 
-				/*
-				**	A margin and the padding of the wall facing it are a pair
-				**	like any other and layer into each other in place.
-				*/
-
 				if (other.kind !== zone.kind &&
 					SPACE_FACING[zone.side] === other.side)
 					continue ;
-
-				/*
-				**	Only one of a crowded pair moves. Both giving way lands
-				**	them side by side a step down, which is no better than
-				**	where they started and looks like they conspired.
-				*/
 
 				if (!editor_space_gives_way(zone, other))
 					continue ;
@@ -4151,12 +3712,6 @@ function
 					continue ;
 
 				want = clash - gap;
-
-				/*
-				**	Along its own wall, away from whatever is crowding it. Two
-				**	buttons sitting exactly on top of each other have no
-				**	direction to offer, so the tail of the pair is used.
-				*/
 
 				const	side = dx * zone.tangent.x + dy * zone.tangent.y;
 
@@ -4172,7 +3727,6 @@ function
 	{
 		const	zone = zones[i];
 		const	aim = wants[i];
-
 		const	was = ease[zone.name] || 0;
 		const	now = was + (aim.want - was) * SETTINGS.space_ease;
 
@@ -4196,22 +3750,19 @@ function
 	return (zones);
 }
 
-/*
-**	Asks for another frame without recursing through the notify that is
-**	already running.
-*/
-
 function
 	editor_notify_soon()
 {
 	if (editor.space_frame)
 		return ;
 
-	editor.space_frame = requestAnimationFrame(function ()
-	{
-		editor.space_frame = 0;
-		editor_notify();
-	});
+	editor.space_frame = requestAnimationFrame(
+		function()
+		{
+			editor.space_frame = 0;
+			editor_notify();
+		}
+	);
 }
 
 function
@@ -4225,9 +3776,8 @@ function
 	const	rect = workspace.viewport.getBoundingClientRect();
 	const	x = client_x - rect.left;
 	const	y = client_y - rect.top;
-
-	let	best = null;
-	let	near = Infinity;
+	let		best = null;
+	let		near = Infinity;
 
 	for (const zone of editor_space_zones(frame))
 	{
@@ -4254,12 +3804,6 @@ const	SPACE_PROPERTY = {
 	}
 };
 
-/*
-**	Written straight to the element's own style. Nothing is stashed on the
-**	object: el_margins() and el_padding() read it back from the DOM, which is
-**	also what the band overlay and the bake already use.
-*/
-
 function
 	editor_space_write(object, kind, side, value)
 {
@@ -4271,26 +3815,14 @@ function
 	if (!name)
 		return ;
 
-	const	scale = typeof el_scale === "function" ? el_scale(object.dom) : 1;
+	const	scale = typeof(el_scale) === "function" ? el_scale(object.dom) : 1;
 
 	object.dom.style[name] = (value * (scale || 1)) + "px";
 	object.margin_cached = false;
 
-	/*
-	**	top/left place the margin box, so changing a margin would otherwise
-	**	drag the whole element with it. Re-committing rewrites css from the
-	**	unchanged object.x/y and leaves the border box exactly where it was:
-	**	the button sets spacing, not position.
-	*/
-
-	if (typeof layout_commit === "function")
+	if (typeof(layout_commit) === "function")
 		layout_commit(object);
 }
-
-/*
-**	All four sides of one kind, so a ctrl drag can move each from its own
-**	starting value.
-*/
 
 function
 	editor_space_start(object, kind)
@@ -4303,12 +3835,6 @@ function
 
 	return (out);
 }
-
-/*
-**	The value as it is worth showing. Space lets a drag land on any fraction
-**	it likes, which is the point of it, but a readout full of decimals is not
-**	worth reading, so it is cut back to something legible.
-*/
 
 function
 	editor_space_show(value)
@@ -4336,30 +3862,14 @@ function
 
 	const	rect = workspace.viewport.getBoundingClientRect();
 	const	zoom = workspace.camera.zoom || 1;
-
 	const	dx = (event.clientX - rect.left) - editor.space.origin.x;
 	const	dy = (event.clientY - rect.top) - editor.space.origin.y;
-
-	/*
-	**	Only the component along the side's outward normal counts, so the
-	**	drag behaves the same however the object is turned.
-	*/
-
 	const	along = (dx * editor.space.out.x + dy * editor.space.out.y) / zoom;
-
 	const	sign = editor.space.kind === "margin" ? 1 : -1;
-
-	let	next = editor.space.start[editor.space.side] + along * sign;
+	let		next = editor.space.start[editor.space.side] + along * sign;
 
 	if (editor.space.kind === "padding")
 		next = Math.max(0, next);
-
-	/*
-	**	Shift rounds to a step that keeps pace with the zoom. Ten world units
-	**	is a fine step while an object fills the screen and a uselessly small
-	**	one after backing off, so the step climbs a decade at a time as the
-	**	view shrinks.
-	*/
 
 	if (event.shiftKey)
 	{
@@ -4370,34 +3880,19 @@ function
 
 	next = editor_round(next);
 
-	/*
-	**	Alt carries the change to the facing side as well, ctrl to all four.
-	**	Both hand the other sides the same number as the one under the cursor
-	**	rather than the same amount of change, which is what makes them even
-	**	up as you drag.
-	*/
-
 	const	every = event.ctrlKey || event.metaKey;
 	const	facing = event.altKey;
-
-	const	sides = every
-		? SPACE_SIDES
-		: (facing
-			? [editor.space.side, SPACE_FACING[editor.space.side]]
-			: [editor.space.side]);
+	const	sides = (
+		every ? SPACE_SIDES : (
+			facing ? [editor.space.side, SPACE_FACING[editor.space.side]] : [editor.space.side]
+		)
+	);
 
 	editor.space.value = next;
 
 	for (const side of SPACE_SIDES)
 	{
-		const	want = sides.indexOf(side) >= 0
-			? next
-			: editor.space.start[side];
-
-		/*
-		**	Sides let go of by releasing a modifier mid drag are put back
-		**	where they were, rather than keeping whatever they last held.
-		*/
+		const	want = sides.indexOf(side) >= 0 ? next : editor.space.start[side];
 
 		if (editor_space_read(object, editor.space.kind, side) !== want)
 			editor_space_write(object, editor.space.kind, side, want);
@@ -4427,7 +3922,6 @@ function
 
 	const	style = view.getComputedStyle(object.dom);
 	const	scale = workspace.baked_zoom || 1;
-
 	const	out = {
 		nw: (parseFloat(style.borderTopLeftRadius) || 0) / scale,
 		ne: (parseFloat(style.borderTopRightRadius) || 0) / scale,
@@ -4438,9 +3932,11 @@ function
 	if (out.nw || out.ne || out.se || out.sw)
 		return (out);
 
-	const	parts = String(object.dom.style.borderRadius || "")
+	const	parts = (
+		String(object.dom.style.borderRadius || "")
 		.split("/")[0].trim().split(/\s+/).filter(Boolean)
-		.map(function (value) { return ((parseFloat(value) || 0) / scale); });
+		.map(function(value){return ((parseFloat(value) || 0) / scale);})
+	);
 
 	if (!parts.length)
 		return (out);
@@ -4479,17 +3975,21 @@ function
 
 	const	first = Math.round(corners.nw || 0);
 
-	return (Math.round(corners.ne || 0) !== first ||
+	return (
+		Math.round(corners.ne || 0) !== first ||
 		Math.round(corners.se || 0) !== first ||
-		Math.round(corners.sw || 0) !== first);
+		Math.round(corners.sw || 0) !== first
+	);
 }
 
 function
 	editor_radius_split(objects)
 {
 	for (const object of objects)
+	{
 		if (editor_radius_mixed(object))
 			return (true);
+	}
 
 	return (false);
 }
@@ -4504,7 +4004,6 @@ function
 	{
 		object.radius = amount;
 		object.radius_corners = null;
-
 		return ;
 	}
 
@@ -4516,9 +4015,7 @@ function
 			object.radius_corners = live;
 		else
 		{
-			const	base = object.radius !== undefined
-				? object.radius
-				: (live ? live.nw : 0);
+			const	base = object.radius !== undefined ? object.radius : (live ? live.nw : 0);
 
 			object.radius_corners = {nw: base, ne: base, se: base, sw: base};
 		}
@@ -4542,12 +4039,13 @@ function
 	const	y = client_y - rect.top;
 
 	for (const zone of editor_radius_zones(frame))
+	{
 		if (Math.hypot(x - zone.cx, y - zone.cy) <= zone.radius + 2)
 			return (zone);
+	}
 
 	return (null);
 }
-
 
 function
 	editor_rotate_zones(frame)
@@ -4568,12 +4066,14 @@ function
 		const	length = Math.hypot(dx, dy) || 1;
 		const	offset = SETTINGS.handle_size * 1.6;
 
-		out.push({
-			name: name,
-			cx: point.x + dx / length * offset,
-			cy: point.y + dy / length * offset,
-			radius: SETTINGS.handle_size * 1.4
-		});
+		out.push(
+			{
+				name: name,
+				cx: point.x + dx / length * offset,
+				cy: point.y + dy / length * offset,
+				radius: SETTINGS.handle_size * 1.4
+			}
+		);
 	}
 
 	return (out);
@@ -4588,19 +4088,23 @@ function
 	for (const object of editor.selection)
 	{
 		const	corners = editor_corners(object);
-		const	screen = corners.map(function (c)
-		{
-			return (workspace_world_to_screen(c.x, c.y));
-		});
+		const	screen = corners.map(
+			function(c)
+			{
+				return (workspace_world_to_screen(c.x, c.y));
+			}
+		);
 
-		rects.push({
-			object: object,
-			corners: screen,
-			angle: editor_world_angle(object),
-			x: screen[0].x, y: screen[0].y,
-			width: Math.hypot(screen[1].x - screen[0].x, screen[1].y - screen[0].y),
-			height: Math.hypot(screen[3].x - screen[0].x, screen[3].y - screen[0].y)
-		});
+		rects.push(
+			{
+				object: object,
+				corners: screen,
+				angle: editor_world_angle(object),
+				x: screen[0].x, y: screen[0].y,
+				width: Math.hypot(screen[1].x - screen[0].x, screen[1].y - screen[0].y),
+				height: Math.hypot(screen[3].x - screen[0].x, screen[3].y - screen[0].y)
+			}
+		);
 	}
 
 	const	flats = [];
@@ -4619,10 +4123,12 @@ function
 			const	a = workspace_world_to_screen(box.x, box.y);
 			const	b = workspace_world_to_screen(box.x + box.width, box.y + box.height);
 
-			flats.push({
-				x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
-				width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y)
-			});
+			flats.push(
+				{
+					x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+					width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y)
+				}
+			);
 		}
 	}
 
@@ -4632,19 +4138,13 @@ function
 	{
 		const	origin = workspace_world_to_screen(frame.corners[0].x, frame.corners[0].y);
 		const	center = workspace_world_to_screen(frame.center.x, frame.center.y);
-
-		let	bottom = -Infinity;
+		let		bottom = -Infinity;
 
 		for (const point of frame.corners)
 			bottom = Math.max(bottom, workspace_world_to_screen(point.x, point.y).y);
 
-		const	across = workspace_world_to_screen(
-			frame.corners[1].x, frame.corners[1].y
-		);
-
-		const	down = workspace_world_to_screen(
-			frame.corners[3].x, frame.corners[3].y
-		);
+		const	across = workspace_world_to_screen(frame.corners[1].x, frame.corners[1].y);
+		const	down = workspace_world_to_screen(frame.corners[3].x, frame.corners[3].y);
 
 		screen_frame = {
 			x: origin.x, y: origin.y,
@@ -4667,10 +4167,12 @@ function
 		{
 			const	a = workspace_world_to_screen(guide.at, guide.from);
 			const	b = workspace_world_to_screen(guide.at, guide.to);
-			const	crossings = (guide.crossings || []).map(function (value)
-			{
-				return (workspace_world_to_screen(guide.at, value).y);
-			});
+			const	crossings = (guide.crossings || []).map(
+				function(value)
+				{
+					return (workspace_world_to_screen(guide.at, value).y);
+				}
+			);
 
 			guides.push({axis: "x", at: a.x, from: a.y, to: b.y, crossings: crossings});
 		}
@@ -4678,10 +4180,12 @@ function
 		{
 			const	a = workspace_world_to_screen(guide.from, guide.at);
 			const	b = workspace_world_to_screen(guide.to, guide.at);
-			const	crossings = (guide.crossings || []).map(function (value)
-			{
-				return (workspace_world_to_screen(value, guide.at).x);
-			});
+			const	crossings = (guide.crossings || []).map(
+				function(value)
+				{
+					return (workspace_world_to_screen(value, guide.at).x);
+				}
+			);
 
 			guides.push({axis: "y", at: a.y, from: a.x, to: b.x, crossings: crossings});
 		}
@@ -4700,30 +4204,20 @@ function
 		marquee = {x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y};
 	}
 
-	/*
-	**	While one kind of spacing is being dragged the other one's shading is
-	**	only in the way, so it stands down for the duration and leaves the
-	**	view to the thing actually being changed. The buttons themselves stay.
-	*/
-
-	const	tuning = editor.mode === "space" && editor.space
-		? editor.space.kind
-		: null;
-
-	/*
-	**	A readout of the value being changed, parked off the corner of the
-	**	pointer rather than chasing the button around.
-	*/
-
-	const	shown = tuning
-		? {kind: editor.space.kind, side: editor.space.side,
-			value: editor.space.value}
-		: (editor.mode === "idle" && editor.space_hover
-			? {kind: editor.space_hover.kind, side: editor.space_hover.side,
-				value: editor.space_hover.value}
-			: null);
-
-	const	space_label = shown && editor.space_point
+	const	tuning = (editor.mode === "space" && editor.space ? editor.space.kind : null);
+	const	shown = (
+		tuning ? {kind: editor.space.kind, side: editor.space.side, value: editor.space.value}
+		: (
+			editor.mode === "idle" && editor.space_hover
+			? {
+				kind: editor.space_hover.kind,
+				side: editor.space_hover.side,
+				value: editor.space_hover.value
+			} : null
+		)
+	);
+	const	space_label = (
+		shown && editor.space_point
 		? {
 			kind: shown.kind,
 			side: shown.side,
@@ -4731,26 +4225,22 @@ function
 			x: editor.space_point.x,
 			y: editor.space_point.y
 		}
-		: null;
-
-	const	margins = tuning === "padding"
-		? []
-		: editor_band_screens("el_margin_bands_local");
-
-	const	paddings = tuning === "margin"
-		? []
-		: editor_ring_screens("el_padding_ring_local");
+		: null
+	);
+	const	margins = tuning === "padding" ? [] : editor_band_screens("el_margin_bands_local");
+	const	paddings = tuning === "margin" ? [] : editor_ring_screens("el_padding_ring_local");
 	const	gaps = editor_band_screens("el_gap_bands_local");
-
-	let	hover = null;
+	let		hover = null;
 
 	if (editor.hover && editor.selection.indexOf(editor.hover) < 0)
 	{
 		const	corners = editor_corners(editor.hover);
-		const	screen = corners.map(function (c)
-		{
-			return (workspace_world_to_screen(c.x, c.y));
-		});
+		const	screen = corners.map(
+			function(c)
+			{
+				return (workspace_world_to_screen(c.x, c.y));
+			}
+		);
 
 		hover = {
 			object: editor.hover,
@@ -4769,12 +4259,13 @@ function
 		const	a = workspace_world_to_screen(mark.x1, mark.y1);
 		const	b = workspace_world_to_screen(mark.x2, mark.y2);
 
-		measures.push({
-			x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-			value: Math.round(Math.hypot(mark.x2 - mark.x1,
-				mark.y2 - mark.y1)),
-			gap: true
-		});
+		measures.push(
+			{
+				x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+				value: Math.round(Math.hypot(mark.x2 - mark.x1, mark.y2 - mark.y1)),
+				gap: true
+			}
+		);
 	}
 
 	for (const measure of editor_measures())
@@ -4782,10 +4273,16 @@ function
 		const	a = workspace_world_to_screen(measure.x1, measure.y1);
 		const	b = workspace_world_to_screen(measure.x2, measure.y2);
 
-		measures.push({
-			x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-			value: measure.value, dashed: measure.dashed
-		});
+		measures.push(
+			{
+				x1: a.x,
+				y1: a.y,
+				x2: b.x,
+				y2: b.y,
+				value: measure.value,
+				dashed: measure.dashed
+			}
+		);
 	}
 
 	let	drop = null;
@@ -4798,19 +4295,19 @@ function
 
 		drop = {
 			object: editor.drop_target,
-			x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y
+			x: a.x,
+			y: a.y,
+			width: b.x - a.x,
+			height: b.y - a.y
 		};
 	}
 
 	let	pick = null;
 
-	if (typeof import_can === "function" && IMPORT.rect)
+	if (typeof(import_can) === "function" && IMPORT.rect)
 	{
 		const	a = workspace_world_to_screen(IMPORT.rect.x, IMPORT.rect.y);
-		const	b = workspace_world_to_screen(
-			IMPORT.rect.x + IMPORT.rect.width,
-			IMPORT.rect.y + IMPORT.rect.height
-		);
+		const	b = workspace_world_to_screen(IMPORT.rect.x + IMPORT.rect.width,IMPORT.rect.y + IMPORT.rect.height);
 
 		pick = {x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y};
 	}
@@ -4827,18 +4324,19 @@ function
 	}
 
 	const	radii = frame ? editor_radius_zones(frame) : [];
-
-	const	label_point = function (zone)
+	const	label_point = function(zone)
 	{
 		const	len = Math.hypot(zone.label_dx, zone.label_dy) || 1;
 		const	clear = zone.radius + SETTINGS.radius_label_gap;
 
-		return ({
-			x: zone.cx + (zone.label_dx / len) * clear,
-			y: zone.cy + (zone.label_dy / len) * clear,
-			dir_x: zone.label_dx / len,
-			dir_y: zone.label_dy / len
-		});
+		return (
+			{
+				x: zone.cx + (zone.label_dx / len) * clear,
+				y: zone.cy + (zone.label_dy / len) * clear,
+				dir_x: zone.label_dx / len,
+				dir_y: zone.label_dy / len
+			}
+		);
 	};
 
 	let	radius_hover = null;
@@ -4851,8 +4349,10 @@ function
 				const	point = label_point(zone);
 
 				radius_hover = {
-					x: point.x, y: point.y,
-					dir_x: point.dir_x, dir_y: point.dir_y,
+					x: point.x,
+					y: point.y,
+					dir_x: point.dir_x,
+					dir_y: point.dir_y,
 					value: editor.radius_value
 				};
 			}
@@ -4872,34 +4372,34 @@ function
 			}
 	}
 
-	return ({
-		frame: screen_frame,
-		rects: rects,
-		flats: flats,
-		handles: frame ? editor_handle_rects(frame) : [],
-		rotates: frame ? editor_rotate_zones(frame) : [],
-		radii: radii,
-		spaces: frame ? editor_space_zones(frame) : [],
-		margins: margins,
-		paddings: paddings,
-		space_label: space_label,
-		gaps: gaps,
-		guides: guides,
-		measures: measures,
-		marquee: marquee,
-		pick: pick,
-		drop: drop,
-		hover: hover,
-		scope: scope,
-		mode: editor.mode,
-		rotation: editor.selection.length === 1
-			? editor.selection[0].rotation
-			: editor.rotate_value,
-		radius: editor.radius_value,
-		radius_hover: radius_hover,
-		editing: editor.editing_text ? editor.editing_text.object : null,
-		using: editor.media ? true : false
-	});
+	return (
+		{
+			frame: screen_frame,
+			rects: rects,
+			flats: flats,
+			handles: frame ? editor_handle_rects(frame) : [],
+			rotates: frame ? editor_rotate_zones(frame) : [],
+			radii: radii,
+			spaces: frame ? editor_space_zones(frame) : [],
+			margins: margins,
+			paddings: paddings,
+			space_label: space_label,
+			gaps: gaps,
+			guides: guides,
+			measures: measures,
+			marquee: marquee,
+			pick: pick,
+			drop: drop,
+			hover: hover,
+			scope: scope,
+			mode: editor.mode,
+			rotation: editor.selection.length === 1 ? editor.selection[0].rotation : editor.rotate_value,
+			radius: editor.radius_value,
+			radius_hover: radius_hover,
+			editing: editor.editing_text ? editor.editing_text.object : null,
+			using: editor.media ? true : false
+		}
+	);
 }
 
 function
@@ -4953,29 +4453,13 @@ function
 function
 	editor_radius_reach(frame, name, wx, wy)
 {
-	const	point = editor_rotate_point(
-		wx, wy, frame.center.x, frame.center.y, -frame.angle
-	);
-
+	const	point = editor_rotate_point(wx, wy, frame.center.x, frame.center.y, -frame.angle);
 	const	cx = (name.indexOf("w") >= 0 ? -1 : 1) * frame.width / 2;
 	const	cy = (name.indexOf("n") >= 0 ? -1 : 1) * frame.height / 2;
-
 	const	dx = -Math.sign(cx) || 1;
 	const	dy = -Math.sign(cy) || 1;
-
 	const	along_x = ((point.x - frame.center.x) - cx) * dx;
 	const	along_y = ((point.y - frame.center.y) - cy) * dy;
-
-	/*
-	**	The pin is locked to the corner diagonal, so it can only follow the
-	**	foot of the perpendicular from the cursor onto that diagonal. For a
-	**	unit direction of (1, 1)/sqrt(2) the projected length is
-	**	(along_x + along_y) / sqrt(2), and the offset along each axis is that
-	**	length divided by sqrt(2) again -- i.e. (along_x + along_y) / 2.
-	**	Dividing only once made the pin travel sqrt(2) times the cursor.
-	**
-	**	Reported in screen pixels so it can be compared against the drawn pin.
-	*/
 
 	return ((along_x + along_y) / 2 * workspace.camera.zoom);
 }
@@ -4993,8 +4477,10 @@ function
 	const	y = client_y - rect.top;
 
 	for (const zone of editor_rotate_zones(frame))
+	{
 		if (Math.hypot(x - zone.cx, y - zone.cy) <= zone.radius)
 			return (zone.name);
+	}
 
 	return (null);
 }
@@ -5009,30 +4495,28 @@ function
 	{
 		const	child = object.children[i];
 		const	snapshot = base.children[i];
-
 		const	cw = Math.abs(snapshot.width * sx);
 		const	ch = Math.abs(snapshot.height * sy);
-
 		const	keep_x = editor_same(sx, 1);
 		const	keep_y = editor_same(sy, 1);
 
 		child.width = keep_x ? snapshot.width : Math.max(1, editor_round(cw));
 		child.height = keep_y ? snapshot.height : Math.max(1, editor_round(ch));
-
-		child.x = keep_x ? snapshot.x : editor_round(sx >= 0
+		child.x = (
+			keep_x ? snapshot.x : editor_round(sx >= 0
 			? snapshot.x * sx
-			: width - (snapshot.x + snapshot.width) * -sx);
-
-		child.y = keep_y ? snapshot.y : editor_round(sy >= 0
+			: width - (snapshot.x + snapshot.width) * -sx)
+		);
+		child.y = (
+			keep_y ? snapshot.y : editor_round(sy >= 0
 			? snapshot.y * sy
-			: height - (snapshot.y + snapshot.height) * -sy);
+			: height - (snapshot.y + snapshot.height) * -sy)
+		);
 
 		if (snapshot.font_size !== undefined)
-			child.font_size = snapshot.font_size *
-				Math.min(Math.abs(sx), Math.abs(sy));
+			child.font_size = snapshot.font_size * Math.min(Math.abs(sx), Math.abs(sy));
 
 		layout_commit(child);
-
 		editor_resize_children(child, snapshot, sx, sy);
 	}
 }
@@ -5061,10 +4545,14 @@ function
 	const	cy = (box.base_top + box.base_bottom) / 2;
 
 	if (from_center)
-		return ({
-			left: cx - fw / 2, right: cx + fw / 2,
-			top: cy - fh / 2, bottom: cy + fh / 2
-		});
+	{
+		return (
+			{
+				left: cx - fw / 2, right: cx + fw / 2,
+				top: cy - fh / 2, bottom: cy + fh / 2
+			}
+		);
+	}
 
 	const	out = {};
 
@@ -5103,18 +4591,6 @@ function
 	return (out);
 }
 
-
-/*
-**	One axis of a resize, [a, b] against where it started, [base_a, base_b].
-**
-**	Both ends where they were: the axis is not being resized, nothing moves.
-**	One end where it was: that end is the anchor and stays exactly put, while
-**	the end being dragged lands on the grain.
-**	Both ends moved: the resize is about the centre, which stays exactly put,
-**	and the change in size is what goes on the grain, two units at a time, so
-**	both edges stay as on or off the grid as they already were.
-*/
-
 function
 	editor_same(a, b)
 {
@@ -5135,7 +4611,6 @@ function
 		const	anchor = fixed_a ? base_a : base_b;
 		const	moving = fixed_a ? b : a;
 		const	side = moving > anchor ? 1 : (moving < anchor ? -1 : (fixed_a ? 1 : -1));
-
 		let		edge = editor_round(moving);
 
 		if ((edge - anchor) * side < 1)
@@ -5150,12 +4625,6 @@ function
 
 	return ({low: mid - half, high: mid + half});
 }
-
-/*
-**	The same for one object inside a scaled selection. An edge that sits on
-**	the anchor does not move and keeps its exact place; otherwise it is the
-**	old rounding.
-*/
 
 function
 	editor_scale_span(a, b, base_a, base_b)
@@ -5185,7 +4654,6 @@ function
 	const	cx = base.x + base.width / 2;
 	const	cy = base.y + base.height / 2;
 	const	point = editor_rotate_point(local.x, local.y, cx, cy, -base.rotation);
-
 	const	box = {
 		base_left: base.x,
 		base_top: base.y,
@@ -5226,9 +4694,7 @@ function
 
 	if (event.shiftKey && base.width > 0 && base.height > 0)
 	{
-		const	fit = editor_resize_aspect(
-			box, handle, base.width, base.height, event.altKey
-		);
+		const	fit = editor_resize_aspect(box, handle, base.width, base.height, event.altKey);
 
 		box.left = fit.left;
 		box.right = fit.right;
@@ -5238,11 +4704,10 @@ function
 
 	const	sx = base.width  > 0 ? (box.right - box.left) / base.width  : 1;
 	const	sy = base.height > 0 ? (box.bottom - box.top) / base.height : 1;
-
-	let	left = box.left;
-	let	right = box.right;
-	let	top = box.top;
-	let	bottom = box.bottom;
+	let		left = box.left;
+	let		right = box.right;
+	let		top = box.top;
+	let		bottom = box.bottom;
 
 	if (right < left)
 	{
@@ -5260,21 +4725,8 @@ function
 		bottom = swap;
 	}
 
-	/*
-	**	Only what the handle moves is put on the grain. The edge being held
-	**	still (or the centre, with alt) keeps its exact place, and an axis
-	**	the handle does not touch keeps its exact position and size, so a
-	**	fractional position survives a resize and vice versa.
-	*/
-
-	const	span_x = editor_resize_span(
-		box.left, box.right, box.base_left, box.base_right
-	);
-
-	const	span_y = editor_resize_span(
-		box.top, box.bottom, box.base_top, box.base_bottom
-	);
-
+	const	span_x = editor_resize_span(box.left, box.right, box.base_left, box.base_right);
+	const	span_y = editor_resize_span(box.top, box.bottom, box.base_top, box.base_bottom);
 	const	width = span_x.high - span_x.low;
 	const	height = span_y.high - span_y.low;
 
@@ -5301,8 +4753,7 @@ function
 	if (event.ctrlKey)
 	{
 		if (base.font_size !== undefined)
-			object.font_size = base.font_size *
-				Math.min(Math.abs(sx), Math.abs(sy));
+			object.font_size = base.font_size * Math.min(Math.abs(sx), Math.abs(sy));
 
 		editor_resize_children(object, base, sx, sy);
 		return ;
@@ -5314,7 +4765,6 @@ function
 	for (let i = 0; i < object.children.length; i++)
 		editor_restore(object.children[i], base.children[i]);
 }
-
 
 function
 	editor_commit_selection()
@@ -5335,10 +4785,12 @@ function
 
 	const	after = Object.assign({}, object.css);
 
-	editor_history_push({
-		undo: function () { object.css = Object.assign({}, before); },
-		redo: function () { object.css = Object.assign({}, after); }
-	});
+	editor_history_push(
+		{
+			undo: function(){object.css = Object.assign({}, before);},
+			redo: function(){object.css = Object.assign({}, after);}
+		}
+	);
 
 	workspace_bake();
 	editor_notify();
@@ -5360,12 +4812,12 @@ function
 	const	after = Object.assign({}, css);
 
 	object.css = after;
-
-	editor_history_push({
-		undo: function () { object.css = Object.assign({}, before); },
-		redo: function () { object.css = Object.assign({}, after); }
-	});
-
+	editor_history_push(
+		{
+			undo: function(){object.css = Object.assign({}, before);},
+			redo: function(){object.css = Object.assign({}, after);}
+		}
+	);
 	workspace_bake();
 	editor_notify();
 }
@@ -5373,28 +4825,29 @@ function
 function
 	editor_pin_selection()
 {
-	if (typeof import_pin !== "function")
+	if (typeof(import_pin) !== "function")
 		return ;
 
 	for (const object of editor.selection)
+	{
 		if (object.flow)
 			import_pin(object);
+	}
 }
-
 
 function
 	editor_capture_origin()
 {
 	editor.origin_geometry = editor.selection.map(editor_capture);
 	editor.origin_world = editor.selection.map(
-		function (object)
+		function(object)
 		{
 			return (editor_to_world(object.parent, object.x, object.y));
 		}
 	);
 
 	editor.origin_parents = editor.selection.map(
-		function (object)
+		function(object)
 		{
 			if (object.parent)
 				return ({parent: object.parent, index: object.parent.children.indexOf(object)});
@@ -5419,8 +4872,10 @@ function
 		return ;
 	}
 
-	if (editor.mode === "move" || editor.mode === "resize" ||
-		editor.mode === "rotate" || editor.mode === "radius")
+	if (
+		editor.mode === "move" || editor.mode === "resize" ||
+		editor.mode === "rotate" || editor.mode === "radius"
+	)
 	{
 		const	objects = editor.selection.slice();
 
@@ -5442,18 +4897,23 @@ function
 			for (const copy of editor.duplicated)
 				workspace_object_detach(copy);
 
-			editor.selection = editor.clone_sources
-				? editor.clone_sources.slice()
-				: objects.filter(function (object)
+			editor.selection = (
+				editor.clone_sources ? editor.clone_sources.slice()
+				: objects.filter(
+					function(object)
 					{
 						return (editor.duplicated.indexOf(object) < 0);
-					});
+					}
+				)
+			);
 		}
 	}
 
-	if (editor.pointer_id !== null &&
+	if (
+		editor.pointer_id !== null &&
 		workspace.viewport.releasePointerCapture &&
-		workspace.viewport.hasPointerCapture(editor.pointer_id))
+		workspace.viewport.hasPointerCapture(editor.pointer_id)
+	)
 		workspace.viewport.releasePointerCapture(editor.pointer_id);
 
 	editor.pointer_id = null;
@@ -5478,12 +4938,9 @@ function
 		return (false);
 
 	clearTimeout(editor.hold_timer);
-
 	editor.hold_timer = null;
-
 	return (true);
 }
-
 
 function
 	editor_hold_start(world)
@@ -5494,35 +4951,37 @@ function
 		return (false);
 
 	const	awake = editor_pages_awake();
-
-	let	found = false;
+	let		found = false;
 
 	for (const page of awake)
+	{
 		if (editor_inside(page, world.x, world.y))
 			found = true;
+	}
 
 	if (!found)
 		return (false);
 
 	const	point = {x: world.x, y: world.y};
 
-	editor.hold_timer = setTimeout(function ()
-	{
-		editor.hold_timer = null;
-
-		if (editor.mode !== "press")
-			return ;
-
-		if (editor_activate(point))
+	editor.hold_timer = setTimeout(
+		function()
 		{
-			editor.activated = true;
-			editor_notify();
-		}
-	}, SETTINGS.hold_to_activate);
+			editor.hold_timer = null;
 
+			if (editor.mode !== "press")
+				return ;
+
+			if (editor_activate(point))
+			{
+				editor.activated = true;
+				editor_notify();
+			}
+		},
+		SETTINGS.hold_to_activate
+	);
 	return (true);
 }
-
 
 function
 	editor_pointer_down(event)
@@ -5578,12 +5037,6 @@ function
 	catch (error)
 	{}
 
-	/*
-	**	Asked for before the resize handles: "w" and friends cover a whole
-	**	edge, not a point, so a pill parked near the border would otherwise
-	**	never be reachable.
-	*/
-
 	const	press_rect = workspace.viewport.getBoundingClientRect();
 
 	editor.space_point = {
@@ -5597,10 +5050,7 @@ function
 	{
 		const	object = editor.selection[0];
 		const	rect = workspace.viewport.getBoundingClientRect();
-
-		const	axis = editor_space_axis(
-			editor_frame_axes(editor_frame()), space.side
-		);
+		const	axis = editor_space_axis(editor_frame_axes(editor_frame()), space.side);
 
 		editor.mode = "space";
 		editor.space_hold = space.name;
@@ -5643,18 +5093,10 @@ function
 		editor.handle = corner.name;
 		editor_pin_selection();
 		editor.origin_frame = editor_frame();
-		/*
-		**	Offset between where the cursor grabbed and where the pin is
-		**	actually drawn. Taken against the drawn position (corner.step)
-		**	rather than the raw radius, so a pin sitting on one of the two
-		**	clamps does not smuggle a permanent gap into the drag.
-		*/
-
 		editor.radius_grab = editor_radius_reach(
 			editor.origin_frame, corner.name,
 			editor.start_world.x, editor.start_world.y
 		) - corner.step;
-
 		editor_capture_origin();
 		editor_notify();
 		return ;
@@ -5677,7 +5119,6 @@ function
 			(event.clientY - rect.top) - center.y,
 			(event.clientX - rect.left) - center.x
 		) * 180 / Math.PI;
-
 		editor_notify();
 		return ;
 	}
@@ -5686,30 +5127,21 @@ function
 	const	hit = editor_hit(editor.start_world.x, editor.start_world.y);
 	let		target = editor_resolve(hit, deep);
 
-	/*
-	**	Keep the focused object when the press lands inside it. Skipped for
-	**	ctrl, which is an explicit request for the deepest thing under the
-	**	cursor, and for shift, which is an explicit request to toggle whatever
-	**	was actually hit.
-	*/
-
-	if (!deep && !event.shiftKey &&
-		(!target || editor.selection.indexOf(target) < 0))
+	if (
+		!deep && !event.shiftKey &&
+		(!target || editor.selection.indexOf(target) < 0)
+	)
 	{
-		const	held = editor_selected_at(
-			editor.start_world.x, editor.start_world.y
-		);
+		const	held = editor_selected_at(editor.start_world.x, editor.start_world.y);
 
 		if (held)
 			target = held;
 	}
 
-	if (deep && typeof import_take_at === "function" &&
+	if (deep && typeof(import_take_at) === "function" &&
 		hit && hit.type === "page")
 	{
-		const	lifted = import_take_at(
-			hit, editor.start_world.x, editor.start_world.y
-		);
+		const	lifted = import_take_at(hit, editor.start_world.x, editor.start_world.y);
 
 		if (lifted)
 		{
@@ -5731,10 +5163,7 @@ function
 		if (!event.shiftKey)
 			editor.selection = [];
 
-		editor.marquee = {
-			x: editor.start_world.x, y: editor.start_world.y, width: 0, height: 0
-		};
-
+		editor.marquee = {x: editor.start_world.x, y: editor.start_world.y, width: 0, height: 0};
 		editor_sync_focus();
 		editor_notify();
 		return ;
@@ -5758,7 +5187,6 @@ function
 	editor_sync_focus();
 	editor_notify();
 }
-
 
 function
 	editor_move_toggle_alt(alt_key)
@@ -5794,7 +5222,6 @@ function
 			copies.push(editor_clone(object, object.parent, undefined));
 
 		workspace_batch_flush();
-
 		editor.duplicated = copies;
 		editor.clone_sources = sources;
 		editor.selection = copies;
@@ -5819,7 +5246,6 @@ function
 	editor_commit_selection();
 	workspace_bake_objects(editor.selection);
 	editor_notify();
-
 	return (true);
 }
 
@@ -5829,34 +5255,31 @@ function
 	if (editor.pointer_id === null)
 		return (false);
 
-	if (editor.mode !== "move" && editor.mode !== "resize" &&
-		editor.mode !== "rotate" && editor.mode !== "space")
+	if (
+		editor.mode !== "move" && editor.mode !== "resize" &&
+		editor.mode !== "rotate" && editor.mode !== "space"
+	)
 		return (false);
 
-	editor_pointer_move({
-		pointerId: editor.pointer_id,
-		clientX: editor.last_client_x,
-		clientY: editor.last_client_y,
-		altKey: editor.alt,
-		shiftKey: editor.shift,
-		ctrlKey: editor.ctrl,
-		metaKey: editor.ctrl,
-		preventDefault: function () {}
-	});
-
+	editor_pointer_move(
+		{
+			pointerId: editor.pointer_id,
+			clientX: editor.last_client_x,
+			clientY: editor.last_client_y,
+			altKey: editor.alt,
+			shiftKey: editor.shift,
+			ctrlKey: editor.ctrl,
+			metaKey: editor.ctrl,
+			preventDefault: function() {}
+		}
+	);
 	return (true);
 }
 
 function
 	editor_pointer_move(event)
 {
-	/*
-	**	Taken before anything branches, so it is as true during a drag as it
-	**	is on a plain hover. The readout rides on it, and so does each strip
-	**	of spacing deciding whether the pointer is inside it.
-	*/
-
-	if (typeof event.clientX === "number")
+	if (typeof(event.clientX) === "number")
 	{
 		const	view = workspace.viewport.getBoundingClientRect();
 
@@ -5876,16 +5299,14 @@ function
 
 		if (editor.editing_text)
 		{
-			const	point = workspace_screen_to_world(
-				event.clientX, event.clientY
-			);
+			const	point = workspace_screen_to_world(event.clientX, event.clientY);
 			const	over = editor_hit(point.x, point.y);
-			const	on_text =
+			const	on_text = (
 				editor_inside(editor.editing_text.object, point.x, point.y) ||
-				(over && over.type === "text");
+				(over && over.type === "text")
+			);
 
 			workspace.viewport.style.cursor = on_text ? "text" : "default";
-
 			return ;
 		}
 
@@ -5911,16 +5332,9 @@ function
 		dirty = true;
 
 		const	space = editor_space_at(event.clientX, event.clientY);
-		const	handle = space
-			? null
-			: editor_handle_at(event.clientX, event.clientY);
-		const	corner = (handle || space)
-			? null
-			: editor_radius_at(event.clientX, event.clientY);
-		const	rotate = (handle || space || corner)
-			? null
-			: editor_rotate_at(event.clientX, event.clientY);
-
+		const	handle = space ? null : editor_handle_at(event.clientX, event.clientY);
+		const	corner = (handle || space) ? null : editor_radius_at(event.clientX, event.clientY);
+		const	rotate = (handle || space || corner) ? null : editor_rotate_at(event.clientX, event.clientY);
 		const	hover_name = corner ? corner.name : null;
 		const	was_hover_name = editor.radius_hover ? editor.radius_hover.name : null;
 
@@ -5930,9 +5344,7 @@ function
 			dirty = true;
 		}
 		else if (corner)
-		{
 			editor.radius_hover = corner;
-		}
 
 		const	space_name = space ? space.name : null;
 
@@ -5942,32 +5354,33 @@ function
 			dirty = true;
 		}
 		else if (space)
-		{
 			editor.space_hover = space;
-		}
 
-		workspace.viewport.style.cursor = handle
-			? HANDLE_CURSOR[handle]
-			: (space
-				? (space.side === "left" || space.side === "right"
-					? "ew-resize" : "ns-resize")
-				: (corner ? "pointer" : (rotate ? "crosshair" : "default")));
+		workspace.viewport.style.cursor = (
+			handle ? HANDLE_CURSOR[handle]
+			: (space ? (space.side === "left" || space.side === "right"
+			? "ew-resize" : "ns-resize") : (corner ? "pointer" : (rotate ? "crosshair" : "default")))
+		);
 
 		const	world = workspace_screen_to_world(event.clientX, event.clientY);
 		const	hit = editor_hit(world.x, world.y);
 		const	target = editor_resolve(hit, deep);
 		let		probe = null;
 
-		if (deep && typeof import_probe === "function" &&
-			hit && hit.type === "page")
+		if (
+			deep && typeof(import_probe) === "function" &&
+			hit && hit.type === "page"
+		)
 			probe = import_probe(hit, world.x, world.y);
 
 		const	rect = probe ? probe.rect : null;
 		const	was = IMPORT.rect;
 
-		if (!rect !== !was || (rect && was &&
+		if (
+			!rect !== !was || (rect && was &&
 			(rect.x !== was.x || rect.y !== was.y ||
-			rect.width !== was.width || rect.height !== was.height)))
+			rect.width !== was.width || rect.height !== was.height))
+		)
 		{
 			IMPORT.rect = rect;
 			dirty = true;
@@ -5993,8 +5406,7 @@ function
 	editor.last_client_x = event.clientX;
 	editor.last_client_y = event.clientY;
 
-	const	dist = Math.abs(event.clientX - editor.start_client_x) +
-		Math.abs(event.clientY - editor.start_client_y);
+	const	dist = Math.abs(event.clientX - editor.start_client_x) + Math.abs(event.clientY - editor.start_client_y);
 
 	if (editor.mode === "marquee")
 	{
@@ -6014,10 +5426,12 @@ function
 
 			const	rect = editor_rect(object);
 
-			if (rect.x < editor.marquee.x + editor.marquee.width &&
+			if (
+				rect.x < editor.marquee.x + editor.marquee.width &&
 				rect.x + rect.width > editor.marquee.x &&
 				rect.y < editor.marquee.y + editor.marquee.height &&
-				rect.y + rect.height > editor.marquee.y)
+				rect.y + rect.height > editor.marquee.y
+			)
 				found.push(object);
 		}
 
@@ -6035,18 +5449,11 @@ function
 	if (editor.mode === "radius")
 	{
 		const	frame = editor.origin_frame;
-
 		const	zoom = workspace.camera.zoom || 1;
-
-		const	step = editor_radius_reach(
-			frame, editor.handle, world.x, world.y
-		) - (editor.radius_grab || 0);
-
+		const	step = editor_radius_reach(frame, editor.handle, world.x, world.y) - (editor.radius_grab || 0);
 		const	limit = Math.min(frame.width, frame.height) / 2;
 
-		editor.radius_value = Math.max(
-			0, Math.min(editor_round(step / zoom), limit)
-		);
+		editor.radius_value = Math.max(0, Math.min(editor_round(step / zoom), limit));
 
 		for (const object of editor.selection)
 			editor_radius_write(object, editor.radius_value);
@@ -6060,27 +5467,20 @@ function
 		const	frame = editor.origin_frame;
 		const	center = workspace_world_to_screen(frame.center.x, frame.center.y);
 		const	rect = workspace.viewport.getBoundingClientRect();
-
 		const	now = Math.atan2(
 			(event.clientY - rect.top) - center.y,
 			(event.clientX - rect.left) - center.x
 		) * 180 / Math.PI;
-
-		let	delta = now - editor.origin_angle;
-
-		const	step = event.shiftKey
-			? ((event.ctrlKey || event.metaKey) ? 10 : 15)
-			: (workspace.space_held ? 0 : 1);
+		let		delta = now - editor.origin_angle;
+		const	step = event.shiftKey ? ((event.ctrlKey || event.metaKey) ? 10 : 15) : (workspace.space_held ? 0 : 1);
 
 		delta = step ? Math.round(delta / step) * step : delta;
-
 		editor.rotate_value = delta;
 
 		for (let i = 0; i < editor.selection.length; i++)
 		{
 			const	object = editor.selection[i];
 			const	base = editor.origin_geometry[i];
-
 			const	value = base.rotation + delta;
 
 			object.rotation = ((value % 360) + 360) % 360;
@@ -6088,18 +5488,12 @@ function
 			if (editor.selection.length === 1)
 				continue ;
 
-			const	start = editor.origin_world[i];
-
 			const	middle = editor_to_world(
 				object.parent,
 				base.x + base.width / 2,
 				base.y + base.height / 2
 			);
-
-			const	spun = editor_rotate_point(
-				middle.x, middle.y, frame.center.x, frame.center.y, delta
-			);
-
+			const	spun = editor_rotate_point(middle.x, middle.y, frame.center.x, frame.center.y, delta);
 			const	local = editor_to_local(object.parent, spun.x, spun.y);
 
 			object.x = editor_round(local.x - base.width / 2);
@@ -6120,7 +5514,6 @@ function
 		editor.mode = "move";
 		editor_pin_selection();
 		editor_capture_origin();
-
 		editor.move_base = editor.selection.map(editor_capture);
 		editor.move_alt = event.altKey;
 
@@ -6134,7 +5527,6 @@ function
 				copies.push(editor_clone(object, object.parent, undefined));
 
 			workspace_batch_flush();
-
 			editor.duplicated = copies;
 			editor.clone_sources = editor.selection.slice();
 			editor.selection = copies;
@@ -6160,46 +5552,31 @@ function
 		dx = editor_round(dx);
 		dy = editor_round(dy);
 
-		const	exclude = editor.clone_sources
-			? editor.selection.concat(editor.clone_sources)
-			: editor.selection;
-
-		const	container = editor_container_at(
-			world.x, world.y, exclude
-		);
-
-		/*
-		**	An axis held still by shift is not being moved, so it is left
-		**	exactly as it was rather than being rounded onto the grain.
-		*/
-
+		const	exclude = editor.clone_sources ? editor.selection.concat(editor.clone_sources) : editor.selection;
+		const	container = editor_container_at(world.x, world.y, exclude);
 		const	lock_x = event.shiftKey && dx === 0;
 		const	lock_y = event.shiftKey && dy === 0;
-
-		const	place = function (extra_x, extra_y)
+		const	place = function(extra_x, extra_y)
 		{
 			for (let i = 0; i < editor.selection.length; i++)
 			{
 				const	object = editor.selection[i];
 				const	start = editor.origin_world[i];
 				const	held = editor.origin_geometry[i];
-				const	home = held && editor.origin_parents &&
+				const	home = (
+					held &&
+					editor.origin_parents &&
 					editor.origin_parents[i] &&
-					object.parent === editor.origin_parents[i].parent;
-
+					object.parent === editor.origin_parents[i].parent
+				);
 				const	local = editor_to_local(
 					object.parent,
 					start.x + dx + extra_x,
 					start.y + dy + extra_y
 				);
 
-				object.x = home && lock_x && !extra_x
-					? held.x
-					: editor_round(local.x);
-
-				object.y = home && lock_y && !extra_y
-					? held.y
-					: editor_round(local.y);
+				object.x = home && lock_x && !extra_x ? held.x : editor_round(local.x);
+				object.y = home && lock_y && !extra_y ? held.y : editor_round(local.y);
 			}
 		};
 
@@ -6211,19 +5588,10 @@ function
 		place(0, 0);
 
 		const	box = editor_model_aabb(editor.selection);
-
-		/*
-		**	Asked before the edges. Neighbours already at a regular interval
-		**	are a stronger statement than any single edge that happens to line
-		**	up nearby, so an axis equal spacing claims is left alone by the
-		**	edge pass rather than being argued over.
-		*/
-
 		const	even = editor_gap_snap(
 			box, editor.selection,
 			event.shiftKey && dx === 0, event.shiftKey && dy === 0
 		);
-
 		const	snap = editor_snap_rect(
 			box, editor.selection,
 			!!even.dx || (event.shiftKey && dx === 0),
@@ -6237,13 +5605,6 @@ function
 			place(snap.dx, snap.dy);
 
 		{
-			/*
-			**	Run again over where the shapes have actually come to rest.
-			**	Reading the guides off the pass that worked out the offset
-			**	described the pointer instead, so they drifted on while a
-			**	snapped shape sat still.
-			*/
-
 			const	settled = editor_model_aabb(editor.selection);
 
 			editor_snap_rect(
@@ -6251,19 +5612,6 @@ function
 				!!even.dx || (event.shiftKey && dx === 0),
 				!!even.dy || (event.shiftKey && dy === 0), false
 			);
-
-			/*
-			**	The spacing marks are laid out again over the settled box as
-			**	well. They are drawn down the middle of the shape they belong
-			**	to, and taking that middle from the pass that works out the
-			**	offset put them where the pointer was rather than where the
-			**	shape came to rest, so they slid about while it sat still.
-			**
-			**	Whatever this pass reports is thrown away: the offset has
-			**	already been applied, and asking again is only a way of
-			**	getting the marks drawn in the right place.
-			*/
-
 			editor_gap_snap(
 				settled, editor.selection,
 				event.shiftKey && dx === 0, event.shiftKey && dy === 0
@@ -6289,14 +5637,9 @@ function
 			if (!event.shiftKey && editor_world_angle(object) === 0)
 			{
 				const	edges = {
-					x: editor.handle.indexOf("w") >= 0
-						? "min"
-						: (editor.handle.indexOf("e") >= 0 ? "max" : null),
-					y: editor.handle.indexOf("n") >= 0
-						? "min"
-						: (editor.handle.indexOf("s") >= 0 ? "max" : null)
+					x: editor.handle.indexOf("w") >= 0 ? "min" : (editor.handle.indexOf("e") >= 0 ? "max" : null),
+					y: editor.handle.indexOf("n") >= 0 ? "min" : (editor.handle.indexOf("s") >= 0 ? "max" : null)
 				};
-
 				const	box = editor_model_aabb(editor.selection);
 				const	snap = editor_snap_rect(
 					box, editor.selection,
@@ -6361,7 +5704,6 @@ function
 
 		const	frame = editor.origin_frame;
 		const	handle = editor.handle;
-
 		const	box = {
 			base_left: frame.corners[0].x,
 			base_top: frame.corners[0].y,
@@ -6372,7 +5714,6 @@ function
 			right: frame.corners[2].x,
 			bottom: frame.corners[2].y
 		};
-
 		const	cx = box.base_left + frame.width / 2;
 		const	cy = box.base_top + frame.height / 2;
 
@@ -6417,18 +5758,20 @@ function
 
 		const	sx = frame.width  > 0 ? (box.right - box.left) / frame.width  : 1;
 		const	sy = frame.height > 0 ? (box.bottom - box.top) / frame.height : 1;
-
-		const	anchor_x = event.altKey
+		const	anchor_x = (
+			event.altKey
 			? cx
 			: (handle.indexOf("w") >= 0
 				? box.base_right
-				: (handle.indexOf("e") >= 0 ? box.base_left : cx));
-
-		const	anchor_y = event.altKey
+				: (handle.indexOf("e") >= 0 ? box.base_left : cx))
+		);
+		const	anchor_y = (
+			event.altKey
 			? cy
 			: (handle.indexOf("n") >= 0
 				? box.base_bottom
-				: (handle.indexOf("s") >= 0 ? box.base_top : cy));
+				: (handle.indexOf("s") >= 0 ? box.base_top : cy))
+		);
 
 		for (let i = 0; i < editor.selection.length; i++)
 		{
@@ -6443,11 +5786,9 @@ function
 			const	nx1 = anchor_x + (w1 - anchor_x) * sx;
 			const	ny0 = anchor_y + (h0 - anchor_y) * sy;
 			const	ny1 = anchor_y + (h1 - anchor_y) * sy;
-
 			const	fit_x = editor_scale_span(
 				nx0 - origin.x, nx1 - origin.x, base.x, base.x + base.width
 			);
-
 			const	fit_y = editor_scale_span(
 				ny0 - origin.y, ny1 - origin.y, base.y, base.y + base.height
 			);
@@ -6500,7 +5841,6 @@ function
 			editor.gap_marks = [];
 			editor.mode = "idle";
 			editor.handle = null;
-
 			workspace_bake();
 			editor_notify();
 			return ;
@@ -6509,73 +5849,72 @@ function
 		const	after = objects.map(editor_capture);
 		const	created = editor.duplicated ? editor.duplicated.slice() : null;
 		const	records = [];
+		const	to = objects.map(
+			function(object)
+			{
+				const	list = object.parent ? object.parent.children : workspace.objects;
 
-		const	to = objects.map(function (object)
-		{
-			const	list = object.parent
-				? object.parent.children
-				: workspace.objects;
-
-			return ({parent: object.parent, index: list.indexOf(object)});
-		});
+				return ({parent: object.parent, index: list.indexOf(object)});
+			}
+		);
 
 		if (created)
+		{
 			for (const object of created)
 			{
-				const	list = object.parent
-					? object.parent.children
-					: workspace.objects;
+				const	list = object.parent ? object.parent.children : workspace.objects;
 
-				records.push({
-					object: object, parent: object.parent,
-					index: list.indexOf(object)
-				});
-			}
-
-		editor_history_push({
-			undo: function ()
-			{
-				for (let i = 0; i < objects.length; i++)
-				{
-					if (objects[i].parent !== from[i].parent)
+				records.push(
 					{
-						workspace_object_detach(objects[i]);
-						workspace_object_attach(
-							objects[i], from[i].parent, from[i].index
-						);
+						object: object, parent: object.parent,
+						index: list.indexOf(object)
+					}
+				);
+			}
+		}
+
+		editor_history_push(
+			{
+				undo: function()
+				{
+					for (let i = 0; i < objects.length; i++)
+					{
+						if (objects[i].parent !== from[i].parent)
+						{
+							workspace_object_detach(objects[i]);
+							workspace_object_attach(objects[i], from[i].parent, from[i].index);
+						}
+
+						editor_restore(objects[i], before[i]);
 					}
 
-					editor_restore(objects[i], before[i]);
-				}
-
-				for (const record of records)
-					workspace_object_detach(record.object);
-			},
-			redo: function ()
-			{
-				for (const record of records)
-					workspace_object_attach(
-						record.object, record.parent, record.index
-					);
-
-				for (let i = 0; i < objects.length; i++)
+					for (const record of records)
+						workspace_object_detach(record.object);
+				},
+				redo: function()
 				{
-					if (objects[i].parent !== to[i].parent)
-					{
-						workspace_object_detach(objects[i]);
-						workspace_object_attach(
-							objects[i], to[i].parent, to[i].index
-						);
-					}
+					for (const record of records)
+						workspace_object_attach(record.object, record.parent, record.index);
 
-					editor_restore(objects[i], after[i]);
+					for (let i = 0; i < objects.length; i++)
+					{
+						if (objects[i].parent !== to[i].parent)
+						{
+							workspace_object_detach(objects[i]);
+							workspace_object_attach(objects[i], to[i].parent, to[i].index);
+						}
+
+						editor_restore(objects[i], after[i]);
+					}
 				}
 			}
-		});
+		);
 	}
 
-	const	changed = editor.mode === "move" || editor.mode === "resize" ||
-		editor.mode === "rotate" || editor.mode === "radius";
+	const	changed = (
+		editor.mode === "move" || editor.mode === "resize" ||
+		editor.mode === "rotate" || editor.mode === "radius"
+	);
 
 	editor_hold_cancel();
 	editor.activated = false;
@@ -6599,7 +5938,6 @@ function
 	editor_notify();
 }
 
-
 function
 	editor_double_click(event)
 {
@@ -6622,7 +5960,6 @@ function
 		editor_media_start(hit);
 	}
 }
-
 
 function
 	editor_key_down(event)
@@ -6708,7 +6045,7 @@ function
 			return ;
 		}
 
-		if (typeof import_can === "function" && IMPORT.page)
+		if (typeof(import_can) === "function" && IMPORT.page)
 		{
 			import_cancel();
 			return ;
@@ -6734,7 +6071,6 @@ function
 
 		workspace.camera.x += nudge[0] * step;
 		workspace.camera.y += nudge[1] * step;
-
 		workspace_update();
 		return ;
 	}
@@ -6758,18 +6094,20 @@ function
 
 		const	after = objects.map(editor_capture);
 
-		editor_history_push({
-			undo: function ()
+		editor_history_push(
 			{
-				for (let i = 0; i < objects.length; i++)
-					editor_restore(objects[i], before[i]);
-			},
-			redo: function ()
-			{
-				for (let i = 0; i < objects.length; i++)
-					editor_restore(objects[i], after[i]);
+				undo: function()
+				{
+					for (let i = 0; i < objects.length; i++)
+						editor_restore(objects[i], before[i]);
+				},
+				redo: function()
+				{
+					for (let i = 0; i < objects.length; i++)
+						editor_restore(objects[i], after[i]);
+				}
 			}
-		});
+		);
 
 		editor_commit_selection();
 		workspace_bake_objects(objects);
@@ -6777,7 +6115,6 @@ function
 }
 
 const	MEDIA_USABLE = ["video", "audio", "page", "pdf", "svg"];
-
 const	MEDIA_SIZE = {
 	image: {width: 200, height: 200},
 	video: {width: 320, height: 180},
@@ -6854,7 +6191,7 @@ function
 	{
 		const	probe = new Image();
 
-		probe.onload = function ()
+		probe.onload = function()
 		{
 			object.width = probe.naturalWidth;
 			object.height = probe.naturalHeight;
@@ -6864,21 +6201,24 @@ function
 		};
 
 		probe.src = url;
-
 		return ;
 	}
 
 	if (kind !== "video")
 		return ;
 
-	object.dom.addEventListener("loadedmetadata", function ()
-	{
-		object.width = object.dom.videoWidth;
-		object.height = object.dom.videoHeight;
-		layout_commit(object);
-		workspace_bake();
-		editor_notify();
-	}, {once: true});
+	object.dom.addEventListener(
+		"loadedmetadata",
+		function()
+		{
+			object.width = object.dom.videoWidth;
+			object.height = object.dom.videoHeight;
+			layout_commit(object);
+			workspace_bake();
+			editor_notify();
+		},
+		{once: true}
+	);
 }
 
 function
@@ -6891,15 +6231,17 @@ function
 
 	const	url = URL.createObjectURL(file);
 	const	size = MEDIA_SIZE[kind];
-
-	const	object = editor_create(kind, {
-		x: Math.round(local.x + offset),
-		y: Math.round(local.y + offset),
-		width: size.width, height: size.height, src: url
-	}, parent);
+	const	object = editor_create(
+		kind,
+		{
+			x: Math.round(local.x + offset),
+			y: Math.round(local.y + offset),
+			width: size.width, height: size.height, src: url
+		},
+		parent
+	);
 
 	editor_media_fit(object, kind, url);
-
 	return (object);
 }
 
@@ -6907,7 +6249,6 @@ function
 	editor_place_page(url, parent, local, live)
 {
 	const	size = MEDIA_SIZE.page;
-
 	const	props = {
 		x: Math.round(local.x),
 		y: Math.round(local.y),
@@ -6923,12 +6264,11 @@ function
 
 	const	object = editor_create("page", props, parent);
 
-	if (!live && typeof import_load_url === "function")
-		import_load_url(object, url).catch(function () {});
+	if (!live && typeof(import_load_url) === "function")
+		import_load_url(object, url).catch(function() {});
 
 	workspace_bake();
 	editor_select([object], false);
-
 	return (object);
 }
 
@@ -6944,13 +6284,8 @@ function
 
 	const	world = workspace_screen_to_world(event.clientX, event.clientY);
 	const	hit = editor_hit(world.x, world.y);
-
-	const	parent = hit && hit.children &&
-		!(hit.type === "page" && (hit.src || hit.live))
-		? hit : editor.scope;
-
+	const	parent = hit && hit.children && !(hit.type === "page" && (hit.src || hit.live)) ? hit : editor.scope;
 	const	local = editor_to_local(parent, world.x, world.y);
-
 	const	files = data.files;
 
 	if (files && files.length)
@@ -6958,15 +6293,20 @@ function
 		let	offset = 0;
 
 		for (const file of files)
+		{
 			if (editor_place_file(file, parent, local, offset))
 				offset += 20;
+		}
 
 		if (offset)
 			return ;
 	}
 
-	const	url = editor_url_of(data.getData("text/uri-list")) ||
-		editor_url_of(data.getData("text/plain"));
+	const	url = (
+		editor_url_of(
+			data.getData("text/uri-list")) || editor_url_of(data.getData("text/plain")
+		)
+	);
 
 	if (url)
 		editor_place_page(url, parent, local, !event.shiftKey);
@@ -6977,8 +6317,9 @@ workspace.viewport.addEventListener("pointermove", editor_pointer_move);
 workspace.viewport.addEventListener("pointerup", editor_pointer_up);
 workspace.viewport.addEventListener("pointercancel", editor_pointer_up);
 workspace.viewport.addEventListener("dblclick", editor_double_click);
-workspace.viewport.addEventListener("dragover", function (e) { e.preventDefault(); });
+workspace.viewport.addEventListener("dragover", function(e){e.preventDefault();});
 workspace.viewport.addEventListener("drop", editor_drop);
+
 function
 	editor_alt_track(event)
 {
@@ -6990,13 +6331,12 @@ function
 			return ;
 
 		editor.ctrl = down;
-
 		editor_media_shield(down);
 
 		if (editor.mode === "idle")
 			editor.hover = null;
 
-		if (!down && typeof import_probe === "function")
+		if (!down && typeof(import_probe) === "function")
 			IMPORT.rect = null;
 
 		editor_replay_pointer();
@@ -7010,7 +6350,6 @@ function
 			return ;
 
 		editor.shift = down;
-
 		editor_replay_pointer();
 		return ;
 	}
@@ -7042,19 +6381,21 @@ function
 	editor_notify();
 }
 
-
 window.addEventListener("keydown", editor_key_down);
 window.addEventListener("keydown", editor_alt_track);
 window.addEventListener("keyup", editor_alt_track);
-window.addEventListener("blur", function ()
-{
-	editor_move_toggle_alt(false);
+window.addEventListener(
+	"blur",
+	function()
+	{
+		editor_move_toggle_alt(false);
 
-	editor.alt = false;
-	editor.ctrl = false;
-	editor.shift = false;
-	editor_notify();
-});
+		editor.alt = false;
+		editor.ctrl = false;
+		editor.shift = false;
+		editor_notify();
+	}
+);
 
 workspace_fit();
 
@@ -7063,10 +6404,12 @@ function
 {
 	const	rect = workspace.viewport.getBoundingClientRect();
 
-	return (workspace_screen_to_world(
-		rect.left + rect.width / 2,
-		rect.top + rect.height / 2
-	));
+	return (
+		workspace_screen_to_world(
+			rect.left + rect.width / 2,
+			rect.top + rect.height / 2
+		)
+	);
 }
 
 function
@@ -7078,8 +6421,7 @@ function
 	if (width > 0 && height > 0)
 		return ({width: width, height: height});
 
-	const	view_box = source.getAttribute("viewBox") ||
-		source.getAttribute("viewbox");
+	const	view_box = source.getAttribute("viewBox") || source.getAttribute("viewbox");
 
 	if (view_box)
 	{
@@ -7105,8 +6447,7 @@ function
 
 		source = parsed.documentElement;
 
-		if (!source || source.nodeName !== "svg" ||
-			source.getElementsByTagName("parsererror").length)
+		if (!source || source.nodeName !== "svg" || source.getElementsByTagName("parsererror").length)
 			return (null);
 	}
 	catch (error)
@@ -7115,11 +6456,7 @@ function
 	}
 
 	const	natural = editor_svg_natural_size(source);
-
-	const	object = editor_place_centred(
-		"svg", {}, natural.width, natural.height
-	);
-
+	const	object = editor_place_centred("svg", {}, natural.width, natural.height);
 	const	node = object.dom;
 
 	for (const attr of Array.prototype.slice.call(source.attributes))
@@ -7131,9 +6468,7 @@ function
 	}
 
 	if (!node.getAttribute("viewBox"))
-		node.setAttribute(
-			"viewBox", "0 0 " + natural.width + " " + natural.height
-		);
+		node.setAttribute("viewBox", "0 0 " + natural.width + " " + natural.height);
 
 	while (source.firstChild)
 		node.appendChild(source.firstChild);
@@ -7141,13 +6476,10 @@ function
 	node.setAttribute("width", "100%");
 	node.setAttribute("height", "100%");
 	node.setAttribute("preserveAspectRatio", "none");
-
 	workspace_bake();
 	editor_select([object], false);
-
 	return (object);
 }
-
 
 function
 	editor_place_centred(type, props, width, height)
@@ -7160,10 +6492,8 @@ function
 	props.y = Math.round(local.y - height / 2);
 	props.width = width;
 	props.height = height;
-
 	return (editor_create(type, props, parent));
 }
-
 
 function
 	editor_paste(event)
@@ -7193,14 +6523,10 @@ function
 
 		const	url = URL.createObjectURL(file);
 		const	size = MEDIA_SIZE[kind];
-
-		const	object = editor_place_centred(
-			kind, {src: url}, size.width, size.height
-		);
+		const	object = editor_place_centred(kind, {src: url}, size.width, size.height);
 
 		editor_media_fit(object, kind, url);
 		editor_select([object], false);
-
 		return ;
 	}
 
@@ -7210,9 +6536,7 @@ function
 	if (svg)
 	{
 		event.preventDefault();
-
 		editor_place_svg(svg);
-
 		return ;
 	}
 
@@ -7225,10 +6549,7 @@ function
 		const	world = editor_view_center();
 		const	parent = editor.scope;
 
-		editor_place_page(
-			link, parent, editor_to_local(parent, world.x, world.y), true
-		);
-
+		editor_place_page(link, parent, editor_to_local(parent, world.x, world.y), true);
 		return ;
 	}
 
@@ -7241,12 +6562,11 @@ function
 
 		const	page = editor_place_centred("page", {}, 800, 600);
 
-		if (typeof import_set_html === "function")
+		if (typeof(import_set_html) === "function")
 			import_set_html(page, html, null);
 
 		workspace_bake();
 		editor_select([page], false);
-
 		return ;
 	}
 
@@ -7258,10 +6578,7 @@ function
 	const	lines = text.split("\n");
 	const	width = Math.max(80, Math.min(600, 8 * text.length));
 	const	height = Math.max(24, lines.length * 22);
-
-	const	object = editor_place_centred(
-		"text", {text: text, font_size: 16}, width, height
-	);
+	const	object = editor_place_centred("text", {text: text, font_size: 16}, width, height);
 
 	editor_text_fit(object);
 	editor_select([object], false);
@@ -7271,15 +6588,15 @@ function
 	editor_scroll_at(client_x, client_y, dx, dy)
 {
 	const	world = workspace_screen_to_world(client_x, client_y);
-
 	const	awake = editor_pages_awake();
-
-	let	page = null;
+	let		page = null;
 
 	for (const candidate of awake)
+	{
 		if (editor_inside(candidate, world.x, world.y) &&
 			(!page || candidate.parent === page))
 			page = candidate;
+	}
 
 	if (page)
 	{
@@ -7300,7 +6617,6 @@ function
 		{
 			view.scrollBy(dx, dy);
 			editor_notify();
-
 			return (true);
 		}
 	}
@@ -7310,8 +6626,7 @@ function
 	while (object)
 	{
 		const	node = object.dom;
-		const	active = object === editor.scope ||
-			editor.selection.indexOf(object) >= 0;
+		const	active = object === editor.scope || editor.selection.indexOf(object) >= 0;
 
 		if (active && node && node.scrollHeight > node.clientHeight + 1)
 		{
@@ -7334,27 +6649,30 @@ function
 {
 	const	origin = editor_to_world(object, 0, 0);
 
-	return (wx >= origin.x && wx <= origin.x + object.width &&
-		wy >= origin.y && wy <= origin.y + object.height);
+	return (
+		wx >= origin.x && wx <= origin.x + object.width &&
+		wy >= origin.y && wy <= origin.y + object.height
+	);
 }
 
 function
 	editor_activate(world)
 {
 	const	awake = editor_pages_awake();
-
-	let	page = null;
+	let		page = null;
 
 	for (const candidate of awake)
+	{
 		if (editor_inside(candidate, world.x, world.y))
 			page = candidate;
+	}
 
 	if (!page)
 		return (false);
 
 	let	node = null;
 
-	if (typeof import_probe === "function")
+	if (typeof(import_probe) === "function")
 	{
 		const	found = import_probe(page, world.x, world.y);
 
@@ -7378,10 +6696,14 @@ function
 	if (!view)
 		return (false);
 
-	node.dispatchEvent(new view.MouseEvent("click", {
-		bubbles: true, cancelable: true, view: view
-	}));
-
+	node.dispatchEvent(
+		new view.MouseEvent(
+			"click",
+			{
+				bubbles: true, cancelable: true, view: view
+			}
+		)
+	);
 	return (true);
 }
 
