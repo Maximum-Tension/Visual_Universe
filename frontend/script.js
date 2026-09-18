@@ -15,10 +15,13 @@ const	SETTINGS = {
 	fit_zoom_max: 1,
 	simplify_while_interacting: true,
 	cull_offscreen: true,
-	cull_margin: 256,
+	cull_margin: 1400,
 	cull_bake_budget: 24,
-	cull_bake_budget_live: 8,
+	cull_bake_budget_live: 16,
 	cull_grace: 3,
+	cull_show_budget: 64,
+	cull_tick: 16,
+	cull_live_ms: 120,
 	radius_inset: 14,
 	radius_size: 4,
 	space_unit: 2.2,
@@ -79,6 +82,15 @@ const	workspace = {
 	painting: false,
 	interacting: false,
 	interact_timer: null,
+	cull_timer: null,
+	raster_live: false,
+	cull_queue: [],
+	work_queue: [],
+	cull_zoom: 0,
+	cull_x: 0,
+	cull_y: 0,
+	show_budget: 0,
+	bake_budget: 0,
 	space: false,
 	space_held: false,
 	next_id: 1,
@@ -142,6 +154,8 @@ function
 
 	if (!(scale > 0))
 		return (workspace_snap(value));
+
+	workspace.snap_used = true;
 
 	return (Math.round(value * scale) / scale);
 }
@@ -649,24 +663,57 @@ function
 	if (!level)
 		return ([]);
 
-	const	ids = spatial_cells_for_size(min_x, min_y, max_x, max_y, level.cell_size);
+	const	size = level.cell_size;
+	const	cx0 = Math.floor(min_x / size);
+	const	cy0 = Math.floor(min_y / size);
+	const	cx1 = Math.floor(max_x / size);
+	const	cy1 = Math.floor(max_y / size);
+	const	span = (cx1 - cx0 + 1) * (cy1 - cy0 + 1);
 	const	seen = new Set();
 	const	out = [];
 
-	for (const id of ids)
+	const	take = function(object)
 	{
-		const	bucket = level.cells.get(id);
+		if (seen.has(object))
+			return ;
 
-		if (!bucket)
-			continue ;
+		seen.add(object);
 
-		for (const object of bucket)
+		const	box = object.spatial_box;
+
+		if (
+			box && (
+				box.max_x < min_x || box.min_x > max_x ||
+				box.max_y < min_y || box.min_y > max_y
+			)
+		)
+			return ;
+
+		out.push(object);
+	};
+
+	if (!(span >= 0) || span > level.cells.size)
+	{
+		for (const bucket of level.cells.values())
 		{
-			if (seen.has(object))
+			for (const object of bucket)
+				take(object);
+		}
+
+		return (out);
+	}
+
+	for (let cy = cy0; cy <= cy1; cy++)
+	{
+		for (let cx = cx0; cx <= cx1; cx++)
+		{
+			const	bucket = level.cells.get(spatial_cell_id(cx, cy));
+
+			if (!bucket)
 				continue ;
 
-			seen.add(object);
-			out.push(object);
+			for (const object of bucket)
+				take(object);
 		}
 	}
 
@@ -1022,6 +1069,22 @@ function
 
 function
 	workspace_bake_one(
+		object, index, zoom, world_x, world_y, base_x, base_y, base_scale
+	)
+{
+	workspace.snap_used = false;
+
+	const	placed = workspace_bake_node(
+		object, index, zoom, world_x, world_y, base_x, base_y, base_scale
+	);
+
+	object.bake_exact = !workspace.snap_used;
+
+	return (placed);
+}
+
+function
+	workspace_bake_node(
 		object, index, zoom, world_x, world_y, base_x, base_y, base_scale
 	)
 {
@@ -1633,8 +1696,27 @@ function
 }
 
 function
+	workspace_raster_live(active)
+{
+	if (workspace.raster_live === active)
+		return ;
+
+	workspace.raster_live = active;
+	workspace.content.style.willChange = active ? "auto" : "";
+
+	if (!active)
+	{
+		workspace.raster_zoom = workspace.camera.zoom;
+		workspace.raster_peak = workspace.camera.zoom;
+	}
+}
+
+function
 	workspace_raster_refresh()
 {
+	if (workspace.raster_live)
+		return ;
+
 	const	zoom = workspace.camera.zoom;
 	const	last = workspace.raster_zoom || 1;
 
@@ -1787,7 +1869,12 @@ function
 	const	rect = workspace.viewport.getBoundingClientRect();
 	const	a = workspace_screen_to_world(rect.left, rect.top);
 	const	b = workspace_screen_to_world(rect.left + rect.width, rect.top + rect.height);
-	const	pad = (margin || 0) / workspace.camera.zoom;
+	const	view_w = Math.abs(b.x - a.x);
+	const	view_h = Math.abs(b.y - a.y);
+	const	pad = Math.min(
+		(margin || 0) / workspace.camera.zoom,
+		Math.max(view_w, view_h) * 0.25
+	);
 
 	return (
 		{
@@ -1887,6 +1974,9 @@ function
 			? aim.zoom
 			: workspace.camera.zoom * Math.exp(gap * SETTINGS.zoom_glide);
 
+		workspace_raster_live(
+			workspace.camera.zoom > 1 || (workspace.raster_zoom || 1) > 1
+		);
 		workspace_zoom_set(next);
 		workspace.camera.x = aim.world.x - aim.x / workspace.camera.zoom;
 		workspace.camera.y = aim.world.y - aim.y / workspace.camera.zoom;
@@ -1897,6 +1987,7 @@ function
 		{
 			workspace.zoom_glide = 0;
 			workspace.zoom_goal = null;
+			workspace_raster_live(false);
 			workspace_bake_schedule();
 			return ;
 		}
@@ -1913,7 +2004,6 @@ function
 	const	rect = workspace.viewport.getBoundingClientRect();
 	const	mouse_x = client_x - rect.left;
 	const	mouse_y = client_y - rect.top;
-
 	const	world = workspace_screen_to_world(client_x, client_y);
 
 	workspace_zoom_set(workspace.camera.zoom * factor);
@@ -2144,6 +2234,16 @@ function
 }
 
 function
+	workspace_stage(object)
+{
+	if (object.staged)
+		return ;
+
+	object.staged = true;
+	workspace.work_queue.push(object);
+}
+
+function
 	workspace_bake_view()
 {
 	const	stamp = (workspace.bake_stamp || 0) + 1;
@@ -2154,18 +2254,178 @@ function
 	workspace.snap_zoom = workspace.camera.zoom;
 
 	const	found = workspace_available_objects(SETTINGS.cull_margin);
-	const	seen = new Set(found);
 
 	for (const object of found)
 	{
-		if (object.parent && seen.has(object.parent))
-			continue ;
-
-		workspace_bake_subtree(object);
-		workspace_bake_stamp(object, stamp);
+		if (object.bake_exact)
+			workspace_bake_stamp(object, stamp);
+		else
+			workspace_stage(object);
 	}
 
+	workspace_cull_pump();
 	workspace_update();
+}
+
+function
+	workspace_cull_auto(object, node)
+{
+	if (object.cv_marked)
+		return ;
+
+	object.cv_marked = true;
+	node.classList.add("cv_auto");
+
+	if (object.watcher)
+		object.watcher.takeRecords();
+}
+
+function
+	workspace_cull_show(object)
+{
+	const	node = object.dom;
+
+	object.queued = false;
+
+	if (!node || !object.culled)
+		return ;
+
+	object.culled = false;
+	node.classList.remove("off_view");
+
+	if (object.watcher)
+		object.watcher.takeRecords();
+}
+
+function
+	workspace_cull_hide(object)
+{
+	const	node = object.dom;
+
+	object.queued = false;
+
+	if (!node || object.culled)
+		return ;
+
+	object.culled = true;
+	node.classList.add("off_view");
+
+	if (object.watcher)
+		object.watcher.takeRecords();
+}
+
+function
+	workspace_cull_queue(object)
+{
+	if (object.queued)
+		return ;
+
+	object.queued = true;
+	workspace.cull_queue.push(object);
+}
+
+function
+	workspace_cull_moved()
+{
+	return (
+		workspace.cull_zoom !== workspace.camera.zoom ||
+		workspace.cull_x !== workspace.camera.x ||
+		workspace.cull_y !== workspace.camera.y
+	);
+}
+
+function
+	workspace_cull_drain()
+{
+	if (workspace.painting)
+		return ;
+
+	const	live = (
+		workspace.zoom_glide || workspace.pan_glide || workspace.is_panning
+	);
+	const	now = Date.now();
+
+	if (workspace_cull_moved() && (!live || now - (workspace.cull_at || 0) >= SETTINGS.cull_live_ms))
+	{
+		workspace.cull_at = now;
+
+		const	found = workspace_available_objects(SETTINGS.cull_margin);
+
+		if (typeof(available_objects) !== "undefined")
+		{
+			available_objects.length = 0;
+
+			for (const object of found)
+				available_objects.push(object);
+
+			on_available_objects_changed();
+		}
+
+		workspace_cull(found);
+	}
+
+	const	queue = workspace.cull_queue;
+	const	work = workspace.work_queue;
+
+	let	budget = SETTINGS.cull_show_budget;
+
+	while (queue.length && budget > 0)
+	{
+		const	object = queue.shift();
+
+		object.queued = false;
+
+		if (!object.dom || !object.dom.isConnected)
+			continue ;
+
+		if (object.view_miss > SETTINGS.cull_grace)
+			continue ;
+
+		budget--;
+		workspace_cull_show(object);
+
+		if (!object.bake_exact && object.bake_stamp !== workspace.bake_stamp)
+			workspace_stage(object);
+	}
+
+	let	bakes = workspace.interacting ? SETTINGS.cull_bake_budget_live : SETTINGS.cull_bake_budget;
+
+	while (work.length && bakes > 0)
+	{
+		const	object = work.shift();
+
+		object.staged = false;
+
+		if (!object.dom || !object.dom.isConnected || object.culled)
+			continue ;
+
+		if (object.bake_stamp === workspace.bake_stamp || object.bake_exact)
+			continue ;
+
+		bakes--;
+		workspace_bake_subtree(object);
+		workspace_bake_stamp(object, workspace.bake_stamp);
+	}
+
+	if (!queue.length && !work.length && !workspace_cull_moved())
+		workspace_cull_stop();
+}
+
+function
+	workspace_cull_pump()
+{
+	if (workspace.cull_timer === null)
+		workspace.cull_timer = setInterval(workspace_cull_drain, SETTINGS.cull_tick);
+}
+
+function
+	workspace_cull_stop()
+{
+	if (workspace.cull_timer === null)
+		return ;
+
+	clearInterval(workspace.cull_timer);
+	workspace.cull_timer = null;
 }
 
 function
@@ -2180,6 +2440,9 @@ function
 
 		const	keep = object.flow || object.type === "page" || node.classList.contains("is_editing");
 
+		if (!keep)
+			workspace_cull_auto(object, node);
+
 		if (object.view_mark === stamp)
 			object.view_miss = 0;
 		else
@@ -2187,27 +2450,31 @@ function
 
 		const	off = !keep && object.view_miss > SETTINGS.cull_grace;
 
-		if (off !== !!object.culled)
+		if (off)
 		{
-			object.culled = off;
-
-			if (off)
-				node.classList.add("off_view");
+			workspace_cull_hide(object);
+		}
+		else if (object.culled)
+		{
+			if (workspace.show_budget > 0)
+			{
+				workspace.show_budget--;
+				workspace_cull_show(object);
+			}
 			else
-				node.classList.remove("off_view");
-
-			if (object.watcher)
-				object.watcher.takeRecords();
+				workspace_cull_queue(object);
 		}
 
-		if (
-			!off && object.bake_stamp !== workspace.bake_stamp &&
-			workspace.bake_budget > 0
-		)
+		if (!off && !object.culled && !object.bake_exact && object.bake_stamp !== workspace.bake_stamp)
 		{
-			workspace.bake_budget--;
-			workspace_bake_subtree(object);
-			workspace_bake_stamp(object, workspace.bake_stamp);
+			if (workspace.bake_budget > 0)
+			{
+				workspace.bake_budget--;
+				workspace_bake_subtree(object);
+				workspace_bake_stamp(object, workspace.bake_stamp);
+			}
+			else
+				workspace_stage(object);
 		}
 
 		if (object.children.length)
@@ -2225,11 +2492,16 @@ function
 
 	workspace.view_stamp = stamp;
 	workspace.bake_budget = workspace.interacting ? SETTINGS.cull_bake_budget_live : SETTINGS.cull_bake_budget;
+	workspace.show_budget = SETTINGS.cull_show_budget;
+	workspace.cull_zoom = workspace.camera.zoom;
+	workspace.cull_x = workspace.camera.x;
+	workspace.cull_y = workspace.camera.y;
 
 	for (const object of found)
 		object.view_mark = stamp;
 
 	workspace_cull_list(workspace.objects, stamp);
+	workspace_cull_pump();
 }
 
 function
@@ -2261,19 +2533,7 @@ function
 	workspace.content.style.transform = "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
 	workspace_pixels_update(zoom, tx, ty);
 
-	const	found = workspace_available_objects(SETTINGS.cull_margin);
-
-	if (typeof(available_objects) !== "undefined")
-	{
-		available_objects.length = 0;
-
-		for (const object of found)
-			available_objects.push(object);
-
-		on_available_objects_changed();
-	}
-
-	workspace_cull(found);
+	workspace_cull_pump();
 
 	if (typeof(editor_notify) === "function")
 		editor_notify();

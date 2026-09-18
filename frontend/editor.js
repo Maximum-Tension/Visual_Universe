@@ -44,6 +44,7 @@ const	editor = {
 	last_client_x: 0,
 	last_client_y: 0,
 	marquee: null,
+	rect_cache: null,
 	guides: [],
 	editing_text: null,
 	history: [],
@@ -660,6 +661,52 @@ function
 	editor_scope_list()
 {
 	return (editor.scope ? editor.scope.children : workspace.objects);
+}
+
+function
+	editor_region_list(region)
+{
+	const	list = editor_scope_list();
+
+	if (!region || !list.length || typeof(spatial_query) !== "function")
+		return (list);
+
+	const	found = spatial_query(
+		list[0].parent, region.min_x, region.min_y, region.max_x, region.max_y
+	);
+	const	set = new Set(found);
+
+	return (
+		list.filter(
+			function(object)
+			{
+				return (set.has(object) || !object.spatial_cells);
+			}
+		)
+	);
+}
+
+function
+	editor_view_list()
+{
+	return (editor_region_list(workspace_visible_bounds(0)));
+}
+
+function
+	editor_rect_cached(object)
+{
+	if (!editor.rect_cache)
+		return (editor_rect(object));
+
+	let	rect = editor.rect_cache.get(object);
+
+	if (!rect)
+	{
+		rect = editor_rect(object);
+		editor.rect_cache.set(object, rect);
+	}
+
+	return (rect);
 }
 
 function
@@ -1289,28 +1336,33 @@ function
 		return (items.filter(function(object){return (set.has(object));}));
 	};
 
-	const	collect = function(items, mask)
+	const	collect = function(items, mask, live)
 	{
 		for (const object of nearby(items))
 		{
 			if (skip.indexOf(object) >= 0)
 				continue ;
 
-			list.push({rect: editor_rect(object), mask: mask});
+			list.push(
+				{
+					rect: live ? editor_rect(object) : editor_rect_cached(object),
+					mask: mask
+				}
+			);
 
 			if (object.type !== "page" && object.children.length)
-				collect(object.children, mask);
+				collect(object.children, mask, live);
 		}
 	};
 
-	collect(root, null);
+	collect(root, null, false);
 
 	if (include_children)
 	{
 		for (const object of moving)
 		{
 			for (const child of object.children)
-				collect([child], editor_snap_child_mask(child, edges));
+				collect([child], editor_snap_child_mask(child, edges), true);
 		}
 	}
 
@@ -1579,7 +1631,14 @@ function
 		)
 			continue ;
 
-		out.push({from: other[axis], to: other[axis] + other[size]});
+		out.push(
+			{
+				from: other[axis],
+				to: other[axis] + other[size],
+				near: other[near],
+				near_end: other[near] + other[across]
+			}
+		);
 	}
 
 	out.sort(function(a, b){return (a.from - b.from);});
@@ -1587,20 +1646,36 @@ function
 }
 
 function
+	editor_gap_mid(a, b)
+{
+	if (!a || !b)
+		return (null);
+
+	const	min = Math.max(a.near, b.near);
+	const	max = Math.min(a.near_end, b.near_end);
+
+	return ((min + max) / 2);
+}
+
+function
 	editor_gap_axis(rect, moving, axis)
 {
 	const	size = axis === "x" ? "width" : "height";
+	const	near = axis === "x" ? "y" : "x";
+	const	across = axis === "x" ? "height" : "width";
 	const	run = editor_gap_run(rect, moving, axis);
 
 	if (run.length < 2)
 		return (null);
 
+	const	self = {near: rect[near], near_end: rect[near] + rect[across]};
 	const	threshold = SETTINGS.snap_distance / workspace.camera.zoom;
 	const	start = rect[axis];
 	const	end = start + rect[size];
 	let		best = null;
-	const	offer = function(place, spans)
+	const	offer = function(raw, make)
 	{
+		const	place = Math.round(raw);
 		const	shift = place - start;
 
 		if (Math.abs(shift) > threshold)
@@ -1609,7 +1684,7 @@ function
 		if (best && Math.abs(best.shift) <= Math.abs(shift))
 			return ;
 
-		best = {shift: shift, spans: spans};
+		best = {shift: shift, spans: make(place)};
 	};
 
 	for (let i = 1; i < run.length; i++)
@@ -1623,17 +1698,27 @@ function
 
 		offer(
 			right.to + gap,
-			[
-				{from: left.to, to: right.from},
-				{from: right.to, to: right.to + gap}
-			]
+			function(place)
+			{
+				return (
+					[
+						{from: left.to, to: right.from, a: left, b: right},
+						{from: right.to, to: place, a: right, b: self}
+					]
+				);
+			}
 		);
 		offer(
 			left.from - gap - rect[size],
-			[
-				{from: left.from - gap, to: left.from},
-				{from: left.to, to: right.from}
-			]
+			function(place)
+			{
+				return (
+					[
+						{from: place + rect[size], to: left.from, a: self, b: left},
+						{from: left.to, to: right.from, a: left, b: right}
+					]
+				);
+			}
 		);
 	}
 
@@ -1653,11 +1738,46 @@ function
 
 		offer(
 			left.to + each,
-			[
-				{from: left.to, to: left.to + each},
-				{from: left.to + each + rect[size], to: right.from}
-			]
+			function(place)
+			{
+				return (
+					[
+						{from: left.to, to: place, a: left, b: self},
+						{from: place + rect[size], to: right.from, a: self, b: right}
+					]
+				);
+			}
 		);
+	}
+
+	if (!best)
+		return (null);
+
+	const	gap = best.spans[0].to - best.spans[0].from;
+	const	has = function(from, to)
+	{
+		for (const span of best.spans)
+		{
+			if (Math.abs(span.from - from) < 0.5 && Math.abs(span.to - to) < 0.5)
+				return (true);
+		}
+
+		return (false);
+	};
+
+	for (let i = 1; i < run.length; i++)
+	{
+		const	left = run[i - 1];
+		const	right = run[i];
+		const	span = right.from - left.to;
+
+		if (span <= 0.5 || Math.abs(span - gap) > 0.5)
+			continue ;
+
+		if (has(left.to, right.from))
+			continue ;
+
+		best.spans.push({from: left.to, to: right.from, a: left, b: right});
 	}
 
 	return (best);
@@ -1683,10 +1803,13 @@ function
 		if (!found[axis])
 			continue ;
 
-		const	mid = axis === "x" ? rect.y + rect.height / 2 : rect.x + rect.width / 2;
+		const	fallback = axis === "x" ? rect.y + rect.height / 2 : rect.x + rect.width / 2;
 
 		for (const span of found[axis].spans)
 		{
+			const	found_mid = editor_gap_mid(span.a, span.b);
+			const	mid = found_mid === null ? fallback : found_mid;
+
 			marks.push(
 				axis === "x" ?
 				{x1: span.from, y1: mid, x2: span.to, y2: mid} :
@@ -2045,7 +2168,7 @@ function
 	editor_select_all()
 {
 	editor_select(
-		editor_scope_list().filter(
+		editor_view_list().filter(
 			function(object)
 			{
 				return (!object.locked);
@@ -4921,6 +5044,7 @@ function
 	editor.clone_sources = null;
 	editor.move_base = null;
 	editor.marquee = null;
+	editor.rect_cache = null;
 	editor.drop_target = null;
 	editor.guides = [];
 	editor.mode = "idle";
@@ -4988,6 +5112,8 @@ function
 {
 	if (event.button !== 0 || workspace.is_panning || workspace.space)
 		return ;
+
+	editor.rect_cache = new Map();
 
 	if (editor.editing_text)
 	{
@@ -5164,6 +5290,7 @@ function
 			editor.selection = [];
 
 		editor.marquee = {x: editor.start_world.x, y: editor.start_world.y, width: 0, height: 0};
+		editor.rect_cache = new Map();
 		editor_sync_focus();
 		editor_notify();
 		return ;
@@ -5418,13 +5545,19 @@ function
 		};
 
 		const	found = [];
+		const	region = {
+			min_x: editor.marquee.x,
+			min_y: editor.marquee.y,
+			max_x: editor.marquee.x + editor.marquee.width,
+			max_y: editor.marquee.y + editor.marquee.height
+		};
 
-		for (const object of editor_scope_list())
+		for (const object of editor_region_list(region))
 		{
 			if (object.locked)
 				continue ;
 
-			const	rect = editor_rect(object);
+			const	rect = editor_rect_cached(object);
 
 			if (
 				rect.x < editor.marquee.x + editor.marquee.width &&
@@ -5836,6 +5969,7 @@ function
 			editor.clone_sources = null;
 			editor.move_base = null;
 			editor.marquee = null;
+			editor.rect_cache = null;
 			editor.drop_target = null;
 			editor.guides = [];
 			editor.gap_marks = [];
@@ -5922,6 +6056,7 @@ function
 	editor.clone_sources = null;
 	editor.move_base = null;
 	editor.marquee = null;
+	editor.rect_cache = null;
 	editor.drop_target = null;
 	editor.guides = [];
 	editor.mode = "idle";
