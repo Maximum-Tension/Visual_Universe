@@ -466,8 +466,12 @@ function
 	return (out);
 }
 
+const	GEOMETRY = {
+	model: true
+};
+
 function
-	editor_corners(object)
+	editor_corners_dom(object)
 {
 	const	box = el_local(object.dom || object);
 
@@ -482,6 +486,41 @@ function
 			]
 		)
 	);
+}
+
+function
+	editor_corners_model(object)
+{
+	const	cx = object.x + object.width / 2;
+	const	cy = object.y + object.height / 2;
+	const	points = [
+		{x: object.x, y: object.y},
+		{x: object.x + object.width, y: object.y},
+		{x: object.x + object.width, y: object.y + object.height},
+		{x: object.x, y: object.y + object.height}
+	];
+
+	return (
+		points.map(
+			function(point)
+			{
+				const	spun = editor_rotate_point(
+					point.x, point.y, cx, cy, object.rotation || 0
+				);
+
+				return (editor_to_world(object.parent, spun.x, spun.y));
+			}
+		)
+	);
+}
+
+function
+	editor_corners(object)
+{
+	if (!object || !object.dom || object.flow || !GEOMETRY.model)
+		return (editor_corners_dom(object));
+
+	return (editor_corners_model(object));
 }
 
 function
@@ -1618,11 +1657,22 @@ function
 function
 	editor_gap_run(rect, moving, axis)
 {
-	const	region = workspace_visible_bounds(SETTINGS.snap_view_margin);
-	const	entries = editor_snap_candidates(moving, false, null, region);
 	const	near = axis === "x" ? "y" : "x";
 	const	size = axis === "x" ? "width" : "height";
 	const	across = axis === "x" ? "height" : "width";
+	const	view = workspace_visible_bounds(SETTINGS.snap_view_margin);
+	const	region = (
+		axis === "x"
+		? {
+			min_x: view.min_x, max_x: view.max_x,
+			min_y: rect.y, max_y: rect.y + rect.height
+		}
+		: {
+			min_x: rect.x, max_x: rect.x + rect.width,
+			min_y: view.min_y, max_y: view.max_y
+		}
+	);
+	const	entries = editor_snap_candidates(moving, false, null, region);
 	const	out = [];
 
 	for (const entry of entries)
