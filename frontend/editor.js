@@ -6383,6 +6383,7 @@ function
 }
 
 const	MEDIA_USABLE = ["video", "audio", "page", "pdf", "svg"];
+const	PASTE_LEAF = ["page", "text", "image", "svg", "video", "audio", "pdf"];
 const	MEDIA_SIZE = {
 	image: {width: 200, height: 200},
 	video: {width: 320, height: 180},
@@ -6651,6 +6652,7 @@ function
 
 window.addEventListener("keydown", editor_key_down);
 window.addEventListener("keydown", editor_alt_track);
+window.addEventListener("keydown", editor_paste_keys, true);
 window.addEventListener("keyup", editor_alt_track);
 window.addEventListener(
 	"blur",
@@ -6750,17 +6752,200 @@ function
 }
 
 function
-	editor_place_centred(type, props, width, height)
+	editor_place_centred(type, props, width, height, inside)
 {
 	const	world = editor_view_center();
-	const	parent = editor.scope;
+	const	parent = inside || editor.scope;
 	const	local = editor_to_local(parent, world.x, world.y);
 
 	props.x = Math.round(local.x - width / 2);
 	props.y = Math.round(local.y - height / 2);
+
+	if (inside)
+	{
+		props.x = Math.max(0, Math.min(props.x, Math.round(inside.width - width)));
+		props.y = Math.max(0, Math.min(props.y, Math.round(inside.height - height)));
+	}
+
 	props.width = width;
 	props.height = height;
 	return (editor_create(type, props, parent));
+}
+
+function
+	editor_paste_parent()
+{
+	if (editor.selection.length !== 1)
+		return (null);
+
+	const	object = editor.selection[0];
+
+	if (object.locked || PASTE_LEAF.indexOf(object.type) >= 0)
+		return (null);
+
+	return (object);
+}
+
+function
+	editor_replace_src(object, url)
+{
+	const	before = object.src;
+	const	swap = function(value)
+	{
+		object.src = value;
+
+		if (object.dom)
+			object.dom.src = value;
+	};
+
+	swap(url);
+	editor_history_push(
+		{
+			undo: function(){swap(before);},
+			redo: function(){swap(url);}
+		}
+	);
+	workspace_bake_objects([object]);
+	editor_notify();
+}
+
+function
+	editor_replace_text(object, text)
+{
+	const	before = object.text;
+	const	swap = function(value)
+	{
+		object.text = value;
+
+		if (object.dom)
+			object.dom.textContent = value;
+	};
+
+	swap(text);
+	editor_history_push(
+		{
+			undo: function(){swap(before);},
+			redo: function(){swap(text);}
+		}
+	);
+
+	if (typeof(editor_text_fit) === "function")
+		editor_text_fit(object);
+
+	workspace_bake_objects([object]);
+	editor_notify();
+}
+
+function
+	editor_paste_replace(payload)
+{
+	if (editor.selection.length !== 1)
+		return (false);
+
+	const	object = editor.selection[0];
+
+	if (object.locked)
+		return (false);
+
+	if (object.type === "image")
+	{
+		for (const file of payload.files)
+		{
+			if (editor_file_kind(file) !== "image")
+				continue ;
+
+			editor_replace_src(object, URL.createObjectURL(file));
+			return (true);
+		}
+
+		return (false);
+	}
+
+	if (object.type === "text" && payload.plain)
+	{
+		editor_replace_text(object, payload.plain);
+		return (true);
+	}
+
+	return (false);
+}
+
+function
+	editor_paste_apply(payload)
+{
+	const	plain = payload.plain || "";
+	const	raw = !!payload.raw && !!plain;
+
+	if (payload.replace && editor_paste_replace(payload))
+		return (true);
+
+	if (!raw)
+	{
+		for (const file of payload.files)
+		{
+			const	kind = editor_file_kind(file);
+
+			if (!kind)
+				continue ;
+
+			const	url = URL.createObjectURL(file);
+			const	size = MEDIA_SIZE[kind];
+			const	object = editor_place_centred(
+				kind, {src: url}, size.width, size.height, editor_paste_parent()
+			);
+
+			editor_media_fit(object, kind, url);
+			editor_select([object], false);
+			return (true);
+		}
+	}
+
+	const	svg = raw ? null : editor_svg_of(plain);
+
+	if (svg)
+	{
+		editor_place_svg(svg);
+		return (true);
+	}
+
+	const	link = raw ? null : editor_url_of(plain);
+
+	if (link)
+	{
+		const	world = editor_view_center();
+		const	parent = editor_paste_parent() || editor.scope;
+
+		editor_place_page(link, parent, editor_to_local(parent, world.x, world.y), true);
+		return (true);
+	}
+
+	const	html = payload.html || "";
+
+	if (!raw && SETTINGS.paste_html_as_page && html && /<[a-z][\s\S]*>/i.test(html))
+	{
+		const	page = editor_place_centred("page", {}, 800, 600, editor_paste_parent());
+
+		if (typeof(import_set_html) === "function")
+			import_set_html(page, html, null);
+
+		workspace_bake();
+		editor_select([page], false);
+		return (true);
+	}
+
+	if (!plain)
+		return (false);
+
+	const	lines = plain.split("\n");
+	const	width = Math.max(80, Math.min(600, 8 * plain.length));
+	const	height = Math.max(24, lines.length * 22);
+	const	object = editor_place_centred(
+		"text", {text: plain, font_size: 16}, width, height, editor_paste_parent()
+	);
+
+	editor_text_fit(object);
+	editor_select([object], false);
+	return (true);
 }
 
 function
@@ -6774,9 +6959,8 @@ function
 	if (!data)
 		return ;
 
-	const	plain = data.getData ? data.getData("text/plain") : "";
-	const	raw = !!editor.shift && !!plain;
-	const	items = raw || !data.items ? [] : Array.prototype.slice.call(data.items);
+	const	files = [];
+	const	items = data.items ? Array.prototype.slice.call(data.items) : [];
 
 	for (const item of items)
 	{
@@ -6784,73 +6968,89 @@ function
 			continue ;
 
 		const	file = item.getAsFile();
-		const	kind = file ? editor_file_kind(file) : null;
 
-		if (!kind)
-			continue ;
-
-		event.preventDefault();
-
-		const	url = URL.createObjectURL(file);
-		const	size = MEDIA_SIZE[kind];
-		const	object = editor_place_centred(kind, {src: url}, size.width, size.height);
-
-		editor_media_fit(object, kind, url);
-		editor_select([object], false);
-		return ;
+		if (file)
+			files.push(file);
 	}
 
-	const	svg = raw ? null : editor_svg_of(plain);
+	const	done = editor_paste_apply(
+		{
+			files: files,
+			plain: data.getData ? data.getData("text/plain") : "",
+			html: data.getData ? data.getData("text/html") : "",
+			raw: !!editor.shift,
+			replace: !!editor.alt
+		}
+	);
 
-	if (svg)
-	{
+	if (done)
 		event.preventDefault();
-		editor_place_svg(svg);
+}
+
+function
+	editor_paste_async(replace, raw)
+{
+	if (!navigator.clipboard || !navigator.clipboard.read)
 		return ;
-	}
 
-	const	link = editor_url_of(plain);
+	navigator.clipboard.read().then(
+		function(entries)
+		{
+			const	files = [];
+			const	jobs = [];
+			let		plain = "";
+			let		html = "";
 
-	if (link && !raw)
-	{
-		event.preventDefault();
+			for (const entry of entries)
+			{
+				for (const type of entry.types)
+				{
+					jobs.push(
+						entry.getType(type).then(
+							function(blob)
+							{
+								if (type === "text/plain")
+									return (blob.text().then(function(text){plain = text;}));
 
-		const	world = editor_view_center();
-		const	parent = editor.scope;
+								if (type === "text/html")
+									return (blob.text().then(function(text){html = text;}));
 
-		editor_place_page(link, parent, editor_to_local(parent, world.x, world.y), true);
+								files.push(new File([blob], "clipboard", {type: type}));
+								return (null);
+							}
+						)
+					);
+				}
+			}
+
+			return (
+				Promise.all(jobs).then(
+					function()
+					{
+						editor_paste_apply(
+							{files: files, plain: plain, html: html, raw: raw, replace: replace}
+						);
+					}
+				)
+			);
+		}
+	).catch(function(){});
+}
+
+function
+	editor_paste_keys(event)
+{
+	if (!event.altKey || !(event.ctrlKey || event.metaKey))
 		return ;
-	}
 
-	const	html = data.getData ? data.getData("text/html") : "";
-	const	text = plain;
-
-	if (!raw && SETTINGS.paste_html_as_page && html && /<[a-z][\s\S]*>/i.test(html))
-	{
-		event.preventDefault();
-
-		const	page = editor_place_centred("page", {}, 800, 600);
-
-		if (typeof(import_set_html) === "function")
-			import_set_html(page, html, null);
-
-		workspace_bake();
-		editor_select([page], false);
+	if (String(event.key).toLowerCase() !== "v")
 		return ;
-	}
 
-	if (!text)
+	if (editor.editing_text)
 		return ;
 
 	event.preventDefault();
-
-	const	lines = text.split("\n");
-	const	width = Math.max(80, Math.min(600, 8 * text.length));
-	const	height = Math.max(24, lines.length * 22);
-	const	object = editor_place_centred("text", {text: text, font_size: 16}, width, height);
-
-	editor_text_fit(object);
-	editor_select([object], false);
+	editor_paste_async(true, !!event.shiftKey);
 }
 
 function
