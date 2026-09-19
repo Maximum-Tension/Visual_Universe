@@ -5,6 +5,18 @@ const	LAYOUT_AXES = [
 ];
 
 function
+	layout_margins(object)
+{
+	if (!object.dom || typeof(el_margins) !== "function")
+		return ({top: 0, right: 0, bottom: 0, left: 0});
+
+	if (object.margin_cached && object.margin_cache)
+		return (object.margin_cache);
+
+	return (el_margins(object.dom));
+}
+
+function
 	layout_unit(value)
 {
 	const	text = String(value).trim();
@@ -159,7 +171,7 @@ function
 		object.css, LAYOUT_AXES[1], parent_height, object.height, object.dom
 	);
 
-	const	margin = object.dom ? el_margins(object.dom) : {left: 0, top: 0};
+	const	margin = layout_margins(object);
 
 	object.x = x.position + margin.left;
 	object.y = y.position + margin.top;
@@ -241,7 +253,7 @@ function
 	const	parent = object.parent;
 	const	parent_width = parent ? parent.width : 0;
 	const	parent_height = parent ? parent.height : 0;
-	const	margin = object.dom ? el_margins(object.dom) : {left: 0, top: 0};
+	const	margin = layout_margins(object);
 
 	layout_commit_axis(
 		object.css, LAYOUT_AXES[0],
@@ -280,7 +292,7 @@ function
 {
 	const	edge = (
 		object.dom && typeof(el_margins) === "function"
-		? el_margins(object.dom)
+		? layout_margins(object)
 		: {left: 0, top: 0}
 	);
 

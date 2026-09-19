@@ -611,7 +611,7 @@ function
 		);
 	}
 
-	const	box = editor_aabb(editor.selection);
+	const	box = editor_model_aabb(editor.selection);
 
 	return (
 		{
@@ -898,6 +898,7 @@ function
 	for (const object of exclude)
 		editor_subtree(object, skip);
 
+	const	skipped = new Set(skip);
 	let		found = null;
 	const	walk = function(list)
 	{
@@ -906,9 +907,11 @@ function
 		for (let i = ordered.length - 1; i >= 0; i--)
 		{
 			const	object = ordered[i];
-			const	inside = editor_inside_object(object, wx, wy);
 
-			if (!inside || object.locked || skip.indexOf(object) >= 0)
+			if (object.locked || skipped.has(object))
+				continue ;
+
+			if (!editor_inside_object(object, wx, wy))
 				continue ;
 
 			if (object.type === "page" && object.src)
@@ -1316,6 +1319,7 @@ function
 			editor_subtree(object, skip);
 	}
 
+	const	skipped = new Set(skip);
 	const	list = [];
 	const	root = scope ? scope.children : workspace.objects;
 	const	nearby = function(items)
@@ -1340,7 +1344,7 @@ function
 	{
 		for (const object of nearby(items))
 		{
-			if (skip.indexOf(object) >= 0)
+			if (skipped.has(object))
 				continue ;
 
 			list.push(
@@ -4244,13 +4248,50 @@ function
 	return (out);
 }
 
+const	OVERLAY = {
+	max_rects: 120,
+	cull_margin: 64
+};
+
+function
+	editor_overlay_visible(objects)
+{
+	if (typeof(workspace_visible_bounds) !== "function")
+		return (objects);
+
+	const	region = workspace_visible_bounds(OVERLAY.cull_margin);
+	const	out = [];
+
+	for (const object of objects)
+	{
+		const	box = object.spatial_box;
+
+		if (
+			box && (
+				box.max_x < region.min_x || box.min_x > region.max_x ||
+				box.max_y < region.min_y || box.min_y > region.max_y
+			)
+		)
+			continue ;
+
+		out.push(object);
+	}
+
+	return (out);
+}
+
 function
 	editor_overlay()
 {
 	const	frame = editor_frame();
 	const	rects = [];
+	const	outlines = (
+		editor.selection.length > OVERLAY.max_rects
+		? []
+		: editor_overlay_visible(editor.selection)
+	);
 
-	for (const object of editor.selection)
+	for (const object of outlines)
 	{
 		const	corners = editor_corners(object);
 		const	screen = corners.map(
