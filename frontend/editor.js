@@ -6683,7 +6683,9 @@ function
 	if (!data)
 		return ;
 
-	const	items = data.items ? Array.prototype.slice.call(data.items) : [];
+	const	plain = data.getData ? data.getData("text/plain") : "";
+	const	raw = !!editor.shift && !!plain;
+	const	items = raw || !data.items ? [] : Array.prototype.slice.call(data.items);
 
 	for (const item of items)
 	{
@@ -6707,8 +6709,7 @@ function
 		return ;
 	}
 
-	const	plain = data.getData ? data.getData("text/plain") : "";
-	const	svg = editor_svg_of(plain);
+	const	svg = raw ? null : editor_svg_of(plain);
 
 	if (svg)
 	{
@@ -6719,7 +6720,7 @@ function
 
 	const	link = editor_url_of(plain);
 
-	if (link && !editor.shift)
+	if (link && !raw)
 	{
 		event.preventDefault();
 
@@ -6733,7 +6734,7 @@ function
 	const	html = data.getData ? data.getData("text/html") : "";
 	const	text = plain;
 
-	if (SETTINGS.paste_html_as_page && html && /<[a-z][\s\S]*>/i.test(html))
+	if (!raw && SETTINGS.paste_html_as_page && html && /<[a-z][\s\S]*>/i.test(html))
 	{
 		event.preventDefault();
 
