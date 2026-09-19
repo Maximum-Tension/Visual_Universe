@@ -648,20 +648,33 @@ function
 	if (!live.width && !live.height)
 		return (false);
 
-	const	same = (
-		Math.abs(live.x - object.x) < 0.5 &&
-		Math.abs(live.y - object.y) < 0.5 &&
-		Math.abs(live.width - object.width) < 0.5 &&
-		Math.abs(live.height - object.height) < 0.5
+	const	bake = object.dom.__bake;
+	const	base = (
+		bake
+		? {x: bake.left, y: bake.top, width: bake.width, height: bake.height}
+		: object
 	);
 
-	if (same)
+	const	off_x = Math.abs(live.x - base.x) >= 0.5;
+	const	off_y = Math.abs(live.y - base.y) >= 0.5;
+	const	off_w = Math.abs(live.width - base.width) >= 0.5;
+	const	off_h = Math.abs(live.height - base.height) >= 0.5;
+
+	if (!off_x && !off_y && !off_w && !off_h)
 		return (false);
 
-	object.x = live.x;
-	object.y = live.y;
-	object.width = live.width;
-	object.height = live.height;
+	if (off_x)
+		object.x = live.x;
+
+	if (off_y)
+		object.y = live.y;
+
+	if (off_w)
+		object.width = live.width;
+
+	if (off_h)
+		object.height = live.height;
+
 	layout_commit(object);
 
 	if (typeof(editor_notify) === "function")

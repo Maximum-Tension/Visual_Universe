@@ -1675,7 +1675,7 @@ function
 	let		best = null;
 	const	offer = function(raw, make)
 	{
-		const	place = Math.round(raw);
+		const	place = editor_quantize(raw);
 		const	shift = place - start;
 
 		if (Math.abs(shift) > threshold)
@@ -3482,13 +3482,55 @@ function
 const	SPACE_KINDS = ["padding", "margin"];
 const	SPACE_TIP_AT_PARTNER = false;
 
+const	SUBPIXEL = {
+	enabled: true,
+	min_zoom: 8,
+	step: 0.5,
+	magnet: 2.5,
+	magnet_max: 0.3
+};
+
+function
+	editor_subpixel()
+{
+	if (typeof(workspace) === "undefined" || !SUBPIXEL.enabled)
+		return (false);
+
+	const	grid = (
+		typeof(SETTINGS) !== "undefined" && SETTINGS.pixel_grid
+		? SETTINGS.pixel_grid_min_cell
+		: 0
+	);
+
+	return ((workspace.camera.zoom || 1) >= Math.max(grid, SUBPIXEL.min_zoom));
+}
+
 function
 	editor_grain()
 {
-	if (typeof(workspace) === "undefined" || !workspace.space_held)
-		return (1);
+	return (editor_subpixel() ? 0 : 1);
+}
 
-	return (0);
+function
+	editor_quantize(value)
+{
+	const	grain = editor_grain();
+
+	if (!grain)
+		return (value);
+
+	return (grain === 1 ? Math.round(value) : Math.round(value / grain) * grain);
+}
+
+function
+	editor_pixel_magnet(value)
+{
+	const	zoom = (typeof(workspace) === "undefined" ? 1 : workspace.camera.zoom) || 1;
+	const	step = SUBPIXEL.step;
+	const	near = Math.round(value / step) * step;
+	const	reach = Math.min(SUBPIXEL.magnet / zoom, step * SUBPIXEL.magnet_max);
+
+	return (Math.abs(value - near) <= reach ? near : value);
 }
 
 function
@@ -3497,7 +3539,7 @@ function
 	const	grain = editor_grain();
 
 	if (!grain)
-		return (value);
+		return (editor_pixel_magnet(value));
 
 	return (grain === 1 ? Math.round(value) : Math.round(value / grain) * grain);
 }
