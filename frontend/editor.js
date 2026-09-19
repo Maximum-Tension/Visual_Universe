@@ -6707,7 +6707,7 @@ function
 }
 
 function
-	editor_place_svg(markup)
+	editor_place_svg(markup, inside)
 {
 	let	source = null;
 
@@ -6726,7 +6726,7 @@ function
 	}
 
 	const	natural = editor_svg_natural_size(source);
-	const	object = editor_place_centred("svg", {}, natural.width, natural.height);
+	const	object = editor_place_centred("svg", {}, natural.width, natural.height, inside);
 	const	node = object.dom;
 
 	for (const attr of Array.prototype.slice.call(source.attributes))
@@ -6904,7 +6904,7 @@ function
 
 	if (svg)
 	{
-		editor_place_svg(svg);
+		editor_place_svg(svg, editor_paste_parent());
 		return (true);
 	}
 
