@@ -1404,6 +1404,12 @@ function
 function
 	editor_undo()
 {
+	if (editor.clone_job && editor.clone_job.dropped)
+	{
+		editor_clone_job_discard(editor.clone_job);
+		return (true);
+	}
+
 	if (editor.clone_job)
 		editor_clone_job_run_all();
 
@@ -1420,6 +1426,9 @@ function
 function
 	editor_redo()
 {
+	if (editor.clone_job && editor.clone_job.dropped)
+		return (false);
+
 	if (editor.clone_job)
 		editor_clone_job_run_all();
 
@@ -2122,6 +2131,24 @@ function
 	if (twin.src)
 		real_node.setAttribute("src", twin.src);
 
+	/*
+	**	A copy still riding a drag keeps following it. One whose job was
+	**	already dropped has its final place in the model, so it is baked
+	**	there without the drag offset on top.
+	*/
+
+	const	job = typeof(editor) !== "undefined" ? editor.clone_job : null;
+	const	placed = job && job.dropped && job.copies.indexOf(twin) >= 0;
+
+	for (const name of ["teo_drag", "off_view"])
+	{
+		if (name === "teo_drag" && placed)
+			continue ;
+
+		if (placeholder.classList && placeholder.classList.contains(name))
+			real_node.classList.add(name);
+	}
+
 	placeholder.parentNode.replaceChild(real_node, placeholder);
 	twin.dom = real_node;
 	real_node.__obj = twin;
@@ -2414,6 +2441,9 @@ function
 function
 	editor_select_all()
 {
+	if (editor.clone_job)
+		editor_clone_job_run_all();
+
 	editor_select(
 		editor_view_list().filter(
 			function(object)
@@ -5050,6 +5080,7 @@ function
 			frame: screen_frame,
 			rects: rects,
 			flats: flats,
+			loading: editor_pages_loading(),
 			handles: frame && !editor.fast ? editor_handle_rects(frame) : [],
 			rotates: frame && !editor.fast ? editor_rotate_zones(frame) : [],
 			radii: radii,
@@ -5067,7 +5098,7 @@ function
 			hover: hover,
 			scope: scope,
 			mode: editor.mode,
-			busy: editor.clone_job && frame ? screen_frame : null,
+			busy: editor_clone_job_busy(frame ? screen_frame : null),
 			rotation: editor.selection.length === 1 ? editor.selection[0].rotation : editor.rotate_value,
 			radius: editor.radius_value,
 			radius_hover: radius_hover,
@@ -5519,7 +5550,11 @@ function
 function
 	editor_capture_origin()
 {
-	editor.origin_geometry = editor.selection.map(editor_capture);
+	editor.origin_geometry = editor.selection.map(
+		editor_weight(editor.selection) >= FAST_MOVE.min
+		? editor_capture_model
+		: editor_capture
+	);
 	editor.origin_world = editor.selection.map(
 		function(object)
 		{
@@ -5673,8 +5708,26 @@ function
 {
 	editor_pointer_move_flush();
 
+	/*
+	**	Clicking while dropped copies are still being made (deselecting,
+	**	picking something else) lets them carry on in the background. Only a
+	**	press on one of those copies needs them finished first.
+	*/
+
 	if (editor.clone_job)
-		editor_clone_job_run_all();
+	{
+		const	job = editor.clone_job;
+
+		if (!job.dropped)
+			editor_clone_job_run_all();
+		else
+		{
+			job.touched = true;
+
+			if (editor_clone_job_under(job, event))
+				editor_clone_job_run_all();
+		}
+	}
 
 	if (event.button !== 0 || workspace.is_panning || workspace.space)
 		return ;
@@ -5896,6 +5949,7 @@ function
 
 const	FAST_MOVE = {
 	min: 30,
+	page_weight: 25,
 	style_id: "teo_drag_style",
 	rule: ".teo_drag{translate:0px 0px !important;}"
 };
@@ -5939,10 +5993,60 @@ function
 	return (object.dom.ownerDocument || null);
 }
 
+/*
+**	How heavy a selection is to move or clone: every object in it, with
+**	everything inside it. A page counts as a heavy object on its own (an
+**	iframe to make), so a handful of full pages goes the same way as a few
+**	hundred plain objects.
+*/
+
+function
+	editor_weight(objects)
+{
+	let	total = 0;
+	const	count = function(object)
+	{
+		total += object.type === "page" ? FAST_MOVE.page_weight : 1;
+
+		for (const child of object.children)
+			count(child);
+	};
+
+	for (const object of objects)
+		count(object);
+
+	return (total);
+}
+
+/*
+**	A snapshot taken from the model alone. Measuring the DOM of every object
+**	inside a large selection at press time was a stall of its own; the model
+**	holds the same values once the objects are baked.
+*/
+
+function
+	editor_capture_model(object)
+{
+	return (
+		{
+			x: object.x,
+			y: object.y,
+			width: object.width,
+			height: object.height,
+			rotation: object.rotation || 0,
+			radius: object.radius,
+			radius_corners: object.radius_corners ? Object.assign({}, object.radius_corners) : null,
+			font_size: object.font_size,
+			css: object.css ? Object.assign({}, object.css) : null,
+			children: object.children.map(editor_capture_model)
+		}
+	);
+}
+
 function
 	editor_fast_eligible(objects)
 {
-	if (objects.length < FAST_MOVE.min)
+	if (editor_weight(objects) < FAST_MOVE.min)
 		return (false);
 
 	for (const object of objects)
@@ -6005,7 +6109,32 @@ function
 	if (/^(IFRAME|VIDEO|AUDIO|OBJECT|EMBED)$/.test(node.tagName))
 		return (false);
 
+	/*
+	**	A page copy starts as a placeholder div and becomes an iframe a few
+	**	frames later; lifting it and putting it back would then move an
+	**	iframe, which reloads it empty. So anything that is or holds a page
+	**	(or media) stays where it is and follows the drag by the rule.
+	*/
+
+	if (editor_fast_holds_frame(object))
+		return (false);
+
 	return (!node.querySelector || !node.querySelector("iframe,video,audio,object,embed"));
+}
+
+function
+	editor_fast_holds_frame(object)
+{
+	if (/^(page|pdf|video|audio)$/.test(object.type) || object.clone_pending)
+		return (true);
+
+	for (const child of object.children)
+	{
+		if (editor_fast_holds_frame(child))
+			return (true);
+	}
+
+	return (false);
 }
 
 function
@@ -6183,6 +6312,12 @@ function
 	editor_move_place(state)
 {
 	for (let i = 0; i < editor.selection.length; i++)
+		editor_move_place_one(i, state);
+}
+
+function
+	editor_move_place_one(i, state)
+{
 	{
 		const	object = editor.selection[i];
 		const	start = editor.origin_world[i];
@@ -6352,7 +6487,7 @@ function
 function
 	editor_clone_job_wanted(sources)
 {
-	return (sources.length >= CLONE_JOB.min);
+	return (editor_weight(sources) >= CLONE_JOB.min);
 }
 
 function
@@ -6411,19 +6546,28 @@ function
 
 	workspace_batch_flush();
 
-	for (const entry of made)
-	{
-		const	copy = entry.copy;
-		const	list = copy.parent ? copy.parent.children : workspace.objects;
+	editor_clone_job_as(
+		job,
+		function()
+		{
+			for (const entry of made)
+			{
+				const	copy = entry.copy;
+				const	list = copy.parent ? copy.parent.children : workspace.objects;
 
-		job.copies.push(copy);
-		job.origin_geometry.push(entry.base);
-		job.origin_world.push(editor_to_world(entry.source.parent, entry.source.x, entry.source.y));
-		job.origin_parents.push({parent: copy.parent, index: list.lastIndexOf(copy)});
+				job.copies.push(copy);
+				job.origin_geometry.push(entry.base);
+				job.origin_world.push(editor_to_world(entry.source.parent, entry.source.x, entry.source.y));
+				job.origin_parents.push({parent: copy.parent, index: list.lastIndexOf(copy)});
 
-		if (editor.fast)
-			editor_fast_mark(copy, true);
-	}
+				if (editor.fast)
+					editor_fast_mark(copy, true);
+
+				if (job.dropped)
+					editor_move_place_one(job.copies.length - 1, job.final || FAST_STILL);
+			}
+		}
+	);
 
 	return (made.length);
 }
@@ -6494,11 +6638,211 @@ function
 		cancelAnimationFrame(job.frame);
 
 	job.frame = null;
+
+	if (!job.dropped)
+	{
+		editor.clone_job = null;
+		editor_notify();
+		return ;
+	}
+
+	job.done = true;
+	editor_clone_job_settle(job);
+}
+
+/*
+**	The finished copies are committed once nothing else is being dragged,
+**	so a drop never lands in the middle of another move or resize.
+*/
+
+function
+	editor_clone_job_settle(job)
+{
+	if (editor.clone_job !== job)
+		return ;
+
+	if (editor.mode !== "idle")
+	{
+		requestAnimationFrame(function(){editor_clone_job_settle(job);});
+		return ;
+	}
+
+	editor.clone_job = null;
+	editor_clone_job_commit(job);
+	editor_notify();
+}
+
+/*
+**	Runs fn with the job's copies standing in as the selection (and the fast
+**	drag state they are drawn with), then puts back whatever was there.
+*/
+
+function
+	editor_clone_job_as(job, fn)
+{
+	if (!job.dropped)
+	{
+		fn();
+		return ;
+	}
+
+	const	saved = {
+		fast: editor.fast,
+		selection: editor.selection,
+		geometry: editor.origin_geometry,
+		world: editor.origin_world,
+		parents: editor.origin_parents
+	};
+
+	editor.fast = job.fast;
+	editor.selection = job.copies;
+	editor.origin_geometry = job.origin_geometry;
+	editor.origin_world = job.origin_world;
+	editor.origin_parents = job.origin_parents;
+
+	try
+	{
+		fn();
+	}
+	finally
+	{
+		job.fast = editor.fast;
+		editor.fast = saved.fast;
+		editor.selection = saved.selection;
+		editor.origin_geometry = saved.geometry;
+		editor.origin_world = saved.world;
+		editor.origin_parents = saved.parents;
+	}
+}
+
+function
+	editor_clone_job_under(job, event)
+{
+	if (!job.copies.length)
+		return (false);
+
+	const	world = workspace_screen_to_world(event.clientX, event.clientY);
+	const	hit = typeof(editor_hit) === "function" ? editor_hit(world.x, world.y) : null;
+
+	if (!hit)
+		return (false);
+
+	const	copies = new Set(job.copies);
+
+	for (let node = hit; node; node = node.parent)
+	{
+		if (copies.has(node))
+			return (true);
+	}
+
+	return (false);
+}
+
+/*
+**	Page copies whose contents are still being filled in (PAGE_CLONE_QUEUE)
+**	get the same loading box, over where each page is drawn right now.
+*/
+
+function
+	editor_pages_loading()
+{
+	if (typeof(PAGE_CLONE_QUEUE) === "undefined" || !PAGE_CLONE_QUEUE.items.length)
+		return ([]);
+
+	const	out = [];
+	const	view = workspace_visible_bounds(0);
+	const	job = editor.clone_job;
+	const	fasts = [editor.fast, job ? job.fast : null];
+
+	for (const entry of PAGE_CLONE_QUEUE.items)
+	{
+		const	page = entry.twin;
+
+		if (!page || page.detached || !page.dom || !page.dom.isConnected)
+			continue ;
+
+		const	box = editor_aabb([page]);
+		let		dx = 0;
+		let		dy = 0;
+
+		for (const fast of fasts)
+		{
+			if (fast && fast.marked.has(page))
+			{
+				dx = fast.offset.x;
+				dy = fast.offset.y;
+			}
+		}
+
+		const	x0 = box.x + dx;
+		const	y0 = box.y + dy;
+
+		if (x0 > view.max_x || y0 > view.max_y || x0 + box.width < view.min_x || y0 + box.height < view.min_y)
+			continue ;
+
+		const	a = workspace_world_to_screen(x0, y0);
+		const	b = workspace_world_to_screen(x0 + box.width, y0 + box.height);
+
+		out.push({x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y});
+	}
+
+	return (out);
+}
+
+function
+	editor_clone_job_busy(frame)
+{
+	const	job = editor.clone_job;
+
+	if (!job)
+		return (null);
+
+	if (!job.dropped)
+		return (frame);
+
+	const	fast = job.fast;
+
+	if (!fast)
+		return (null);
+
+	const	a = workspace_world_to_screen(fast.box.x + fast.offset.x, fast.box.y + fast.offset.y);
+	const	b = workspace_world_to_screen(
+		fast.box.x + fast.offset.x + fast.box.width,
+		fast.box.y + fast.offset.y + fast.box.height
+	);
+
+	return ({x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y});
+}
+
+/*
+**	Undo while dropped copies are still being made takes the whole clone
+**	back: the job stops and every copy made so far is removed.
+*/
+
+function
+	editor_clone_job_discard(job)
+{
+	if (job.frame !== null)
+		cancelAnimationFrame(job.frame);
+
+	job.frame = null;
 	editor.clone_job = null;
 
-	if (job.dropped)
-		editor_clone_job_commit(job);
+	editor_clone_job_as(
+		job,
+		function()
+		{
+			for (const copy of job.copies)
+				editor_fast_mark(copy, false, true);
 
+			editor_fast_end(null);
+		}
+	);
+
+	for (let i = job.copies.length - 1; i >= 0; i--)
+		workspace_object_detach(job.copies[i]);
+
+	workspace_update();
 	editor_notify();
 }
 
@@ -6512,18 +6856,32 @@ function
 {
 	const	objects = job.copies.slice();
 
-	editor.selection = objects;
-	editor.origin_geometry = job.origin_geometry;
-	editor.origin_world = job.origin_world;
-	editor.origin_parents = job.origin_parents;
+	editor_clone_job_as(
+		job,
+		function()
+		{
+			if (editor.fast)
+				editor_fast_end(job.final || FAST_STILL);
+			else
+			{
+				editor_move_place(job.final || FAST_STILL);
+				editor_commit_selection();
+				workspace_bake_objects(objects);
+			}
+		}
+	);
 
-	if (editor.fast)
-		editor_fast_end(job.final || FAST_STILL);
-	else
+	/*
+	**	The copies end up selected, unless the selection was changed while
+	**	they were being made; then it is left as it was.
+	*/
+
+	if (!job.touched)
 	{
-		editor_move_place(job.final || FAST_STILL);
-		editor_commit_selection();
-		workspace_bake_objects(objects);
+		editor.selection = objects;
+		editor.origin_geometry = job.origin_geometry;
+		editor.origin_world = job.origin_world;
+		editor.origin_parents = job.origin_parents;
 	}
 
 	const	after = objects.map(editor_capture);
@@ -6923,7 +7281,11 @@ function
 		editor.mode = "move";
 		editor_pin_selection();
 		editor_capture_origin();
-		editor.move_base = editor.selection.map(editor_capture);
+		editor.move_base = (
+			editor_weight(editor.selection) >= FAST_MOVE.min
+			? editor.selection.map(editor_capture_model)
+			: editor.selection.map(editor_capture)
+		);
 		editor.move_alt = event.altKey;
 
 		const	fast_ok = editor_fast_eligible(editor.selection);
@@ -7254,6 +7616,12 @@ function
 
 		job.dropped = true;
 		job.final = editor.fast ? editor.fast.last : null;
+		job.fast = editor.fast;
+		editor.fast = null;
+		editor_clone_job_as(
+			job,
+			function(){editor_move_place(job.final || FAST_STILL);}
+		);
 		editor.selection = [];
 		editor_hold_cancel();
 		editor.activated = false;

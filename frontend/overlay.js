@@ -464,6 +464,13 @@ function
 			(horizontal ? -9 : 0)) + "px";
 	}
 
+	for (const box of data.loading || [])
+	{
+		const	node = overlay_take("busy", "ov_busy");
+
+		overlay_box(node, box.x, box.y, box.width, box.height, 0);
+	}
+
 	if (data.busy)
 	{
 		const	node = overlay_take("busy", "ov_busy");

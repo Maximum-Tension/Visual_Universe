@@ -2492,6 +2492,10 @@ function
 		for (const object of editor.clone_sources)
 			hold(object);
 
+	if (editor.clone_job)
+		for (const object of editor.clone_job.copies)
+			hold(object);
+
 	hold(editor.hover);
 	hold(editor.scope);
 	hold(editor.drop_target);
