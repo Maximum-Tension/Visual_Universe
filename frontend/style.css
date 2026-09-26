@@ -159,7 +159,12 @@ body
 	content-visibility: auto;
 }
 
+/*
+**	Objects far outside the camera are taken out of rendering entirely, so
+**	they cost nothing per frame (see workspace_cull in script.js).
+*/
+
 #content .off_view
 {
-	content-visibility: hidden;
+	display: none !important;
 }

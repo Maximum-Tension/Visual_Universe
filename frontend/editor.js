@@ -83,10 +83,74 @@ const	HANDLE_CURSOR = {
 function
 	editor_notify()
 {
+	/*
+	**	Many changes in one task used to redraw the overlay once each. They
+	**	now share a single redraw, still run before the frame is painted.
+	*/
+
+	if (editor.notify_queued)
+		return ;
+
+	editor.notify_queued = true;
+	Promise.resolve().then(editor_notify_flush);
+}
+
+function
+	editor_notify_flush()
+{
+	editor.notify_queued = false;
+	editor_cull_wake_selection();
 	editor_pages_freeze();
 
 	for (const listener of editor.listeners)
 		listener();
+}
+
+/*
+**	Objects outside the camera are hidden and have no geometry. When the
+**	selection changes (select all, layers panel, undo), the newly selected
+**	objects are brought back before anything measures them.
+*/
+
+function
+	editor_cull_wake_selection()
+{
+	if (typeof(workspace_cull_wake) !== "function")
+		return ;
+
+	if (
+		editor.wake_seen === editor.selection &&
+		editor.wake_length === editor.selection.length &&
+		editor.wake_hover === editor.hover
+	)
+		return ;
+
+	editor.wake_seen = editor.selection;
+	editor.wake_length = editor.selection.length;
+	editor.wake_hover = editor.hover;
+
+	let	sleeping = false;
+
+	for (const object of editor.selection)
+	{
+		for (let node = object; node; node = node.parent)
+		{
+			if (node.culled)
+			{
+				sleeping = true;
+				break ;
+			}
+		}
+
+		if (sleeping)
+			break ;
+	}
+
+	if (sleeping)
+		workspace_cull_wake_all(editor.selection);
+
+	workspace.cull_dirty = true;
+	workspace_cull_pump();
 }
 
 function
@@ -135,6 +199,8 @@ function
 	return (chain);
 }
 
+const	EDITOR_SCROLL_CACHE = {map: null};
+
 function
 	editor_page_scroll(page)
 {
@@ -155,10 +221,37 @@ function
 	if (!doc || !doc.documentElement)
 		return ({x: 0, y: 0});
 
+	/*
+	**	Reading the scroll offset forces a layout of the page when anything
+	**	was written before it. It cannot change inside one task, so it is read
+	**	once per page per task instead of once per coordinate conversion.
+	*/
+
+	let	cache = EDITOR_SCROLL_CACHE.map;
+
+	if (!cache)
+	{
+		cache = EDITOR_SCROLL_CACHE.map = new Map();
+		Promise.resolve().then(editor_page_scroll_forget);
+	}
+
+	const	held = cache.get(page);
+
+	if (held)
+		return (held);
+
 	const	scroll = import_scroll(doc);
 	const	scale = workspace.baked_zoom || 1;
+	const	out = {x: scroll.x / scale, y: scroll.y / scale};
 
-	return ({x: scroll.x / scale, y: scroll.y / scale});
+	cache.set(page, out);
+	return (out);
+}
+
+function
+	editor_page_scroll_forget()
+{
+	EDITOR_SCROLL_CACHE.map = null;
 }
 
 function
@@ -237,7 +330,7 @@ function
 	if (!editor.space_point)
 		return (null);
 
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 
 	return (
 		workspace_screen_to_world(
@@ -273,6 +366,9 @@ function
 	const	zoom = workspace.camera.zoom;
 	const	out = [];
 	const	point = editor_pointer_world();
+
+	if (editor.fast || editor.selection.length > OVERLAY.max_rects)
+		return (out);
 
 	for (const object of editor.selection)
 	{
@@ -346,6 +442,9 @@ function
 
 	const	out = [];
 	const	point = editor_pointer_world();
+
+	if (editor.fast || editor.selection.length > OVERLAY.max_rects)
+		return (out);
 
 	for (const object of editor.selection)
 	{
@@ -626,6 +725,28 @@ function
 function
 	editor_frame()
 {
+	if (editor.fast)
+	{
+		const	box = editor_fast_box();
+
+		return (
+			{
+				single: false,
+				object: null,
+				angle: 0,
+				corners: [
+					{x: box.x, y: box.y},
+					{x: box.x + box.width, y: box.y},
+					{x: box.x + box.width, y: box.y + box.height},
+					{x: box.x, y: box.y + box.height}
+				],
+				width: box.width,
+				height: box.height,
+				center: {x: box.x + box.width / 2, y: box.y + box.height / 2}
+			}
+		);
+	}
+
 	if (!editor.selection.length)
 		return (null);
 
@@ -1102,6 +1223,7 @@ function
 
 				if (view)
 					view.scrollTo(entry.scroll.x, entry.scroll.y);
+					editor_page_scroll_forget();
 			}
 			catch (error) {}
 		};
@@ -1184,6 +1306,9 @@ function
 function
 	editor_capture(object)
 {
+	if (object.culled || (object.parent && object.parent.culled))
+		workspace_cull_wake(object);
+
 	const	node = object.dom;
 	const	live = (
 		node ? el_local(node) : {
@@ -1279,6 +1404,9 @@ function
 function
 	editor_undo()
 {
+	if (editor.clone_job)
+		editor_clone_job_run_all();
+
 	if (editor.history_index < 0)
 		return (false);
 
@@ -1292,6 +1420,9 @@ function
 function
 	editor_redo()
 {
+	if (editor.clone_job)
+		editor_clone_job_run_all();
+
 	if (editor.history_index >= editor.history.length - 1)
 		return (false);
 
@@ -1344,7 +1475,50 @@ function
 function
 	editor_snap_candidates(moving, include_children, edges, region)
 {
-	const	scope = editor.selection.length ? editor_page_scope(editor.selection[0]) : null;
+	/*
+	**	Nothing but the selection moves during a fast drag, so every other
+	**	object's rectangle is collected once and only filtered per frame.
+	*/
+
+	if (editor.fast && !include_children)
+	{
+		const	fast = editor.fast;
+
+		if (!fast.candidates)
+		{
+			fast.candidates = [];
+			fast.candidates = editor_snap_candidates_all(moving, edges);
+		}
+
+		if (!region)
+			return (fast.candidates.slice());
+
+		return (
+			fast.candidates.filter(
+				function(entry)
+				{
+					const	rect = entry.rect;
+
+					return (
+						entry.always ||
+						(
+							rect.x <= region.max_x && rect.x + rect.width >= region.min_x &&
+							rect.y <= region.max_y && rect.y + rect.height >= region.min_y
+						)
+					);
+				}
+			)
+		);
+	}
+
+	return (editor_snap_candidates_all(moving, edges, include_children, region));
+}
+
+function
+	editor_snap_candidates_all(moving, edges, include_children, region)
+{
+	const	lead = editor.selection[0] || (editor.clone_sources ? editor.clone_sources[0] : null);
+	const	scope = lead ? editor_page_scope(lead) : null;
 	const	skip = [];
 
 	if (include_children)
@@ -1410,7 +1584,7 @@ function
 	}
 
 	if (scope)
-		list.push({rect: editor_rect(scope), mask: null});
+		list.push({rect: editor_rect(scope), mask: null, always: true});
 
 	return (list);
 }
@@ -1985,6 +2159,25 @@ function
 		editor_notify();
 }
 
+/*
+**	A clone has the same computed margins and box shell as its source, so the
+**	cache is carried over instead of being read back from the DOM.
+*/
+
+function
+	editor_clone_carry(source, twin)
+{
+	if (!source.margin_cached || !source.margin_cache || source.margin_cache_key !== source.css)
+		return ;
+
+	twin.margin_cache = Object.assign({}, source.margin_cache);
+	twin.shell_cache = source.shell_cache ? Object.assign({}, source.shell_cache) : {x: 0, y: 0};
+	twin.margin_cache_key = twin.css;
+	twin.margin_cache_font = source.margin_cache_font;
+	twin.margin_cache_zoom = source.margin_cache_zoom;
+	twin.margin_cached = true;
+}
+
 function
 	editor_clone(object, parent, index)
 {
@@ -2024,7 +2217,8 @@ function
 		live: object.live,
 		html: object.html,
 		base: object.base,
-		radius_corners: object.radius_corners ? Object.assign({}, object.radius_corners) : null
+		radius_corners: object.radius_corners ? Object.assign({}, object.radius_corners) : null,
+		css: object.css ? Object.assign({}, object.css) : undefined
 	};
 
 	const	twin = workspace_object_wrap(node, object.type, props, parent, index);
@@ -2034,8 +2228,7 @@ function
 
 	twin.is_twin = true;
 
-	if (object.css)
-		twin.css = Object.assign({}, object.css);
+	editor_clone_carry(object, twin);
 
 	if (object.type === "page")
 	{
@@ -2120,7 +2313,8 @@ function
 		live: source.live,
 		html: source.html,
 		base: source.base,
-		radius_corners: source.radius_corners ? Object.assign({}, source.radius_corners) : null
+		radius_corners: source.radius_corners ? Object.assign({}, source.radius_corners) : null,
+		css: source.css ? Object.assign({}, source.css) : undefined
 	};
 
 	const	twin = workspace_object_wrap(node, source.type, props, parent, undefined);
@@ -2128,8 +2322,7 @@ function
 	if (!twin)
 		return (null);
 
-	if (source.css)
-		twin.css = Object.assign({}, source.css);
+	editor_clone_carry(source, twin);
 
 	if (source.type === "page")
 	{
@@ -3233,8 +3426,12 @@ function
 	if (!target)
 		return ([]);
 
-	const	a = editor_aabb(editor.selection);
-	const	b = editor_aabb(target);
+	const	a = editor.fast ? editor_fast_box() : editor_aabb(editor.selection);
+	const	b = (
+		editor.fast
+		? (editor.fast.target_box || (editor.fast.target_box = editor_aabb(target)))
+		: editor_aabb(target)
+	);
 	const	a2x = a.x + a.width;
 	const	a2y = a.y + a.height;
 	const	b2x = b.x + b.width;
@@ -3373,7 +3570,7 @@ function
 function
 	editor_frame_local(frame, client_x, client_y)
 {
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 	const	axes = editor_frame_axes(frame);
 	const	dx = (client_x - rect.left) - axes.origin.x;
 	const	dy = (client_y - rect.top) - axes.origin.y;
@@ -3739,6 +3936,8 @@ function
 		};
 	}
 
+	editor_space_keep(walls, axes, zoom);
+
 	const	pair_of = function(margin_side, padding_side)
 	{
 		const	home = walls[margin_side];
@@ -3814,6 +4013,15 @@ function
 		state[pair.padding] = pair;
 	}
 
+	/*
+	**	Padding buttons sit at the middle of the content box along their edge
+	**	rather than the middle of the frame, so with uneven padding they still
+	**	line up around the box they are setting.
+	*/
+
+	const	across_x = (walls.left.pad - walls.right.pad) * zoom / 2;
+	const	across_y = (walls.top.pad - walls.bottom.pad) * zoom / 2;
+	const	centre = {top: across_x, bottom: across_x, left: across_y, right: across_y};
 	const	out = [];
 
 	for (const side of SPACE_SIDES)
@@ -3842,8 +4050,9 @@ function
 				(art.width - box.width) / 2, 0,
 				box.width, box.height
 			].join(" ");
-			const	cx = axis.mid.x + axis.tangent.x * slide + axis.normal.x * wall.reach[kind];
-			const	cy = axis.mid.y + axis.tangent.y * slide + axis.normal.y * wall.reach[kind];
+			const	along = slide + (kind === "padding" ? centre[side] : 0);
+			const	cx = axis.mid.x + axis.tangent.x * along + axis.normal.x * wall.reach[kind];
+			const	cy = axis.mid.y + axis.tangent.y * along + axis.normal.y * wall.reach[kind];
 			const	value = kind === "margin" ? wall.mar : wall.pad;
 			const	room = value ? SETTINGS.space_reveal : SETTINGS.space_reveal_bare;
 			const	near = point && Math.hypot(point.x - cx, point.y - cy) <= room;
@@ -3879,6 +4088,75 @@ function
 	}
 
 	return (editor_space_settle(out));
+}
+
+/*
+**	A button rides on the edge it sets, so when two opposite edges come close
+**	(a large padding leaving a tiny content box, or a large negative margin)
+**	the buttons of all four sides meet in the middle and pile up. Each button
+**	is held back from the midpoint between its edge and the opposite one by
+**	space_keep pixels (twice that for margins, so they ring the padding
+**	ones), which keeps them apart in a plus shape around the middle instead
+**	of on top of each other.
+*/
+
+function
+	editor_space_keep(walls, axes, zoom)
+{
+	const	pairs = [
+		["top", "bottom", axes.height],
+		["left", "right", axes.width]
+	];
+
+	for (const kind of SPACE_KINDS)
+	{
+		const	keep = SETTINGS.space_keep * (kind === "margin" ? 2 : 1);
+		const	edge = function(wall)
+		{
+			return (kind === "padding" ? wall.pad * zoom : -wall.mar * zoom);
+		};
+		const	hold = function(wall, limit)
+		{
+			const	depth = -wall.reach[kind];
+
+			if (depth > limit)
+				wall.reach[kind] = -limit;
+		};
+
+		for (const pair of pairs)
+		{
+			const	a = walls[pair[0]];
+			const	b = walls[pair[1]];
+			const	across = pair[2];
+			const	middle = (edge(a) + (across - edge(b))) / 2;
+
+			/*
+			**	Once one edge has passed the other, the buttons already stand
+			**	in the order of their edges, so neither is pulled towards the
+			**	middle (that dragged the one that never moved inside the
+			**	element). They are only eased apart, half each, if they come
+			**	within space_keep of each other.
+			*/
+
+			if (edge(a) + edge(b) > across)
+			{
+				const	pa = -a.reach[kind];
+				const	pb = across + b.reach[kind];
+				const	short = SETTINGS.space_keep - (pa - pb);
+
+				if (short > 0)
+				{
+					a.reach[kind] -= short / 2;
+					b.reach[kind] -= short / 2;
+				}
+
+				continue ;
+			}
+
+			hold(a, Math.max(0, middle - keep));
+			hold(b, Math.max(0, (across - middle) - keep));
+		}
+	}
 }
 
 function
@@ -3987,12 +4265,15 @@ function
 function
 	editor_space_at(client_x, client_y)
 {
+	if (editor.fast)
+		return (null);
+
 	const	frame = editor_frame();
 
 	if (!frame)
 		return (null);
 
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 	const	x = client_x - rect.left;
 	const	y = client_y - rect.top;
 	let		best = null;
@@ -4071,6 +4352,134 @@ function
 	return (values[kind][side] || 0);
 }
 
+/*
+**	What is drawn while a margin or padding is dragged: the edges being set
+**	as full-strength dashed lines (padding) or the margin box (margin), and a
+**	column of arrows in the band of the side under the pointer, flowing the
+**	way that edge is moving.
+*/
+
+function
+	editor_space_drag_view(frame)
+{
+	const	object = editor.selection[0];
+
+	if (!object || !editor.space)
+		return (null);
+
+	const	axes = editor_frame_axes(frame);
+	const	zoom = workspace.camera.zoom || 1;
+	const	values = editor_space_values(object);
+	const	kind = editor.space.kind;
+	const	sides = editor.space.sides || [editor.space.side];
+	const	at = function(x, y)
+	{
+		return (
+			{
+				x: axes.origin.x + axes.ux.x * x + axes.uy.x * y,
+				y: axes.origin.y + axes.ux.y * x + axes.uy.y * y
+			}
+		);
+	};
+	const	lines = [];
+	const	bands = [];
+
+	if (kind === "padding")
+	{
+		const	pad = values.padding;
+		const	w = axes.width;
+		const	h = axes.height;
+
+		for (const side of sides)
+		{
+			const	d = (pad[side] || 0) * zoom;
+
+			if (side === "top")
+				lines.push({a: at(0, d), b: at(w, d)});
+			else if (side === "bottom")
+				lines.push({a: at(0, h - d), b: at(w, h - d)});
+			else if (side === "left")
+				lines.push({a: at(d, 0), b: at(d, h)});
+			else
+				lines.push({a: at(w - d, 0), b: at(w - d, h)});
+		}
+	}
+	else
+	{
+		/*
+		**	The same bands as the resting view (el_margin_bands_local): a
+		**	positive margin outside the edge, a negative one laid over the
+		**	element from the edge to where the margin ends, even when that is
+		**	past the opposite side. Only the sides being set are drawn.
+		*/
+
+		const	mar = values.margin;
+		const	w = axes.width;
+		const	h = axes.height;
+
+		for (const side of sides)
+		{
+			const	m = (mar[side] || 0) * zoom;
+			let		r = null;
+
+			if (!m)
+				continue ;
+
+			if (side === "top")
+				r = m > 0 ? [0, -m, w, m] : [0, 0, w, -m];
+			else if (side === "bottom")
+				r = m > 0 ? [0, h, w, m] : [0, h + m, w, -m];
+			else if (side === "left")
+				r = m > 0 ? [-m, 0, m, h] : [0, 0, -m, h];
+			else
+				r = m > 0 ? [w, 0, m, h] : [w + m, 0, -m, h];
+
+			const	corner = at(r[0], r[1]);
+
+			bands.push(
+				{
+					x: corner.x, y: corner.y,
+					width: r[2], height: r[3],
+					angle: frame.angle || 0
+				}
+			);
+		}
+	}
+
+	const	side = editor.space.side;
+	const	axis = editor_space_axis(axes, side);
+	const	depth = ((kind === "padding" ? values.padding : values.margin)[side] || 0) * zoom;
+	const	grow = kind === "margin" ? 1 : -1;
+	const	band = {x: axis.normal.x * grow, y: axis.normal.y * grow};
+	const	lead = depth < 0 ? -1 : 1;
+	const	reach = Math.abs(depth);
+	const	length = Math.max(Math.min(reach, SETTINGS.space_arrow_max), SETTINGS.space_arrow_min);
+	const	trend = editor.space.trend || 1;
+	const	flow = {x: band.x * trend, y: band.y * trend};
+
+	/*
+	**	The arrows run back from the edge that is moving, and no further than
+	**	space_arrow_max, so a long band (a margin reaching past the far side)
+	**	does not fill the whole element with them.
+	*/
+
+	const	middle = reach >= length ? reach - length / 2 : length / 2;
+
+	return (
+		{
+			kind: kind,
+			lines: lines,
+			bands: bands,
+			arrows: {
+				x: axis.mid.x + band.x * lead * middle,
+				y: axis.mid.y + band.y * lead * middle,
+				length: length,
+				angle: Math.atan2(flow.y, flow.x) * 180 / Math.PI - 90
+			}
+		}
+	);
+}
+
 function
 	editor_space_drag(event)
 {
@@ -4079,7 +4488,7 @@ function
 	if (!object || !editor.space)
 		return ;
 
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 	const	zoom = workspace.camera.zoom || 1;
 	const	dx = (event.clientX - rect.left) - editor.space.origin.x;
 	const	dy = (event.clientY - rect.top) - editor.space.origin.y;
@@ -4107,7 +4516,11 @@ function
 		)
 	);
 
+	if (next !== editor.space.value)
+		editor.space.trend = next > editor.space.value ? 1 : -1;
+
 	editor.space.value = next;
+	editor.space.sides = sides;
 
 	for (const side of SPACE_SIDES)
 	{
@@ -4248,12 +4661,15 @@ function
 function
 	editor_radius_at(client_x, client_y)
 {
+	if (editor.fast)
+		return (null);
+
 	const	frame = editor_frame();
 
 	if (!frame)
 		return (null);
 
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 	const	x = client_x - rect.left;
 	const	y = client_y - rect.top;
 
@@ -4336,7 +4752,7 @@ function
 	const	frame = editor_frame();
 	const	rects = [];
 	const	outlines = (
-		editor.selection.length > OVERLAY.max_rects
+		editor.fast || editor.selection.length > OVERLAY.max_rects
 		? []
 		: editor_overlay_visible(editor.selection)
 	);
@@ -4366,7 +4782,7 @@ function
 	const	flats = [];
 	const	compare_target = editor_measure_target();
 
-	if (compare_target)
+	if (compare_target && editor.selection.length + compare_target.length <= OVERLAY.max_rects)
 	{
 		const	flat_objects = editor.selection.concat(compare_target);
 
@@ -4483,8 +4899,9 @@ function
 		}
 		: null
 	);
-	const	margins = tuning === "padding" ? [] : editor_band_screens("el_margin_bands_local");
-	const	paddings = tuning === "margin" ? [] : editor_ring_screens("el_padding_ring_local");
+	const	margins = tuning ? [] : editor_band_screens("el_margin_bands_local");
+	const	paddings = tuning ? [] : editor_ring_screens("el_padding_ring_local");
+	const	space_drag = tuning && frame && frame.single ? editor_space_drag_view(frame) : null;
 	const	gaps = editor_band_screens("el_gap_bands_local");
 	let		hover = null;
 
@@ -4579,7 +4996,7 @@ function
 		scope = {x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y};
 	}
 
-	const	radii = frame ? editor_radius_zones(frame) : [];
+	const	radii = frame && !editor.fast && editor.mode !== "space" ? editor_radius_zones(frame) : [];
 	const	label_point = function(zone)
 	{
 		const	len = Math.hypot(zone.label_dx, zone.label_dy) || 1;
@@ -4633,10 +5050,11 @@ function
 			frame: screen_frame,
 			rects: rects,
 			flats: flats,
-			handles: frame ? editor_handle_rects(frame) : [],
-			rotates: frame ? editor_rotate_zones(frame) : [],
+			handles: frame && !editor.fast ? editor_handle_rects(frame) : [],
+			rotates: frame && !editor.fast ? editor_rotate_zones(frame) : [],
 			radii: radii,
-			spaces: frame ? editor_space_zones(frame) : [],
+			spaces: frame && !editor.fast && !tuning ? editor_space_zones(frame) : [],
+			space_drag: space_drag,
 			margins: margins,
 			paddings: paddings,
 			space_label: space_label,
@@ -4649,6 +5067,7 @@ function
 			hover: hover,
 			scope: scope,
 			mode: editor.mode,
+			busy: editor.clone_job && frame ? screen_frame : null,
 			rotation: editor.selection.length === 1 ? editor.selection[0].rotation : editor.rotate_value,
 			radius: editor.radius_value,
 			radius_hover: radius_hover,
@@ -4661,6 +5080,9 @@ function
 function
 	editor_handle_at(client_x, client_y)
 {
+	if (editor.fast)
+		return (null);
+
 	const	frame = editor_frame();
 
 	if (!frame)
@@ -4723,12 +5145,15 @@ function
 function
 	editor_rotate_at(client_x, client_y)
 {
+	if (editor.fast)
+		return (null);
+
 	const	frame = editor_frame();
 
 	if (!frame)
 		return (null);
 
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 	const	x = client_x - rect.left;
 	const	y = client_y - rect.top;
 
@@ -5133,6 +5558,9 @@ function
 		editor.mode === "rotate" || editor.mode === "radius"
 	)
 	{
+		editor_clone_job_cancel();
+		editor_fast_end(null);
+
 		const	objects = editor.selection.slice();
 
 		for (let i = 0; i < objects.length; i++)
@@ -5243,6 +5671,11 @@ function
 function
 	editor_pointer_down(event)
 {
+	editor_pointer_move_flush();
+
+	if (editor.clone_job)
+		editor_clone_job_run_all();
+
 	if (event.button !== 0 || workspace.is_panning || workspace.space)
 		return ;
 
@@ -5296,7 +5729,7 @@ function
 	catch (error)
 	{}
 
-	const	press_rect = workspace.viewport.getBoundingClientRect();
+	const	press_rect = workspace_viewport_rect();
 
 	editor.space_point = {
 		x: event.clientX - press_rect.left,
@@ -5308,7 +5741,7 @@ function
 	if (space)
 	{
 		const	object = editor.selection[0];
-		const	rect = workspace.viewport.getBoundingClientRect();
+		const	rect = workspace_viewport_rect();
 		const	axis = editor_space_axis(editor_frame_axes(editor_frame()), space.side);
 
 		editor.mode = "space";
@@ -5369,7 +5802,7 @@ function
 
 		const	frame = editor_frame();
 		const	center = workspace_world_to_screen(frame.center.x, frame.center.y);
-		const	rect = workspace.viewport.getBoundingClientRect();
+		const	rect = workspace_viewport_rect();
 
 		editor.mode = "rotate";
 		editor.origin_frame = frame;
@@ -5448,47 +5881,757 @@ function
 	editor_notify();
 }
 
+/*
+**	Moving a large selection.
+**
+**	Baking every selected object on every pointer event rewrites thousands of
+**	inline styles and lays the document out again each frame. While a large
+**	selection is dragged, top level nodes are lifted into one composited
+**	layer that is translated as a whole, so a frame costs no style, layout or
+**	paint work. Nodes that cannot be lifted (inside a group or a page, or
+**	holding a frame or media that a DOM move would reload) get the teo_drag
+**	class and follow a single stylesheet rule, which only restyles the nodes
+**	it matches. The model is written and baked once, on release.
+*/
+
+const	FAST_MOVE = {
+	min: 30,
+	style_id: "teo_drag_style",
+	rule: ".teo_drag{translate:0px 0px !important;}"
+};
+
+/*
+**	Alt + drag on a selection at least this large clones in the background,
+**	a slice per frame, while a loading box stands in for the copies.
+*/
+
+const	CLONE_JOB = {
+	min: 150,
+	budget_ms: 8
+};
+
+const	FAST_STILL = {dx: 0, dy: 0, extra_x: 0, extra_y: 0, lock_x: false, lock_y: false};
+
+function
+	editor_now()
+{
+	return (typeof(performance) !== "undefined" ? performance.now() : Date.now());
+}
+
+function
+	editor_fast_doc(object)
+{
+	if (!object || !object.dom || !object.dom.classList || object.flow)
+		return (null);
+
+	for (let node = object.parent; node; node = node.parent)
+	{
+		if (node.rotation)
+			return (null);
+
+		if (
+			node.type !== "page" && node.bake_k &&
+			(node.bake_k.x !== 1 || node.bake_k.y !== 1)
+		)
+			return (null);
+	}
+
+	return (object.dom.ownerDocument || null);
+}
+
+function
+	editor_fast_eligible(objects)
+{
+	if (objects.length < FAST_MOVE.min)
+		return (false);
+
+	for (const object of objects)
+	{
+		if (!editor_fast_doc(object))
+			return (false);
+	}
+
+	return (true);
+}
+
+function
+	editor_fast_vars(doc)
+{
+	const	offset = editor.fast.offset;
+	const	rule = editor.fast.rules.get(doc);
+
+	if (rule)
+		rule.style.setProperty("translate", offset.x + "px " + offset.y + "px", "important");
+}
+
+function
+	editor_fast_prepare(doc)
+{
+	const	fast = editor.fast;
+
+	if (!fast || fast.docs.has(doc))
+		return ;
+
+	fast.docs.add(doc);
+
+	try
+	{
+		let	style = doc.getElementById(FAST_MOVE.style_id);
+
+		if (!style)
+		{
+			style = doc.createElement("style");
+			style.id = FAST_MOVE.style_id;
+			style.textContent = FAST_MOVE.rule;
+			(doc.head || doc.documentElement).appendChild(style);
+		}
+
+		if (style.sheet && style.sheet.cssRules.length)
+			fast.rules.set(doc, style.sheet.cssRules[0]);
+
+		editor_fast_vars(doc);
+	}
+	catch (error) {}
+}
+
+function
+	editor_fast_liftable(object)
+{
+	const	node = object.dom;
+
+	if (object.parent || !node || node.parentNode !== workspace.content)
+		return (false);
+
+	if (/^(IFRAME|VIDEO|AUDIO|OBJECT|EMBED)$/.test(node.tagName))
+		return (false);
+
+	return (!node.querySelector || !node.querySelector("iframe,video,audio,object,embed"));
+}
+
+function
+	editor_fast_layer()
+{
+	const	fast = editor.fast;
+
+	if (!fast.layer)
+	{
+		fast.layer = document.createElement("div");
+		fast.layer.className = "teo_drag_layer";
+		fast.layer.style.transform = "translate(" + fast.offset.x + "px, " + fast.offset.y + "px)";
+		workspace.content.appendChild(fast.layer);
+	}
+
+	return (fast.layer);
+}
+
+/*
+**	Puts lifted nodes back where they were. Each one goes back in front of
+**	the node that followed it; walking them from last to first (after the
+**	ones that were last in line) means that node is always back already.
+*/
+
+function
+	editor_fast_drop_lifted(objects)
+{
+	const	fast = editor.fast;
+	const	host = workspace.content;
+	const	order = new Map();
+
+	workspace.objects.forEach(function(object, index){order.set(object, index);});
+
+	const	entries = objects
+		.filter(function(object){return (fast.lifted.has(object));})
+		.sort(function(a, b){return ((order.get(a) || 0) - (order.get(b) || 0));});
+
+	for (const object of entries)
+	{
+		if (fast.lifted.get(object) === null)
+			host.insertBefore(object.dom, fast.layer);
+	}
+
+	for (let i = entries.length - 1; i >= 0; i--)
+	{
+		const	object = entries[i];
+		const	next = fast.lifted.get(object);
+
+		if (next === null)
+			continue ;
+
+		host.insertBefore(object.dom, next.parentNode === host ? next : fast.layer);
+	}
+
+	for (const object of entries)
+		fast.lifted.delete(object);
+}
+
+function
+	editor_fast_mark(object, on, discard)
+{
+	const	fast = editor.fast;
+	const	node = object ? object.dom : null;
+
+	if (!fast || !node || !node.classList)
+		return ;
+
+	if (!on)
+	{
+		fast.marked.delete(object);
+
+		if (fast.lifted.has(object))
+		{
+			if (discard)
+				fast.lifted.delete(object);
+			else
+				editor_fast_drop_lifted([object]);
+
+			return ;
+		}
+	}
+	else if (editor_fast_liftable(object))
+	{
+		const	next = node.nextSibling;
+
+		fast.marked.add(object);
+		fast.lifted.set(object, next && next !== fast.layer ? next : null);
+		editor_fast_layer().appendChild(node);
+		return ;
+	}
+	else
+	{
+		editor_fast_prepare(node.ownerDocument);
+		fast.marked.add(object);
+	}
+
+	workspace.painting = true;
+	node.classList.toggle("teo_drag", on);
+
+	if (object.watcher)
+		object.watcher.takeRecords();
+
+	workspace.painting = false;
+}
+
+function
+	editor_fast_unmark_all(objects)
+{
+	const	fast = editor.fast;
+
+	if (!fast)
+		return ;
+
+	editor_fast_drop_lifted(objects);
+
+	for (const object of objects)
+	{
+		if (fast.marked.has(object))
+			editor_fast_mark(object, false);
+	}
+}
+
+function
+	editor_fast_begin(box)
+{
+	editor.fast = {
+		docs: new Set(),
+		rules: new Map(),
+		marked: new Set(),
+		lifted: new Map(),
+		layer: null,
+		box: box,
+		offset: {x: 0, y: 0},
+		last: null,
+		target_box: null
+	};
+
+	for (const object of editor.selection)
+		editor_fast_mark(object, true);
+}
+
+function
+	editor_fast_box()
+{
+	const	fast = editor.fast;
+
+	return (
+		{
+			x: fast.box.x + fast.offset.x,
+			y: fast.box.y + fast.offset.y,
+			width: fast.box.width,
+			height: fast.box.height
+		}
+	);
+}
+
+function
+	editor_fast_apply(x, y)
+{
+	const	fast = editor.fast;
+
+	if (fast.offset.x === x && fast.offset.y === y)
+		return ;
+
+	fast.offset = {x: x, y: y};
+
+	if (fast.layer)
+		fast.layer.style.transform = "translate(" + x + "px, " + y + "px)";
+
+	for (const doc of fast.docs)
+		editor_fast_vars(doc);
+}
+
+function
+	editor_move_place(state)
+{
+	for (let i = 0; i < editor.selection.length; i++)
+	{
+		const	object = editor.selection[i];
+		const	start = editor.origin_world[i];
+		const	held = editor.origin_geometry[i];
+		const	home = (
+			held &&
+			editor.origin_parents &&
+			editor.origin_parents[i] &&
+			object.parent === editor.origin_parents[i].parent
+		);
+		const	local = editor_to_local(
+			object.parent,
+			start.x + state.dx + state.extra_x,
+			start.y + state.dy + state.extra_y
+		);
+
+		object.x = home && state.lock_x && !state.extra_x ? held.x : editor_round(local.x);
+		object.y = home && state.lock_y && !state.extra_y ? held.y : editor_round(local.y);
+	}
+}
+
+/*
+**	Leaves the fast mode. With a state, the selection is placed where it was
+**	shown and baked; without one, it goes back to where the model still is.
+*/
+
+function
+	editor_fast_end(state)
+{
+	const	fast = editor.fast;
+
+	if (!fast)
+		return ;
+
+	if (state)
+		editor_move_place(state);
+
+	editor_fast_unmark_all(Array.from(fast.marked));
+
+	if (fast.layer && fast.layer.parentNode)
+		fast.layer.parentNode.removeChild(fast.layer);
+
+	editor.fast = null;
+
+	for (const doc of fast.docs)
+	{
+		try
+		{
+			const	style = doc.getElementById(FAST_MOVE.style_id);
+
+			if (style && style.parentNode)
+				style.parentNode.removeChild(style);
+		}
+		catch (error) {}
+	}
+
+	if (state)
+	{
+		editor_commit_selection();
+		workspace_bake_objects(editor.selection);
+	}
+}
+
+/*
+**	Dropping into another container moves the nodes to a new parent, which
+**	the shared offset cannot show, so the drag goes back to the normal path.
+*/
+
+function
+	editor_fast_strays(container)
+{
+	for (const object of editor.selection)
+	{
+		if (object.parent !== container)
+			return (true);
+	}
+
+	const	job = editor.clone_job;
+
+	if (job)
+	{
+		for (let i = job.next; i < job.sources.length; i++)
+		{
+			if (job.sources[i].parent !== container)
+				return (true);
+		}
+	}
+
+	return (false);
+}
+
+function
+	editor_fast_exit()
+{
+	if (editor.clone_job)
+		editor_clone_job_run_all();
+
+	if (editor.fast)
+		editor_fast_end(editor.fast.last || FAST_STILL);
+}
+
+function
+	editor_fast_move(event, world)
+{
+	editor_move_toggle_alt(event.altKey);
+
+	if (!editor.fast)
+		return (false);
+
+	let	dx = world.x - editor.start_world.x;
+	let	dy = world.y - editor.start_world.y;
+
+	if (event.shiftKey)
+	{
+		if (Math.abs(dx) > Math.abs(dy))
+			dy = 0;
+		else
+			dx = 0;
+	}
+
+	dx = editor_round(dx);
+	dy = editor_round(dy);
+
+	const	exclude = editor.clone_sources ? editor.selection.concat(editor.clone_sources) : editor.selection;
+	const	container = editor_container_at(world.x, world.y, exclude);
+
+	editor.drop_target = container;
+
+	if (editor_fast_strays(container))
+	{
+		editor_fast_exit();
+		return (false);
+	}
+
+	const	lock_x = event.shiftKey && dx === 0;
+	const	lock_y = event.shiftKey && dy === 0;
+	const	base = editor.fast.box;
+	const	moving = editor.selection;
+	const	box = {x: base.x + dx, y: base.y + dy, width: base.width, height: base.height};
+	const	even = editor_gap_snap(box, moving, lock_x, lock_y);
+	const	snap = editor_snap_rect(box, moving, !!even.dx || lock_x, !!even.dy || lock_y, false);
+
+	snap.dx += even.dx;
+	snap.dy += even.dy;
+
+	const	settled = {x: box.x + snap.dx, y: box.y + snap.dy, width: box.width, height: box.height};
+
+	editor_snap_rect(settled, moving, !!even.dx || lock_x, !!even.dy || lock_y, false);
+	editor_gap_snap(settled, moving, lock_x, lock_y);
+
+	editor.fast.last = {
+		dx: dx, dy: dy,
+		extra_x: snap.dx, extra_y: snap.dy,
+		lock_x: lock_x, lock_y: lock_y
+	};
+	editor_fast_apply(dx + snap.dx, dy + snap.dy);
+	editor_notify();
+	return (true);
+}
+
+/*
+**	Background cloning. The copies are made a slice per frame, inside the
+**	frame budget, and join the selection as they are made; the dragged box
+**	stays full size with a loading animation until the last one exists.
+*/
+
+function
+	editor_clone_job_wanted(sources)
+{
+	return (sources.length >= CLONE_JOB.min);
+}
+
+function
+	editor_clone_job_start(sources)
+{
+	const	job = {
+		sources: sources,
+		bases: (
+			editor.move_base && editor.move_base.length === sources.length
+			? editor.move_base.slice()
+			: sources.map(editor_capture)
+		),
+		next: 0,
+		copies: [],
+		origin_geometry: [],
+		origin_world: [],
+		origin_parents: [],
+		dropped: false,
+		final: null,
+		frame: null
+	};
+
+	editor.clone_job = job;
+	editor.clone_sources = sources;
+	editor.duplicated = job.copies;
+	editor.selection = job.copies;
+	editor.origin_geometry = job.origin_geometry;
+	editor.origin_world = job.origin_world;
+	editor.origin_parents = job.origin_parents;
+	job.frame = requestAnimationFrame(editor_clone_job_step);
+}
+
+function
+	editor_clone_job_chunk(deadline)
+{
+	const	job = editor.clone_job;
+	const	made = [];
+
+	workspace_batch_start();
+
+	while (job.next < job.sources.length)
+	{
+		if (deadline !== null && made.length && editor_now() >= deadline)
+			break ;
+
+		const	source = job.sources[job.next];
+		const	base = job.bases[job.next];
+
+		job.next++;
+
+		const	copy = editor_clone(source, source.parent, undefined);
+
+		if (copy)
+			made.push({copy: copy, source: source, base: base});
+	}
+
+	workspace_batch_flush();
+
+	for (const entry of made)
+	{
+		const	copy = entry.copy;
+		const	list = copy.parent ? copy.parent.children : workspace.objects;
+
+		job.copies.push(copy);
+		job.origin_geometry.push(entry.base);
+		job.origin_world.push(editor_to_world(entry.source.parent, entry.source.x, entry.source.y));
+		job.origin_parents.push({parent: copy.parent, index: list.lastIndexOf(copy)});
+
+		if (editor.fast)
+			editor_fast_mark(copy, true);
+	}
+
+	return (made.length);
+}
+
+function
+	editor_clone_job_step()
+{
+	const	job = editor.clone_job;
+
+	if (!job)
+		return ;
+
+	job.frame = null;
+	editor_clone_job_chunk(editor_now() + CLONE_JOB.budget_ms);
+
+	if (job.next < job.sources.length)
+	{
+		job.frame = requestAnimationFrame(editor_clone_job_step);
+		editor_notify();
+		return ;
+	}
+
+	editor_clone_job_done();
+}
+
+function
+	editor_clone_job_run_all()
+{
+	const	job = editor.clone_job;
+
+	if (!job)
+		return ;
+
+	if (job.frame !== null)
+	{
+		cancelAnimationFrame(job.frame);
+		job.frame = null;
+	}
+
+	editor_clone_job_chunk(null);
+	editor_clone_job_done();
+}
+
+function
+	editor_clone_job_cancel()
+{
+	const	job = editor.clone_job;
+
+	if (!job)
+		return ;
+
+	if (job.frame !== null)
+		cancelAnimationFrame(job.frame);
+
+	job.frame = null;
+	editor.clone_job = null;
+}
+
+function
+	editor_clone_job_done()
+{
+	const	job = editor.clone_job;
+
+	if (!job)
+		return ;
+
+	if (job.frame !== null)
+		cancelAnimationFrame(job.frame);
+
+	job.frame = null;
+	editor.clone_job = null;
+
+	if (job.dropped)
+		editor_clone_job_commit(job);
+
+	editor_notify();
+}
+
+/*
+**	The pointer was released before every copy existed: the copies are placed
+**	where they were dropped, selected, and recorded as one step in history.
+*/
+
+function
+	editor_clone_job_commit(job)
+{
+	const	objects = job.copies.slice();
+
+	editor.selection = objects;
+	editor.origin_geometry = job.origin_geometry;
+	editor.origin_world = job.origin_world;
+	editor.origin_parents = job.origin_parents;
+
+	if (editor.fast)
+		editor_fast_end(job.final || FAST_STILL);
+	else
+	{
+		editor_move_place(job.final || FAST_STILL);
+		editor_commit_selection();
+		workspace_bake_objects(objects);
+	}
+
+	const	after = objects.map(editor_capture);
+	const	records = objects.map(
+		function(object)
+		{
+			const	list = object.parent ? object.parent.children : workspace.objects;
+
+			return ({object: object, parent: object.parent, index: list.indexOf(object)});
+		}
+	);
+
+	editor_history_push(
+		{
+			undo: function()
+			{
+				for (let i = records.length - 1; i >= 0; i--)
+					workspace_object_detach(records[i].object);
+			},
+			redo: function()
+			{
+				for (let i = 0; i < records.length; i++)
+				{
+					workspace_object_attach(records[i].object, records[i].parent, records[i].index);
+					editor_restore(records[i].object, after[i]);
+				}
+			}
+		}
+	);
+
+	editor_sync_focus();
+}
+
 function
 	editor_move_toggle_alt(alt_key)
 {
 	if (editor.mode !== "move" || alt_key === editor.move_alt)
 		return (false);
 
+	const	fast = !!editor.fast;
+
 	if (!alt_key)
 	{
 		const	originals = editor.clone_sources;
 
+		editor_clone_job_cancel();
+
 		for (const copy of editor.duplicated)
+		{
+			editor_fast_mark(copy, false, true);
 			workspace_object_detach(copy);
+		}
 
 		editor.selection = originals;
 		editor.duplicated = null;
 		editor.clone_sources = null;
 		editor_capture_origin();
+
+		if (fast)
+		{
+			for (const object of editor.selection)
+				editor_fast_mark(object, true);
+		}
 	}
 	else
 	{
 		for (let i = 0; i < editor.selection.length; i++)
 			editor_restore(editor.selection[i], editor.move_base[i]);
 
-		workspace_bake_objects(editor.selection);
+		if (fast)
+			editor_fast_unmark_all(editor.selection);
+		else
+			workspace_bake_objects(editor.selection);
 
 		const	sources = editor.selection.slice();
-		const	copies = [];
 
-		workspace_batch_start();
+		if (fast && editor_clone_job_wanted(sources))
+			editor_clone_job_start(sources);
+		else
+		{
+			const	copies = [];
 
-		for (const object of sources)
-			copies.push(editor_clone(object, object.parent, undefined));
+			workspace_batch_start();
 
-		workspace_batch_flush();
-		editor.duplicated = copies;
-		editor.clone_sources = sources;
-		editor.selection = copies;
-		editor_capture_origin();
+			for (const object of sources)
+				copies.push(editor_clone(object, object.parent, undefined));
+
+			workspace_batch_flush();
+			editor.duplicated = copies;
+			editor.clone_sources = sources;
+			editor.selection = copies;
+			editor_capture_origin();
+
+			if (fast)
+			{
+				for (const object of copies)
+					editor_fast_mark(object, true);
+			}
+		}
 	}
 
 	editor.move_alt = alt_key;
+
+	if (fast)
+	{
+		editor_notify();
+		return (true);
+	}
 
 	const	dx = editor_round(editor.last_world.x - editor.start_world.x);
 	const	dy = editor_round(editor.last_world.y - editor.start_world.y);
@@ -5541,7 +6684,7 @@ function
 {
 	if (typeof(event.clientX) === "number")
 	{
-		const	view = workspace.viewport.getBoundingClientRect();
+		const	view = workspace_viewport_rect();
 
 		editor.space_point = {
 			x: event.clientX - view.left,
@@ -5732,7 +6875,7 @@ function
 	{
 		const	frame = editor.origin_frame;
 		const	center = workspace_world_to_screen(frame.center.x, frame.center.y);
-		const	rect = workspace.viewport.getBoundingClientRect();
+		const	rect = workspace_viewport_rect();
 		const	now = Math.atan2(
 			(event.clientY - rect.top) - center.y,
 			(event.clientX - rect.left) - center.x
@@ -5783,7 +6926,12 @@ function
 		editor.move_base = editor.selection.map(editor_capture);
 		editor.move_alt = event.altKey;
 
-		if (event.altKey)
+		const	fast_ok = editor_fast_eligible(editor.selection);
+		const	fast_box = fast_ok ? editor_model_aabb(editor.selection) : null;
+
+		if (event.altKey && fast_ok && editor_clone_job_wanted(editor.selection))
+			editor_clone_job_start(editor.selection.slice());
+		else if (event.altKey)
 		{
 			const	copies = [];
 
@@ -5798,10 +6946,16 @@ function
 			editor.selection = copies;
 			editor_capture_origin();
 		}
+
+		if (fast_ok)
+			editor_fast_begin(fast_box);
 	}
 
 	if (editor.mode === "move")
 	{
+		if (editor.fast && editor_fast_move(event, world))
+			return ;
+
 		editor_move_toggle_alt(event.altKey);
 
 		let	dx = world.x - editor.start_world.x;
@@ -6083,11 +7237,47 @@ function
 	if (editor.pointer_id === null || event.pointerId !== editor.pointer_id)
 		return ;
 
+	editor_pointer_move_flush();
+
+	if (editor.pointer_id === null)
+		return ;
+
 	if (workspace.viewport.releasePointerCapture &&
 		workspace.viewport.hasPointerCapture(editor.pointer_id))
 		workspace.viewport.releasePointerCapture(editor.pointer_id);
 
 	editor.pointer_id = null;
+
+	if (editor.mode === "move" && editor.clone_job)
+	{
+		const	job = editor.clone_job;
+
+		job.dropped = true;
+		job.final = editor.fast ? editor.fast.last : null;
+		editor.selection = [];
+		editor_hold_cancel();
+		editor.activated = false;
+		editor.duplicated = null;
+		editor.clone_sources = null;
+		editor.move_base = null;
+		editor.marquee = null;
+		editor.rect_cache = null;
+		editor.drop_target = null;
+		editor.guides = [];
+		editor.gap_marks = [];
+		editor.mode = "idle";
+		editor.handle = null;
+		workspace_space_sync();
+		editor_notify();
+		return ;
+	}
+
+	const	fast_used = !!editor.fast && editor.mode === "move";
+
+	if (fast_used)
+		editor_fast_end(editor.fast.last || FAST_STILL);
+	else if (editor.fast)
+		editor_fast_end(null);
 
 	if (editor.mode === "move" || editor.mode === "resize" ||
 		editor.mode === "rotate" || editor.mode === "radius")
@@ -6198,7 +7388,11 @@ function
 	if (changed)
 	{
 		editor_commit_selection();
-		workspace_bake();
+
+		if (fast_used)
+			workspace_update();
+		else
+			workspace_bake();
 	}
 
 	workspace_space_sync();
@@ -6582,7 +7776,40 @@ function
 }
 
 workspace.viewport.addEventListener("pointerdown", editor_pointer_down);
-workspace.viewport.addEventListener("pointermove", editor_pointer_move);
+/*
+**	Pointer events can arrive several times per frame. Only the latest one is
+**	handled, once per frame; press and release flush it first.
+*/
+
+const	EDITOR_MOVE_QUEUE = {event: null, frame: null};
+
+function
+	editor_pointer_move_queue(event)
+{
+	EDITOR_MOVE_QUEUE.event = event;
+
+	if (EDITOR_MOVE_QUEUE.frame === null)
+		EDITOR_MOVE_QUEUE.frame = requestAnimationFrame(editor_pointer_move_flush);
+}
+
+function
+	editor_pointer_move_flush()
+{
+	if (EDITOR_MOVE_QUEUE.frame !== null)
+	{
+		cancelAnimationFrame(EDITOR_MOVE_QUEUE.frame);
+		EDITOR_MOVE_QUEUE.frame = null;
+	}
+
+	const	event = EDITOR_MOVE_QUEUE.event;
+
+	EDITOR_MOVE_QUEUE.event = null;
+
+	if (event)
+		editor_pointer_move(event);
+}
+
+workspace.viewport.addEventListener("pointermove", editor_pointer_move_queue);
 workspace.viewport.addEventListener("pointerup", editor_pointer_up);
 workspace.viewport.addEventListener("pointercancel", editor_pointer_up);
 workspace.viewport.addEventListener("dblclick", editor_double_click);
@@ -6672,7 +7899,7 @@ workspace_fit();
 function
 	editor_view_center()
 {
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 
 	return (
 		workspace_screen_to_world(

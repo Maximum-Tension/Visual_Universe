@@ -20,6 +20,7 @@ const	SETTINGS = {
 	cull_bake_budget_live: 16,
 	cull_grace: 3,
 	cull_show_budget: 64,
+	cull_hide_budget: 600,
 	cull_tick: 16,
 	cull_live_ms: 120,
 	radius_inset: 14,
@@ -37,6 +38,9 @@ const	SETTINGS = {
 	margin_inset_overhang: 1,
 	space_label_gap: 10,
 	space_clash: 26,
+	space_keep: 26,
+	space_arrow_min: 18,
+	space_arrow_max: 140,
 	space_ease: 0.2,
 	space_snap: 10,
 	space_snap_screen: 8,
@@ -86,6 +90,9 @@ const	workspace = {
 	raster_live: false,
 	cull_queue: [],
 	work_queue: [],
+	cull_shown: new Set(),
+	cull_dirty: false,
+	tree_version: 0,
 	cull_zoom: 0,
 	cull_x: 0,
 	cull_y: 0,
@@ -343,14 +350,30 @@ function
 	if (!SETTINGS.freeze_pages)
 		return ;
 
-	workspace_walk(
-		workspace.objects,
-		function(object)
-		{
-			if (object.type === "page")
-				workspace_page_freeze(object, awake.indexOf(object) < 0);
-		}
-	);
+	/*
+	**	Runs on every redraw, so the pages are found by walking the whole tree
+	**	only when the tree changed since the last walk.
+	*/
+
+	if (workspace.pages_version !== workspace.tree_version || !workspace.pages_list)
+	{
+		const	pages = [];
+
+		workspace_walk(
+			workspace.objects,
+			function(object)
+			{
+				if (object.type === "page")
+					pages.push(object);
+			}
+		);
+
+		workspace.pages_list = pages;
+		workspace.pages_version = workspace.tree_version;
+	}
+
+	for (const object of workspace.pages_list)
+		workspace_page_freeze(object, awake.indexOf(object) < 0);
 }
 
 const	PAGE_DOCUMENT = (
@@ -748,6 +771,7 @@ function
 
 	spatial_remove(object);
 	object.parent = parent || null;
+	workspace_tree_changed();
 
 	const	list = parent ? parent.children : workspace.objects;
 
@@ -797,6 +821,7 @@ function
 
 	workspace.painting = false;
 	object.detached = false;
+	workspace_cull_enter(object);
 
 	if (object.pages && typeof(editor_page_restore) === "function")
 	{
@@ -814,6 +839,8 @@ function
 		return (false);
 
 	spatial_remove(object);
+	workspace.cull_shown.delete(object);
+	workspace_tree_changed();
 
 	for (const child of object.children)
 		workspace_object_release(child, true);
@@ -849,6 +876,7 @@ function
 		return (-1);
 
 	spatial_remove(object);
+	workspace_tree_changed();
 
 	const	list = object.parent ? object.parent.children : workspace.objects;
 	const	index = list.indexOf(object);
@@ -1073,6 +1101,7 @@ function
 	)
 {
 	workspace.snap_used = false;
+	object.bake_stale = false;
 
 	const	placed = workspace_bake_node(
 		object, index, zoom, world_x, world_y, base_x, base_y, base_scale
@@ -1081,6 +1110,55 @@ function
 	object.bake_exact = !workspace.snap_used;
 
 	return (placed);
+}
+
+/*
+**	Margins and box shell are read through getComputedStyle. Reading them in
+**	between style writes forces a style recalculation of the whole document
+**	for every object (thousands of them on a clone or a big move), so all the
+**	reads are done up front in one pass and the bake only writes.
+*/
+
+function
+	workspace_margin_fresh(object, zoom)
+{
+	return (
+		object.margin_cached &&
+		object.margin_cache_key === object.css &&
+		object.margin_cache_font === object.font_size &&
+		object.margin_cache_zoom === zoom
+	);
+}
+
+function
+	workspace_margin_fill(object, zoom)
+{
+	object.margin_cache = el_margins(object.dom);
+	object.shell_cache = (
+		typeof(el_shell) === "function"
+		? el_shell(object.dom)
+		: {x: 0, y: 0}
+	);
+	object.margin_cache_key = object.css;
+	object.margin_cache_font = object.font_size;
+	object.margin_cache_zoom = zoom;
+	object.margin_cached = true;
+}
+
+function
+	workspace_prime_margins(list, zoom)
+{
+	for (const object of list)
+	{
+		if (object.culled)
+			continue ;
+
+		if (object.dom && !object.flow && !workspace_margin_fresh(object, zoom))
+			workspace_margin_fill(object, zoom);
+
+		if (object.children.length)
+			workspace_prime_margins(object.children, zoom);
+	}
 }
 
 function
@@ -1124,24 +1202,8 @@ function
 	if (object.font_size !== undefined)
 		object.dom.style.fontSize = workspace_snap_bake(object.font_size * zoom) + "px";
 
-	if (
-		!object.margin_cached ||
-		object.margin_cache_key !== object.css ||
-		object.margin_cache_font !== object.font_size ||
-		object.margin_cache_zoom !== zoom
-	)
-	{
-		object.margin_cache = el_margins(object.dom);
-		object.shell_cache = (
-			typeof(el_shell) === "function"
-			? el_shell(object.dom)
-			: {x: 0, y: 0}
-		);
-		object.margin_cache_key = object.css;
-		object.margin_cache_font = object.font_size;
-		object.margin_cache_zoom = zoom;
-		object.margin_cached = true;
-	}
+	if (!workspace_margin_fresh(object, zoom))
+		workspace_margin_fill(object, zoom);
 
 	const	edge = object.margin_cache;
 	const	shell = object.shell_cache || {x: 0, y: 0};
@@ -1504,6 +1566,13 @@ function
 	for (let i = 0; i < list.length; i++)
 	{
 		const	object = list[i];
+
+		if (object.culled)
+		{
+			workspace_bake_hidden(object, world_x, world_y);
+			continue ;
+		}
+
 		const	placed = workspace_bake_one(
 			object, i, zoom, world_x, world_y, base_x, base_y,
 			scale || WORKSPACE_UNIT
@@ -1527,6 +1596,32 @@ function
 			placed.k || WORKSPACE_UNIT
 		);
 	}
+}
+
+/*
+**	A hidden object is not written to the DOM; only its place in the spatial
+**	index is kept current (so culling can find it again), and it is baked
+**	for real when it comes back into view.
+*/
+
+function
+	workspace_bake_hidden(object, world_x, world_y)
+{
+	object.bake_stale = true;
+
+	if (!object.dom || object.flow)
+		return ;
+
+	const	ax = world_x + object.x;
+	const	ay = world_y + object.y;
+	const	box = spatial_world_aabb(ax, ay, object.width, object.height, object.rotation);
+
+	spatial_update(object, box.min_x, box.min_y, box.max_x, box.max_y);
+
+	const	page = object.type === "page";
+
+	for (const child of object.children)
+		workspace_bake_hidden(child, page ? 0 : ax, page ? 0 : ay);
 }
 
 function
@@ -1558,6 +1653,7 @@ function
 		node = node.parent;
 	}
 
+	workspace_prime_margins([object], zoom);
 	layout_resolve(
 		object,
 		parent ? parent.width : 0,
@@ -1568,7 +1664,11 @@ function
 		layout_resolve_list(object.children, object.width, object.height);
 
 	const	list = parent ? parent.children : workspace.objects;
-	const	index = list.indexOf(object);
+	const	index = (
+		list[object.bake_index] === object
+		? object.bake_index
+		: list.indexOf(object)
+	);
 
 	workspace.painting = true;
 
@@ -1600,6 +1700,23 @@ function
 function
 	workspace_bake_objects(objects)
 {
+	const	lists = new Set();
+
+	for (const object of objects)
+	{
+		const	list = object.parent ? object.parent.children : workspace.objects;
+
+		if (!lists.has(list))
+		{
+			lists.add(list);
+
+			for (let i = 0; i < list.length; i++)
+				list[i].bake_index = i;
+		}
+	}
+
+	workspace_prime_margins(objects, workspace.baked_zoom);
+
 	for (const object of objects)
 		workspace_bake_subtree(object);
 
@@ -1658,6 +1775,7 @@ function
 	workspace.snap_zoom = workspace.camera.zoom;
 	workspace.bake_stamp = (workspace.bake_stamp || 0) + 1;
 	workspace_rescale_space(workspace.objects, zoom);
+	workspace_prime_margins(workspace.objects, zoom);
 	layout_resolve_list(workspace.objects, 0, 0);
 	workspace.painting = true;
 	workspace_bake_list(workspace.objects, zoom, 0, 0, 0, 0);
@@ -1838,7 +1956,7 @@ function
 function
 	workspace_screen_to_world(client_x, client_y)
 {
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 
 	return (
 		{
@@ -1863,10 +1981,48 @@ function
 	);
 }
 
+/*
+**	The viewport only moves or resizes with the window or the panels around
+**	it, but reading its rectangle forces a layout whenever anything was
+**	written before. It is read once and kept until it can have changed.
+*/
+
+const	VIEWPORT_RECT = {rect: null};
+
+function
+	workspace_viewport_rect()
+{
+	if (!VIEWPORT_RECT.rect)
+	{
+		const	rect = workspace.viewport.getBoundingClientRect();
+
+		VIEWPORT_RECT.rect = {
+			left: rect.left, top: rect.top,
+			right: rect.right, bottom: rect.bottom,
+			width: rect.width, height: rect.height,
+			x: rect.left, y: rect.top
+		};
+	}
+
+	return (VIEWPORT_RECT.rect);
+}
+
+function
+	workspace_viewport_forget()
+{
+	VIEWPORT_RECT.rect = null;
+}
+
+window.addEventListener("resize", workspace_viewport_forget);
+window.addEventListener("scroll", workspace_viewport_forget, true);
+
+if (window.ResizeObserver)
+	new ResizeObserver(workspace_viewport_forget).observe(workspace.viewport);
+
 function
 	workspace_visible_bounds(margin)
 {
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 	const	a = workspace_screen_to_world(rect.left, rect.top);
 	const	b = workspace_screen_to_world(rect.left + rect.width, rect.top + rect.height);
 	const	view_w = Math.abs(b.x - a.x);
@@ -1940,7 +2096,7 @@ function
 {
 	workspace.pan_goal = null;
 
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 	const	goal = (
 		workspace.zoom_goal &&
 		workspace.zoom_goal.at + SETTINGS.zoom_glide_hold > Date.now()
@@ -2001,7 +2157,7 @@ function
 function
 	workspace_zoom_at(client_x, client_y, factor)
 {
-	const	rect = workspace.viewport.getBoundingClientRect();
+	const	rect = workspace_viewport_rect();
 	const	mouse_x = client_x - rect.left;
 	const	mouse_y = client_y - rect.top;
 	const	world = workspace_screen_to_world(client_x, client_y);
@@ -2184,7 +2340,7 @@ function
 
 		for (const object of candidates)
 		{
-			if (list.indexOf(object) < 0)
+			if ((object.parent || null) !== parent || object.detached || object.released)
 				continue ;
 
 			const	box = object.spatial_box;
@@ -2267,17 +2423,125 @@ function
 	workspace_update();
 }
 
+/*
+**	Culling.
+**
+**	Objects well outside the camera get the off_view class, which takes them
+**	out of rendering altogether (display: none): no style, layout, paint,
+**	hit testing or resize tracking is spent on them, however many there are.
+**	Only the objects that are shown, plus the ones found in view, are visited
+**	on each pass, so a pass costs what is on screen, not the whole scene.
+**
+**	A hidden node has no geometry to read, so anything that is selected,
+**	hovered, edited or scoped (and everything above and below it) stays
+**	shown, and workspace_cull_wake brings an object back before it is read.
+*/
+
 function
-	workspace_cull_auto(object, node)
+	workspace_tree_changed()
 {
-	if (object.cv_marked)
+	workspace.tree_version++;
+}
+
+function
+	workspace_cull_enter(object)
+{
+	if (object.culled)
 		return ;
 
-	object.cv_marked = true;
-	node.classList.add("cv_auto");
+	workspace.cull_shown.add(object);
+	workspace.cull_dirty = true;
 
-	if (object.watcher)
-		object.watcher.takeRecords();
+	if (workspace.cull_timer === null && typeof(workspace_cull_pump) === "function")
+		workspace_cull_pump();
+}
+
+function
+	workspace_cull_awake()
+{
+	const	awake = new Set();
+
+	if (typeof(editor) === "undefined")
+		return (awake);
+
+	const	lift = function(object)
+	{
+		for (let node = object; node && !awake.has(node); node = node.parent)
+			awake.add(node);
+	};
+	const	sink = function(object)
+	{
+		awake.add(object);
+
+		for (const child of object.children)
+			sink(child);
+	};
+	const	hold = function(object)
+	{
+		if (!object)
+			return ;
+
+		lift(object);
+		sink(object);
+	};
+
+	for (const object of editor.selection)
+		hold(object);
+
+	if (editor.clone_sources)
+		for (const object of editor.clone_sources)
+			hold(object);
+
+	hold(editor.hover);
+	hold(editor.scope);
+	hold(editor.drop_target);
+
+	if (editor.editing_text)
+		hold(editor.editing_text.object);
+
+	return (awake);
+}
+
+function
+	workspace_cull_wake(object)
+{
+	if (!object)
+		return ;
+
+	const	chain = [];
+
+	for (let node = object.parent; node; node = node.parent)
+		chain.unshift(node);
+
+	for (const node of chain)
+		workspace_cull_show_now(node);
+
+	const	sink = function(node)
+	{
+		workspace_cull_show_now(node);
+
+		for (const child of node.children)
+			sink(child);
+	};
+
+	sink(object);
+}
+
+function
+	workspace_cull_show_now(object)
+{
+	if (object.culled)
+		workspace_cull_show(object);
+
+	if (object.bake_stale && object.dom)
+		workspace_bake_subtree(object);
+}
+
+function
+	workspace_cull_wake_all(objects)
+{
+	for (const object of objects)
+		workspace_cull_wake(object);
 }
 
 function
@@ -2291,10 +2555,18 @@ function
 		return ;
 
 	object.culled = false;
+	object.view_miss = 0;
+	workspace.cull_shown.add(object);
 	node.classList.remove("off_view");
+
+	if (object.sizer)
+		object.sizer.observe(node);
 
 	if (object.watcher)
 		object.watcher.takeRecords();
+
+	if (object.bake_stale || (!object.bake_exact && object.bake_stamp !== workspace.bake_stamp))
+		workspace_stage(object);
 }
 
 function
@@ -2308,6 +2580,11 @@ function
 		return ;
 
 	object.culled = true;
+	workspace.cull_shown.delete(object);
+
+	if (object.sizer)
+		object.sizer.unobserve(node);
+
 	node.classList.add("off_view");
 
 	if (object.watcher)
@@ -2345,7 +2622,10 @@ function
 	);
 	const	now = Date.now();
 
-	if (workspace_cull_moved() && (!live || now - (workspace.cull_at || 0) >= SETTINGS.cull_live_ms))
+	if (
+		(workspace_cull_moved() || workspace.cull_dirty) &&
+		(!live || now - (workspace.cull_at || 0) >= SETTINGS.cull_live_ms)
+	)
 	{
 		workspace.cull_at = now;
 
@@ -2368,10 +2648,11 @@ function
 	const	work = workspace.work_queue;
 
 	let	budget = SETTINGS.cull_show_budget;
+	let	head = 0;
 
-	while (queue.length && budget > 0)
+	while (head < queue.length && budget > 0)
 	{
-		const	object = queue.shift();
+		const	object = queue[head++];
 
 		object.queued = false;
 
@@ -2383,23 +2664,24 @@ function
 
 		budget--;
 		workspace_cull_show(object);
-
-		if (!object.bake_exact && object.bake_stamp !== workspace.bake_stamp)
-			workspace_stage(object);
 	}
+
+	queue.splice(0, head);
 
 	let	bakes = workspace.interacting ? SETTINGS.cull_bake_budget_live : SETTINGS.cull_bake_budget;
 
-	while (work.length && bakes > 0)
+	head = 0;
+
+	while (head < work.length && bakes > 0)
 	{
-		const	object = work.shift();
+		const	object = work[head++];
 
 		object.staged = false;
 
 		if (!object.dom || !object.dom.isConnected || object.culled)
 			continue ;
 
-		if (object.bake_stamp === workspace.bake_stamp || object.bake_exact)
+		if (!object.bake_stale && (object.bake_stamp === workspace.bake_stamp || object.bake_exact))
 			continue ;
 
 		bakes--;
@@ -2407,7 +2689,9 @@ function
 		workspace_bake_stamp(object, workspace.bake_stamp);
 	}
 
-	if (!queue.length && !work.length && !workspace_cull_moved())
+	work.splice(0, head);
+
+	if (!queue.length && !work.length && !workspace_cull_moved() && !workspace.cull_dirty)
 		workspace_cull_stop();
 }
 
@@ -2429,56 +2713,65 @@ function
 }
 
 function
-	workspace_cull_list(list, stamp)
+	workspace_cull_one(object, stamp, awake)
 {
-	for (const object of list)
+	const	node = object.dom;
+
+	if (!node || object.detached || object.released || !node.isConnected)
 	{
-		const	node = object.dom;
+		workspace.cull_shown.delete(object);
+		return ;
+	}
 
-		if (!node)
-			continue ;
+	const	keep = (
+		object.flow || object.type === "page" ||
+		node.classList.contains("is_editing") || awake.has(object)
+	);
 
-		const	keep = object.flow || object.type === "page" || node.classList.contains("is_editing");
+	if (object.view_mark === stamp)
+		object.view_miss = 0;
+	else
+		object.view_miss = (object.view_miss || 0) + 1;
 
-		if (!keep)
-			workspace_cull_auto(object, node);
+	let	off = !keep && object.view_miss > SETTINGS.cull_grace;
 
-		if (object.view_mark === stamp)
-			object.view_miss = 0;
+	if (off && !object.culled && workspace.hide_budget <= 0)
+	{
+		off = false;
+		workspace.cull_dirty = true;
+	}
+
+	if (off)
+	{
+		if (!object.culled)
+			workspace.hide_budget--;
+
+		workspace_cull_hide(object);
+	}
+	else if (object.culled)
+	{
+		if (keep || workspace.show_budget > 0)
+		{
+			workspace.show_budget--;
+			workspace_cull_show(object);
+		}
 		else
-			object.view_miss = (object.view_miss || 0) + 1;
+			workspace_cull_queue(object);
+	}
 
-		const	off = !keep && object.view_miss > SETTINGS.cull_grace;
-
-		if (off)
+	if (
+		!off && !object.culled &&
+		(object.bake_stale || (!object.bake_exact && object.bake_stamp !== workspace.bake_stamp))
+	)
+	{
+		if (workspace.bake_budget > 0)
 		{
-			workspace_cull_hide(object);
+			workspace.bake_budget--;
+			workspace_bake_subtree(object);
+			workspace_bake_stamp(object, workspace.bake_stamp);
 		}
-		else if (object.culled)
-		{
-			if (workspace.show_budget > 0)
-			{
-				workspace.show_budget--;
-				workspace_cull_show(object);
-			}
-			else
-				workspace_cull_queue(object);
-		}
-
-		if (!off && !object.culled && !object.bake_exact && object.bake_stamp !== workspace.bake_stamp)
-		{
-			if (workspace.bake_budget > 0)
-			{
-				workspace.bake_budget--;
-				workspace_bake_subtree(object);
-				workspace_bake_stamp(object, workspace.bake_stamp);
-			}
-			else
-				workspace_stage(object);
-		}
-
-		if (object.children.length)
-			workspace_cull_list(object.children, stamp);
+		else
+			workspace_stage(object);
 	}
 }
 
@@ -2493,14 +2786,27 @@ function
 	workspace.view_stamp = stamp;
 	workspace.bake_budget = workspace.interacting ? SETTINGS.cull_bake_budget_live : SETTINGS.cull_bake_budget;
 	workspace.show_budget = SETTINGS.cull_show_budget;
+	workspace.hide_budget = SETTINGS.cull_hide_budget;
 	workspace.cull_zoom = workspace.camera.zoom;
 	workspace.cull_x = workspace.camera.x;
 	workspace.cull_y = workspace.camera.y;
+	workspace.cull_dirty = false;
 
 	for (const object of found)
 		object.view_mark = stamp;
 
-	workspace_cull_list(workspace.objects, stamp);
+	const	awake = workspace_cull_awake();
+	const	visit = new Set(found);
+
+	for (const object of workspace.cull_shown)
+		visit.add(object);
+
+	for (const object of awake)
+		visit.add(object);
+
+	for (const object of visit)
+		workspace_cull_one(object, stamp, awake);
+
 	workspace_cull_pump();
 }
 

@@ -70,6 +70,49 @@ function
 
 
 /*
+**	Margin / padding being dragged: the edited edges at full strength and an
+**	animated column of arrows in the band of the side under the pointer.
+*/
+
+function
+	overlay_space_drag(drag)
+{
+	for (const line of drag.lines)
+	{
+		const	node = overlay_take("space_line", "ov_space_line");
+		const	dx = line.b.x - line.a.x;
+		const	dy = line.b.y - line.a.y;
+
+		node.style.left = line.a.x + "px";
+		node.style.top = line.a.y + "px";
+		node.style.width = Math.hypot(dx, dy) + "px";
+		node.style.height = "0px";
+		node.style.transform = "rotate(" + (Math.atan2(dy, dx) * 180 / Math.PI) + "deg)";
+	}
+
+	for (const band of drag.bands)
+	{
+		const	node = overlay_take("space_box", "ov_space_box");
+
+		overlay_box(node, band.x, band.y, band.width, band.height, band.angle);
+	}
+
+	if (drag.arrows)
+	{
+		const	node = overlay_take("space_arrows", "ov_space_arrows");
+		const	arrows = drag.arrows;
+
+		node.className = "ov_space_arrows ov_space_arrows_" + drag.kind;
+		node.style.left = arrows.x + "px";
+		node.style.top = arrows.y + "px";
+		node.style.width = "";
+		node.style.height = arrows.length + "px";
+		node.style.transform =
+			"translate(-50%, -50%) rotate(" + arrows.angle + "deg)";
+	}
+}
+
+/*
 **	The eight space buttons live in the markup, one per side and kind, so
 **	they are only moved and masked here rather than built on every focus.
 */
@@ -248,6 +291,9 @@ function
 				band.angle);
 		}
 
+	if (data.space_drag && !data.editing)
+		overlay_space_drag(data.space_drag);
+
 	if (data.frame)
 	{
 		const	node = overlay_take(
@@ -285,7 +331,10 @@ function
 			dot.style.transform = "";
 		}
 
-		const	label = overlay_take("label", "ov_label");
+		const	label = data.mode === "space" ? null : overlay_take("label", "ov_label");
+
+		if (label)
+		{
 
 		label.textContent = data.mode === "rotate"
 			? Math.round(data.rotation) + "\u00b0"
@@ -309,6 +358,7 @@ function
 
 		label.style.left = data.frame.cx + "px";
 		label.style.top = (under + 8) + "px";
+		}
 	}
 
 	if (data.radius_hover && !data.editing && !data.using)
@@ -412,6 +462,14 @@ function
 		label.style.left = ((measure.x1 + measure.x2) / 2) + "px";
 		label.style.top = ((measure.y1 + measure.y2) / 2 +
 			(horizontal ? -9 : 0)) + "px";
+	}
+
+	if (data.busy)
+	{
+		const	node = overlay_take("busy", "ov_busy");
+
+		overlay_box(node, data.busy.x, data.busy.y,
+			data.busy.width, data.busy.height, 0);
 	}
 
 	if (data.marquee)

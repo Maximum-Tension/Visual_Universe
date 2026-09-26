@@ -628,22 +628,81 @@ function
 
 	if (window.ResizeObserver && !object.sizer)
 	{
-		object.sizer = new ResizeObserver(
-			function()
-			{
-				if (workspace.painting)
-					return ;
-
-				if (typeof(editor) !== "undefined" && editor.mode !== "idle")
-					return ;
-
-				if (layout_sync(object))
-					workspace_update();
-			}
-		);
-
+		object.sizer = layout_sizer_for(object);
 		object.sizer.observe(object.dom);
 	}
+}
+
+/*
+**	One ResizeObserver for every object. The browser checks each observer
+**	instance on every frame, so thousands of them (one per object) cost
+**	time even when nothing changes; a single shared one does not. Each
+**	object still gets a handle with observe, unobserve and disconnect.
+*/
+
+const	LAYOUT_SIZER = {
+	observer: null,
+	targets: new Map()
+};
+
+function
+	layout_sizer_fire(entries)
+{
+	if (workspace.painting)
+		return ;
+
+	if (typeof(editor) !== "undefined" && editor.mode !== "idle")
+		return ;
+
+	let	changed = false;
+
+	for (const entry of entries)
+	{
+		const	object = LAYOUT_SIZER.targets.get(entry.target);
+
+		if (object && object.dom === entry.target && layout_sync(object))
+			changed = true;
+	}
+
+	if (changed)
+		workspace_update();
+}
+
+function
+	layout_sizer_for(object)
+{
+	if (!LAYOUT_SIZER.observer)
+		LAYOUT_SIZER.observer = new ResizeObserver(layout_sizer_fire);
+
+	const	observer = LAYOUT_SIZER.observer;
+	const	nodes = new Set();
+
+	return (
+		{
+			observe: function(node)
+			{
+				nodes.add(node);
+				LAYOUT_SIZER.targets.set(node, object);
+				observer.observe(node);
+			},
+			unobserve: function(node)
+			{
+				nodes.delete(node);
+				LAYOUT_SIZER.targets.delete(node);
+				observer.unobserve(node);
+			},
+			disconnect: function()
+			{
+				for (const node of nodes)
+				{
+					LAYOUT_SIZER.targets.delete(node);
+					observer.unobserve(node);
+				}
+
+				nodes.clear();
+			}
+		}
+	);
 }
 
 function

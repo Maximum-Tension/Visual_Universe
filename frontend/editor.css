@@ -357,3 +357,126 @@
 {
 	fill: #f2ff94;
 }
+
+/*
+**	Stands in for copies still being made in the background after an
+**	Alt + drag on a large selection.
+*/
+
+.ov_busy
+{
+	        position: absolute;
+	  pointer-events: none;
+	      background: rgba(13, 102, 255, 0.07);
+	transform-origin: 0 0;
+}
+
+.ov_busy::after
+{
+	      content: "";
+	     position: absolute;
+	         left: 50%;
+	          top: 50%;
+	        width: 28px;
+	       height: 28px;
+	       margin: -14px 0 0 -14px;
+	border-radius: 50%;
+	       border: 3px solid rgba(13, 102, 255, 0.22);
+	border-top-color: #0d66ff;
+	    animation: ov_busy_spin 0.75s linear infinite;
+	  will-change: transform;
+}
+
+@keyframes ov_busy_spin
+{
+	to
+	{
+		transform: rotate(360deg);
+	}
+}
+
+/*
+**	Holds the top level nodes of a large selection while it is dragged, so
+**	the whole selection moves as one composited layer.
+*/
+
+#content > .teo_drag_layer
+{
+	   position: absolute !important;
+	       left: 0;
+	        top: 0;
+	      width: 0;
+	     height: 0;
+	    contain: none !important;
+	will-change: transform;
+}
+
+#content > .teo_drag_layer > *
+{
+	position: absolute !important;
+}
+
+/*
+**	Margin / padding drag. The edges being set are drawn at full strength and
+**	a column of arrows (the arrow artwork turned to point down, tiled) flows
+**	through the band of the side under the pointer. The element is rotated to
+**	the direction the edge is moving; the tiles slide one step per cycle so
+**	the arrows travel the way they point.
+*/
+
+.ov_space_line
+{
+	        position: absolute;
+	  pointer-events: none;
+	transform-origin: 0 0;
+	      border-top: 1px dashed #f2ff94;
+	      margin-top: -0.5px;
+}
+
+.ov_space_box
+{
+	        position: absolute;
+	  pointer-events: none;
+	transform-origin: 0 0;
+	         outline: 1px dashed #ffb59c;
+	  outline-offset: -1px;
+}
+
+.ov_space_arrows
+{
+	         position: absolute;
+	   pointer-events: none;
+	            width: 12px;
+	transform-origin: 50% 50%;
+	  background-size: 12px 8px;
+	background-repeat: repeat-y;
+	background-position: 0 0;
+	        animation: ov_space_flow 0.5s linear infinite;
+	     -webkit-mask: linear-gradient(to bottom, transparent 0, #000 30%, #000 70%, transparent 100%);
+	             mask: linear-gradient(to bottom, transparent 0, #000 30%, #000 70%, transparent 100%);
+	          opacity: 0.85;
+	          z-index: 25;
+}
+
+.ov_space_arrows_padding
+{
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5L6 6L10.5 1.5' fill='none' stroke='%23f2ff94' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.ov_space_arrows_margin
+{
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5L6 6L10.5 1.5' fill='none' stroke='%23ffb59c' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+@keyframes ov_space_flow
+{
+	from
+	{
+		background-position: 0 0;
+	}
+
+	to
+	{
+		background-position: 0 8px;
+	}
+}
