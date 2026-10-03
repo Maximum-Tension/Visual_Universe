@@ -480,3 +480,52 @@
 		background-position: 0 8px;
 	}
 }
+
+/*
+**	The one margin or padding band set by the button under the pointer.
+*/
+
+.ov_space_focus
+{
+	        position: absolute;
+	  pointer-events: none;
+	transform-origin: 0 0;
+	  outline-offset: -1px;
+}
+
+.ov_space_focus_margin
+{
+	background: rgba(246, 178, 107, 0.28);
+	   outline: 1px dashed rgba(246, 178, 107, 1);
+}
+
+.ov_space_focus_padding
+{
+	background: rgba(147, 196, 125, 0.28);
+	   outline: 1px dashed rgba(147, 196, 125, 1);
+}
+
+/*
+**	Hint of a margin / padding button that is not revealed yet: a thin line
+**	where the pill would lie.
+*/
+
+.ov_space_ghost
+{
+	        position: absolute;
+	  pointer-events: none;
+	transform-origin: 50% 50%;
+	   border-radius: 1px;
+	         opacity: 0.85;
+	         z-index: 19;
+}
+
+.ov_space_ghost_padding
+{
+	background: #f2ff94;
+}
+
+.ov_space_ghost_margin
+{
+	background: #ffb59c;
+}

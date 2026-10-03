@@ -40,6 +40,7 @@ const	SETTINGS = {
 	space_clash: 26,
 	space_keep: 26,
 	space_gap: 3,
+	space_ghost_reach: 60,
 	space_arrow_min: 18,
 	space_arrow_max: 140,
 	space_ease: 0.2,

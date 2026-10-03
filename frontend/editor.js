@@ -3762,6 +3762,7 @@ function
 
 const	SPACE_KINDS = ["padding", "margin"];
 const	SPACE_TIP_AT_PARTNER = false;
+const	SPACE_JOIN = false;
 
 const	SUBPIXEL = {
 	enabled: true,
@@ -3904,7 +3905,7 @@ function
 }
 
 function
-	editor_space_zones(frame)
+	editor_space_zones(frame, every)
 {
 	if (!frame || !frame.single || !frame.object || !frame.object.dom)
 		return ([]);
@@ -3991,14 +3992,20 @@ function
 			Math.abs(r_margin - r_padding) / unit, touch
 		);
 
+		/*
+		**	The buttons used to be drawn joining up (notched shapes, shifted
+		**	sideways) as a margin and a padding button met. They are kept
+		**	apart by editor_space_settle now, so each stays a whole pill.
+		*/
+
 		return (
 			{
 				frame: margin_side,
 				margin: margin_side + ":margin",
 				padding: padding_side + ":padding",
 				crossed: crossed,
-				level: level,
-				shift: (level === null ? 0 : SPACE_SEAM[level]) * unit
+				level: SPACE_JOIN ? level : null,
+				shift: (!SPACE_JOIN || level === null ? 0 : SPACE_SEAM[level]) * unit
 			}
 		);
 	};
@@ -4115,17 +4122,46 @@ function
 	**	near the pointer (or the one being dragged) kept.
 	*/
 
-	return (
-		editor_space_settle(out, axes).filter(
-			function(zone)
-			{
-				if (solo)
-					return (solo === zone.name);
+	const	settled = editor_space_settle(out, axes);
 
-				return (point && Math.hypot(point.x - zone.cx, point.y - zone.cy) <= zone.room);
-			}
-		)
-	);
+	for (const zone of settled)
+	{
+		zone.shown = (
+			solo
+			? solo === zone.name
+			: !!point && Math.hypot(point.x - zone.cx, point.y - zone.cy) <= zone.room
+		);
+	}
+
+	return (every ? settled : settled.filter(function(zone){return (zone.shown);}));
+}
+
+/*
+**	Where the hidden buttons are. Every button that is not revealed yet is
+**	hinted by a thin line in its colour along where the pill would lie, so a
+**	button that moved (to the middle of the content box, say) can still be
+**	found. Only while the pointer is on or near the element.
+*/
+
+function
+	editor_space_ghosts(frame, zones)
+{
+	const	point = editor.space_point;
+
+	if (!point || !zones.length)
+		return ([]);
+
+	const	axes = editor_frame_axes(frame);
+	const	dx = point.x - axes.origin.x;
+	const	dy = point.y - axes.origin.y;
+	const	u = dx * axes.ux.x + dy * axes.ux.y;
+	const	v = dx * axes.uy.x + dy * axes.uy.y;
+	const	near = SETTINGS.space_ghost_reach;
+
+	if (u < -near || v < -near || u > axes.width + near || v > axes.height + near)
+		return ([]);
+
+	return (zones.filter(function(zone){return (!zone.shown);}));
 }
 
 /*
@@ -4210,8 +4246,10 @@ function
 **	  neighbouring sides (top/right, ...) step outwards along their own
 **	  edge normal, whichever of the two needs the shorter step.
 **
-**	A margin and a padding button of the same side are left to the paired
-**	artwork, which is drawn to meet. Positions ease towards the result.
+**	  the margin and padding buttons of one side step apart across their
+**	  edge, half each, the outer one (the margin, on a tie) outwards.
+**
+**	Positions ease towards the result.
 */
 
 const	SPACE_TURN = {
@@ -4274,10 +4312,6 @@ function
 			{
 				const	a = boxes[i];
 				const	b = boxes[j];
-
-				if (a.zone.side === b.zone.side)
-					continue ;
-
 				const	au = a.u + a.du;
 				const	av = a.v + a.dv;
 				const	bu = b.u + b.du;
@@ -4289,6 +4323,20 @@ function
 					continue ;
 
 				moved = true;
+
+				if (a.zone.side === b.zone.side)
+				{
+					const	o = SPACE_OUT[a.zone.side];
+					const	pa = au * o.u + av * o.v;
+					const	pb = bu * o.u + bv * o.v;
+					const	reach = o.u ? reach_u : reach_v;
+					const	a_out = pa > pb || (pa === pb && a.zone.kind === "margin");
+					const	short = reach - Math.abs(pa - pb);
+
+					nudge(a, o, (a_out ? 1 : -1) * short / 2);
+					nudge(b, o, (a_out ? -1 : 1) * short / 2);
+					continue ;
+				}
 
 				if (SPACE_FACING[a.zone.side] === b.zone.side)
 				{
@@ -4576,6 +4624,64 @@ function
 				length: length,
 				angle: Math.atan2(flow.y, flow.x) * 180 / Math.PI - 90
 			}
+		}
+	);
+}
+
+/*
+**	The band a hovered margin or padding button sets: the strip between the
+**	edge and where that side's padding ends (inside) or margin ends (outside,
+**	or over the element for a negative margin).
+*/
+
+function
+	editor_space_focus_view(frame, zone)
+{
+	const	object = editor.selection[0];
+
+	if (!object || !zone)
+		return (null);
+
+	const	axes = editor_frame_axes(frame);
+	const	zoom = workspace.camera.zoom || 1;
+	const	values = editor_space_values(object);
+	const	w = axes.width;
+	const	h = axes.height;
+	const	side = zone.side;
+	const	d = ((zone.kind === "padding" ? values.padding : values.margin)[side] || 0) * zoom;
+	let		r = null;
+
+	if (!d)
+		return (null);
+
+	if (zone.kind === "padding")
+	{
+		if (side === "top")
+			r = [0, 0, w, d];
+		else if (side === "bottom")
+			r = [0, h - d, w, d];
+		else if (side === "left")
+			r = [0, 0, d, h];
+		else
+			r = [w - d, 0, d, h];
+	}
+	else if (side === "top")
+		r = d > 0 ? [0, -d, w, d] : [0, 0, w, -d];
+	else if (side === "bottom")
+		r = d > 0 ? [0, h, w, d] : [0, h + d, w, -d];
+	else if (side === "left")
+		r = d > 0 ? [-d, 0, d, h] : [0, 0, -d, h];
+	else
+		r = d > 0 ? [w, 0, d, h] : [w + d, 0, -d, h];
+
+	return (
+		{
+			kind: zone.kind,
+			x: axes.origin.x + axes.ux.x * r[0] + axes.uy.x * r[1],
+			y: axes.origin.y + axes.ux.y * r[0] + axes.uy.y * r[1],
+			width: r[2],
+			height: r[3],
+			angle: frame.angle || 0
 		}
 	);
 }
@@ -5027,6 +5133,25 @@ function
 	const	margins = tuning ? [] : editor_band_screens("el_margin_bands_local");
 	const	paddings = tuning ? [] : editor_ring_screens("el_padding_ring_local");
 	const	space_drag = tuning && frame && frame.single ? editor_space_drag_view(frame) : null;
+	const	space_focus = (
+		!tuning && editor.mode === "idle" && editor.space_hover && frame && frame.single
+		? editor_space_focus_view(frame, editor.space_hover)
+		: null
+	);
+
+	/*
+	**	While the pointer is on a margin or padding button, only that one
+	**	band is lit; the bands that merely lie under the pointer stay quiet.
+	*/
+
+	if (space_focus)
+	{
+		for (const band of margins)
+			band.hot = false;
+
+		for (const ring of paddings)
+			ring.hot = false;
+	}
 	const	gaps = editor_band_screens("el_gap_bands_local");
 	let		hover = null;
 
@@ -5122,6 +5247,7 @@ function
 	}
 
 	const	radii = frame && !editor.fast && editor.mode !== "space" ? editor_radius_zones(frame) : [];
+	const	every_space = frame && !editor.fast && !tuning ? editor_space_zones(frame, true) : [];
 	const	label_point = function(zone)
 	{
 		const	len = Math.hypot(zone.label_dx, zone.label_dy) || 1;
@@ -5179,8 +5305,10 @@ function
 			handles: frame && !editor.fast ? editor_handle_rects(frame) : [],
 			rotates: frame && !editor.fast ? editor_rotate_zones(frame) : [],
 			radii: radii,
-			spaces: frame && !editor.fast && !tuning ? editor_space_zones(frame) : [],
+			spaces: every_space.filter(function(zone){return (zone.shown);}),
+			space_ghosts: frame ? editor_space_ghosts(frame, every_space) : [],
 			space_drag: space_drag,
+			space_focus: space_focus,
 			margins: margins,
 			paddings: paddings,
 			space_label: space_label,

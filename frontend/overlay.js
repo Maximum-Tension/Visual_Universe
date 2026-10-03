@@ -294,6 +294,15 @@ function
 	if (data.space_drag && !data.editing)
 		overlay_space_drag(data.space_drag);
 
+	if (data.space_focus && !data.editing)
+	{
+		const	focus = data.space_focus;
+		const	node = overlay_take("space_focus", "ov_space_focus");
+
+		node.className = "ov_space_focus ov_space_focus_" + focus.kind;
+		overlay_box(node, focus.x, focus.y, focus.width, focus.height, focus.angle);
+	}
+
 	if (data.frame)
 	{
 		const	node = overlay_take(
@@ -486,6 +495,20 @@ function
 		overlay_box(node, data.marquee.x, data.marquee.y,
 			data.marquee.width, data.marquee.height, 0);
 	}
+
+	if (!data.editing)
+		for (const zone of data.space_ghosts || [])
+		{
+			const	node = overlay_take("space_ghost", "ov_space_ghost");
+			const	long = Math.max(zone.width, zone.height);
+
+			node.className = "ov_space_ghost ov_space_ghost_" + zone.kind;
+			node.style.left = (zone.cx - 1) + "px";
+			node.style.top = (zone.cy - long / 2) + "px";
+			node.style.width = "2px";
+			node.style.height = long + "px";
+			node.style.transform = "rotate(" + zone.angle + "deg)";
+		}
 
 	overlay_spaces(data.editing ? null : data.spaces);
 
