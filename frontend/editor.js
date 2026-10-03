@@ -4686,6 +4686,59 @@ function
 	);
 }
 
+/*
+**	Margin / padding history. A drag is one step: the four values of the
+**	kind that was dragged, and the element's shape (its size can change when
+**	the paddings stop fitting), before and after.
+*/
+
+function
+	editor_space_apply(object, kind, values, shape)
+{
+	if (shape)
+		editor_restore(object, shape);
+
+	for (const side of SPACE_SIDES)
+		editor_space_write(object, kind, side, values[side] || 0);
+
+	if (shape)
+		editor_restore(object, shape);
+
+	workspace_bake_objects([object]);
+}
+
+function
+	editor_space_record(object, space)
+{
+	const	kind = space.kind;
+	const	before = Object.assign({}, space.start);
+	const	shape_before = space.shape;
+	const	after = editor_space_start(object, kind);
+	const	shape_after = editor_capture_model(object);
+	let		changed = (
+		shape_before.width !== shape_after.width ||
+		shape_before.height !== shape_after.height ||
+		shape_before.x !== shape_after.x ||
+		shape_before.y !== shape_after.y
+	);
+
+	for (const side of SPACE_SIDES)
+	{
+		if (Math.abs((before[side] || 0) - (after[side] || 0)) > 1E-6)
+			changed = true;
+	}
+
+	if (!changed)
+		return ;
+
+	editor_history_push(
+		{
+			undo: function(){editor_space_apply(object, kind, before, shape_before);},
+			redo: function(){editor_space_apply(object, kind, after, shape_after);}
+		}
+	);
+}
+
 function
 	editor_space_drag(event)
 {
@@ -5804,6 +5857,11 @@ function
 
 	if (editor.mode === "space")
 	{
+		const	space = editor.space;
+
+		if (space && space.object)
+			editor_space_apply(space.object, space.kind, space.start, space.shape);
+
 		editor.space = null;
 		editor.mode = "idle";
 		workspace_bake();
@@ -6026,6 +6084,8 @@ function
 			side: space.side,
 			kind: space.kind,
 			start: editor_space_start(object, space.kind),
+			shape: editor_capture_model(object),
+			object: object,
 			value: space.value,
 			origin: {
 				x: event.clientX - rect.left,
@@ -7828,6 +7888,7 @@ function
 		return ;
 
 	const	spaced = editor.mode === "space" ? editor.selection[0] : null;
+	const	spacing = spaced ? editor.space : null;
 
 	if (workspace.viewport.releasePointerCapture &&
 		workspace.viewport.hasPointerCapture(editor.pointer_id))
@@ -7997,6 +8058,9 @@ function
 
 	if (spaced && typeof(layout_sync) === "function" && layout_sync(spaced))
 		workspace_update();
+
+	if (spaced && spacing)
+		editor_space_record(spaced, spacing);
 
 	workspace_space_sync();
 	editor_sync_focus();
