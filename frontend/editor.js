@@ -4085,15 +4085,6 @@ function
 			const	cy = axis.mid.y + axis.tangent.y * along + axis.normal.y * wall.reach[kind];
 			const	value = kind === "margin" ? wall.mar : wall.pad;
 			const	room = value ? SETTINGS.space_reveal : SETTINGS.space_reveal_bare;
-			const	near = point && Math.hypot(point.x - cx, point.y - cy) <= room;
-
-			if (solo)
-			{
-				if (solo !== side + ":" + kind)
-					continue ;
-			}
-			else if (!near)
-				continue ;
 
 			out.push(
 				{
@@ -4111,13 +4102,30 @@ function
 					mirror: want !== rest,
 					tangent: axis.tangent,
 					head: head,
+					room: room,
 					grab: Math.max(SETTINGS.space_grab, box.width * unit)
 				}
 			);
 		}
 	}
 
-	return (editor_space_settle(out));
+	/*
+	**	All eight are placed first, so a button's place never depends on
+	**	which of the others happen to be revealed; only then are the ones
+	**	near the pointer (or the one being dragged) kept.
+	*/
+
+	return (
+		editor_space_settle(out, axes).filter(
+			function(zone)
+			{
+				if (solo)
+					return (solo === zone.name);
+
+				return (point && Math.hypot(point.x - zone.cx, point.y - zone.cy) <= zone.room);
+			}
+		)
+	);
 }
 
 /*
@@ -4189,86 +4197,148 @@ function
 	}
 }
 
+/*
+**	Keeps the buttons from touching. Each button is a pill lying along its
+**	edge, so in the element's own frame (u along the top edge, v down the
+**	left one) it is an axis-aligned box. Overlapping pairs are pushed apart
+**	until every pair is at least space_gap apart:
+**
+**	  facing sides (top/bottom, left/right) slide along their edges, each
+**	  half the way, turning one way round the element:
+**	    top -> right, right -> down, bottom -> left, left -> up
+**
+**	  neighbouring sides (top/right, ...) step outwards along their own
+**	  edge normal, whichever of the two needs the shorter step.
+**
+**	A margin and a padding button of the same side are left to the paired
+**	artwork, which is drawn to meet. Positions ease towards the result.
+*/
+
+const	SPACE_TURN = {
+	top: {u: 1, v: 0},
+	right: {u: 0, v: 1},
+	bottom: {u: -1, v: 0},
+	left: {u: 0, v: -1}
+};
+
+const	SPACE_OUT = {
+	top: {u: 0, v: -1},
+	right: {u: 1, v: 0},
+	bottom: {u: 0, v: 1},
+	left: {u: -1, v: 0}
+};
+
 function
-	editor_space_gives_way(zone, other)
-{
-	if (editor.space_hold === zone.name)
-		return (false);
-
-	if (zone.kind !== other.kind)
-		return (zone.kind === "margin");
-
-	if (editor.space_hold === other.name)
-		return (true);
-
-	return (SPACE_SIDES.indexOf(zone.side) > SPACE_SIDES.indexOf(other.side));
-}
-
-function
-	editor_space_settle(zones)
+	editor_space_settle(zones, axes)
 {
 	if (!editor.space_ease)
 		editor.space_ease = {};
 
 	const	ease = editor.space_ease;
-	const	clash = SETTINGS.space_clash;
-	const	wants = [];
+	const	gap = SETTINGS.space_gap;
+	const	boxes = zones.map(
+		function(zone)
+		{
+			const	dx = zone.cx - axes.origin.x;
+			const	dy = zone.cy - axes.origin.y;
+			const	along = zone.side === "top" || zone.side === "bottom";
+			const	long = Math.max(zone.width, zone.height) / 2;
+			const	thin = Math.min(zone.width, zone.height) / 2;
 
-	for (const zone of zones)
+			return (
+				{
+					zone: zone,
+					u: dx * axes.ux.x + dy * axes.ux.y,
+					v: dx * axes.uy.x + dy * axes.uy.y,
+					hu: along ? long : thin,
+					hv: along ? thin : long,
+					du: 0,
+					dv: 0
+				}
+			);
+		}
+	);
+	const	nudge = function(box, vector, amount)
 	{
-		let	want = 0;
-		let	away = 0;
+		box.du += vector.u * amount;
+		box.dv += vector.v * amount;
+	};
 
-		for (const other of zones)
+	for (let pass = 0; pass < 16; pass++)
+	{
+		let	moved = false;
+
+		for (let i = 0; i < boxes.length; i++)
+		{
+			for (let j = i + 1; j < boxes.length; j++)
 			{
-				if (other === zone || other.side === zone.side)
+				const	a = boxes[i];
+				const	b = boxes[j];
+
+				if (a.zone.side === b.zone.side)
 					continue ;
 
-				if (other.kind !== zone.kind &&
-					SPACE_FACING[zone.side] === other.side)
+				const	au = a.u + a.du;
+				const	av = a.v + a.dv;
+				const	bu = b.u + b.du;
+				const	bv = b.v + b.dv;
+				const	reach_u = a.hu + b.hu + gap;
+				const	reach_v = a.hv + b.hv + gap;
+
+				if (Math.abs(au - bu) >= reach_u - 0.01 || Math.abs(av - bv) >= reach_v - 0.01)
 					continue ;
 
-				if (!editor_space_gives_way(zone, other))
+				moved = true;
+
+				if (SPACE_FACING[a.zone.side] === b.zone.side)
+				{
+					const	ta = SPACE_TURN[a.zone.side];
+					const	reach = ta.u ? reach_u : reach_v;
+					const	apart = ta.u ? (au - bu) * ta.u : (av - bv) * ta.v;
+					const	short = reach - apart;
+
+					nudge(a, ta, short / 2);
+					nudge(b, SPACE_TURN[b.zone.side], short / 2);
 					continue ;
+				}
 
-				const	dx = zone.cx - other.cx;
-				const	dy = zone.cy - other.cy;
-				const	gap = Math.hypot(dx, dy);
+				const	oa = SPACE_OUT[a.zone.side];
+				const	ob = SPACE_OUT[b.zone.side];
+				const	need_a = oa.u ? reach_u - (au - bu) * oa.u : reach_v - (av - bv) * oa.v;
+				const	need_b = ob.u ? reach_u - (bu - au) * ob.u : reach_v - (bv - av) * ob.v;
 
-				if (gap >= clash || clash - gap <= want)
-					continue ;
-
-				want = clash - gap;
-
-				const	side = dx * zone.tangent.x + dy * zone.tangent.y;
-
-				away = side || zone.head;
+				if (need_a <= need_b)
+					nudge(a, oa, need_a);
+				else
+					nudge(b, ob, need_b);
 			}
+		}
 
-		wants.push({want: want, dir: away >= 0 ? 1 : -1});
+		if (!moved)
+			break ;
 	}
 
 	let	moving = false;
 
-	for (let i = 0; i < zones.length; i++)
+	for (const box of boxes)
 	{
-		const	zone = zones[i];
-		const	aim = wants[i];
-		const	was = ease[zone.name] || 0;
-		const	now = was + (aim.want - was) * SETTINGS.space_ease;
+		const	zone = box.zone;
+		const	was = ease[zone.name] || {u: 0, v: 0};
+		const	step = function(from, to)
+		{
+			const	now = from + (to - from) * SETTINGS.space_ease;
 
-		ease[zone.name] = Math.abs(now - aim.want) < 0.05 ? aim.want : now;
+			return (Math.abs(now - to) < 0.05 ? to : now);
+		};
+		const	now = {u: step(was.u || 0, box.du), v: step(was.v || 0, box.dv)};
 
-		if (ease[zone.name] !== aim.want)
+		ease[zone.name] = now;
+
+		if (now.u !== box.du || now.v !== box.dv)
 			moving = true;
 
-		if (!ease[zone.name])
-			continue ;
-
-		const	push = ease[zone.name] * aim.dir;
-
-		zone.cx += zone.tangent.x * push;
-		zone.cy += zone.tangent.y * push;
+		zone.cx += axes.ux.x * now.u + axes.uy.x * now.v;
+		zone.cy += axes.ux.y * now.u + axes.uy.y * now.v;
 	}
 
 	if (moving)
@@ -4561,7 +4631,32 @@ function
 	}
 
 	workspace_bake_objects([object]);
+	editor_space_follow(object);
 	editor_notify();
+}
+
+/*
+**	When the paddings no longer fit, the element grows past the size its
+**	styles ask for. The frame, handles and guides are drawn from the model,
+**	so the model's size follows the element while the drag lasts (the
+**	styles are left alone; the element is synced as usual on release).
+*/
+
+function
+	editor_space_follow(object)
+{
+	const	node = object.dom;
+
+	if (!node || object.flow || typeof(el_local) !== "function")
+		return ;
+
+	const	live = el_local(node);
+
+	if (live.width > 0 && Math.abs(live.width - object.width) >= 0.5)
+		object.width = live.width;
+
+	if (live.height > 0 && Math.abs(live.height - object.height) >= 0.5)
+		object.height = live.height;
 }
 
 const	RADIUS_CORNERS = {
@@ -7604,6 +7699,8 @@ function
 	if (editor.pointer_id === null)
 		return ;
 
+	const	spaced = editor.mode === "space" ? editor.selection[0] : null;
+
 	if (workspace.viewport.releasePointerCapture &&
 		workspace.viewport.hasPointerCapture(editor.pointer_id))
 		workspace.viewport.releasePointerCapture(editor.pointer_id);
@@ -7762,6 +7859,16 @@ function
 		else
 			workspace_bake();
 	}
+
+	/*
+	**	A padding drag can leave the element larger than its styles say (the
+	**	paddings no longer fit). The resize watcher ignores changes made
+	**	during a drag, so the size is taken in here, as it would be for any
+	**	other change to the element's size while idle.
+	*/
+
+	if (spaced && typeof(layout_sync) === "function" && layout_sync(spaced))
+		workspace_update();
 
 	workspace_space_sync();
 	editor_sync_focus();
