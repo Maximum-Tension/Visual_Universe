@@ -8,10 +8,10 @@
   <link id="favicon" rel="icon" type="image/x-icon" href="favicon.ico"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <!--[if ie]>
-   <script type="text/javascript" src="js/ie.js"></script>
+   <script type="text/javascript" src="js/IE.js"></script>
   <![endif]-->
   <!--[if !ie]>-->
-   <script type="text/javascript" src="js/js.js"></script>
+   <script type="text/javascript" src="js/JS.js"></script>
   <!--<![endif]-->
   <link rel="stylesheet" href="style.css"/>
   <link rel="stylesheet" href="editor.css"/>
@@ -47,6 +47,7 @@
   <script type="text/javascript" src="script.js"></script>
   <script type="text/javascript" src="layout.js"></script>
   <script type="text/javascript" src="editor.js"></script>
+  <script type="text/javascript" src="tidy.js"></script>
   <script type="text/javascript" src="import.js"></script>
   <script type="text/javascript" src="overlay.js"></script>
   <script type="text/javascript" src="ui.js"></script>
@@ -154,6 +155,27 @@ function
         outside
     );
 
+    const   row = workspace_object_create(
+        "group",
+        {
+            x: -520, y: 740, width: 360, height: 160, color: "#262626",
+            style: {
+                display: "flex", columnGap: "16px", padding: "16px",
+                boxSizing: "border-box"
+            }
+        },
+        null
+    );
+
+    for (let i = 0; i < 3; i++)
+    {
+        const   cell = document.createElement("div");
+
+        cell.style.cssText = "flex: 1 1 0; background: #5a5a5a;";
+        row.dom.appendChild(cell);
+        workspace_object_wrap(cell, "group", {flow: true}, row);
+    }
+
     workspace_object_create(
         "text",
         {
@@ -178,7 +200,7 @@ function
     );
 
     import_load_url(site2, "https://copy.sh/v86/").then(function (ok) {
-        if (ok) import_pick(site);
+        if (ok) import_pick(site2);
     });
 
     workspace_fit();

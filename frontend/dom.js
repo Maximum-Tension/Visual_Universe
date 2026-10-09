@@ -286,6 +286,123 @@ function
 	);
 }
 
+/*
+**	The size of a box turned by degrees, from the size of its bounding
+**	rectangle on screen. Null near 45 degrees, where it cannot be told apart.
+*/
+
+function
+	el_unturn_size(width, height, degrees)
+{
+	const	radians = (degrees || 0) * Math.PI / 180;
+	const	c = Math.abs(Math.cos(radians));
+	const	s = Math.abs(Math.sin(radians));
+
+	if (s < 1E-9)
+		return ({width: width, height: height});
+
+	const	det = c * c - s * s;
+
+	if (Math.abs(det) < 0.25)
+		return (null);
+
+	return (
+		{
+			width: (width * c - height * s) / det,
+			height: (height * c - width * s) / det
+		}
+	);
+}
+
+/*
+**	offsetLeft/Top/Width/Height, but where the box is actually painted.
+**
+**	A box laid out by its parent (a flex item 107.33px wide, say) sits on
+**	fractions, and Chrome paints it with each edge rounded to a whole CSS
+**	pixel of the page's own (unzoomed) space, on high-DPI screens too; the
+**	canvas zoom then magnifies that. The offset properties are rounded too, but the left
+**	edge and the width separately, so their sum can miss the painted right
+**	edge by a whole pixel: at a high zoom a gap band drawn from them was a
+**	pixel wider than the gap and started a pixel early.
+**
+**	So the exact box is read back from the rectangles the browser draws
+**	(with the canvas zoom and any rotation of the boxes undone), and its
+**	edges are rounded the way Chrome paints them. Objects the editor places
+**	carry their own numbers (el_baked_box) and never get here.
+**
+**	The result is only trusted within a pixel of the offset values; past
+**	that something else moved the box (a CSS transform, a scale on an
+**	ancestor) and the plain offsets are used as before.
+*/
+
+function
+	el_exact_box(element)
+{
+	const	parent = element.offsetParent;
+
+	if (!parent || !element.getBoundingClientRect || !parent.getBoundingClientRect)
+		return (null);
+
+	const	doc = element.ownerDocument;
+	const	scale = (
+		doc === document && typeof(workspace) !== "undefined"
+		? (workspace.content_scale || 1)
+		: 1
+	);
+	let		turn_parent = 0;
+	let		turn_child = 0;
+
+	for (let node = parent; node && node !== doc.documentElement; node = node.parentElement)
+		turn_parent += el_rotation(node);
+
+	for (let node = element; node && node !== parent; node = node.parentElement)
+		turn_child += el_rotation(node);
+
+	turn_child += turn_parent;
+
+	const	outer = parent.getBoundingClientRect();
+	const	inner = element.getBoundingClientRect();
+	const	frame = el_unturn_size(outer.width / scale, outer.height / scale, turn_parent);
+	const	size = el_unturn_size(inner.width / scale, inner.height / scale, turn_child);
+
+	if (!frame || !size)
+		return (null);
+
+	const	dx = ((inner.left + inner.width / 2) - (outer.left + outer.width / 2)) / scale;
+	const	dy = ((inner.top + inner.height / 2) - (outer.top + outer.height / 2)) / scale;
+	const	radians = -turn_parent * Math.PI / 180;
+	const	ux = dx * Math.cos(radians) - dy * Math.sin(radians);
+	const	uy = dx * Math.sin(radians) + dy * Math.cos(radians);
+	const	view = doc.defaultView;
+	const	style = view ? view.getComputedStyle(parent) : null;
+	const	edge_left = style ? (parseFloat(style.borderLeftWidth) || 0) : 0;
+	const	edge_top = style ? (parseFloat(style.borderTopWidth) || 0) : 0;
+	const	left = frame.width / 2 + ux - size.width / 2 - edge_left;
+	const	top = frame.height / 2 + uy - size.height / 2 - edge_top;
+	/*
+	**	Checked before rounding: offsetLeft and offsetWidth are each rounded
+	**	on their own, so the painted width can rightly differ from
+	**	offsetWidth by a pixel.
+	*/
+
+	if (
+		Math.abs(left - element.offsetLeft) >= 1 ||
+		Math.abs(top - element.offsetTop) >= 1 ||
+		Math.abs(size.width - element.offsetWidth) >= 1 ||
+		Math.abs(size.height - element.offsetHeight) >= 1
+	)
+		return (null);
+
+	return (
+		{
+			left: Math.round(left),
+			top: Math.round(top),
+			width: Math.round(left + size.width) - Math.round(left),
+			height: Math.round(top + size.height) - Math.round(top)
+		}
+	);
+}
+
 function
 	el_offset_box(element)
 {
@@ -296,6 +413,11 @@ function
 
 	if (typeof(element.offsetWidth) === "number")
 	{
+		const	exact = el_exact_box(element);
+
+		if (exact)
+			return (exact);
+
 		return (
 			{
 				left: element.offsetLeft,
@@ -715,6 +837,33 @@ function
 	return (el_edge_values(element, "padding", ""));
 }
 
+/*
+**	column-gap and row-gap as used ("normal" is 0 in flex and grid alike).
+*/
+
+function
+	el_gaps(element)
+{
+	const	view = element && element.ownerDocument ? element.ownerDocument.defaultView : null;
+
+	if (!view)
+		return ({column: 0, row: 0});
+
+	const	style = view.getComputedStyle(element);
+	const	scale = el_scale(element) || 1;
+	const	read = function(name)
+	{
+		const	value = style.getPropertyValue(name);
+
+		if (!value || value === "normal")
+			return (0);
+
+		return ((parseFloat(value) || 0) / scale);
+	};
+
+	return ({column: read("column-gap"), row: read("row-gap")});
+}
+
 function
 	el_borders(element)
 {
@@ -900,8 +1049,17 @@ function
 	return (rows);
 }
 
+/*
+**	The gaps between the in-flow children of a flex or grid container, in
+**	the container's own frame. Each band says which gap sets it: "column"
+**	(between items side by side) or "row" (between lines).
+**
+**	all: also list the places where a gap is 0 (as bands with no width or
+**	no height), so a handle can still be put there to open it.
+*/
+
 function
-	el_gap_bands_local(element)
+	el_gap_bands_local(element, all)
 {
 	if (
 		!element || !element.ownerDocument ||
@@ -929,7 +1087,7 @@ function
 	const	column_gap = gap("column-gap");
 	const	row_gap = gap("row-gap");
 
-	if (!column_gap && !row_gap)
+	if (!all && !column_gap && !row_gap)
 		return ([]);
 
 	const	boxes = el_gap_children(element);
@@ -944,7 +1102,9 @@ function
 	const	rows = el_gap_rows(boxes);
 	const	bands = [];
 
-	if (column_gap)
+	const	least = all ? -0.5 : 0.5;
+
+	if (column_gap || all)
 	{
 		for (const row of rows)
 		{
@@ -954,13 +1114,14 @@ function
 				const	b = row.items[i];
 				const	span = b.left - a.right;
 
-				if (span > 0.5)
+				if (span > least)
 				{
 					bands.push(
 						{
+							axis: "column",
 							x: a.right,
 							y: row.top,
-							width: span,
+							width: Math.max(0, span),
 							height: row.bottom - row.top
 						}
 					);
@@ -969,20 +1130,21 @@ function
 		}
 	}
 
-	if (row_gap)
+	if (row_gap || all)
 	{
 		for (let i = 1; i < rows.length; i++)
 		{
 			const	span = rows[i].top - rows[i - 1].bottom;
 
-			if (span > 0.5)
+			if (span > least)
 			{
 				bands.push(
 					{
+						axis: "row",
 						x: content_x,
 						y: rows[i - 1].bottom,
 						width: content_w,
-						height: span
+						height: Math.max(0, span)
 					}
 				);
 			}

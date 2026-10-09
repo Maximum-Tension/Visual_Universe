@@ -316,8 +316,8 @@ function
 		if (object.css[key] !== undefined && object.css[key] !== null)
 			rules[key] = object.css[key];
 
-	if (object.rotation)
-		rules.transform = "rotate(" + object.rotation + "deg)";
+	if (object.rotation || object.flip_x || object.flip_y)
+		rules.transform = workspace_spin(object);
 
 	if (object.color)
 		rules.background = object.color;
@@ -363,6 +363,7 @@ function
 		const	clone = object.dom.cloneNode(true);
 
 		clone.classList.remove("obj");
+		clone.classList.remove("obj_placed");
 		clone.classList.remove("obj_" + object.type);
 
 		if (object.flow)

@@ -40,9 +40,7 @@ const	SETTINGS = {
 	space_clash: 26,
 	space_keep: 26,
 	space_gap: 3,
-	space_ghost_reach: 60,
-	space_arrow_min: 18,
-	space_arrow_max: 140,
+	space_show_reach: 60,
 	space_ease: 0.2,
 	space_snap: 10,
 	space_snap_screen: 8,
@@ -54,7 +52,9 @@ const	SETTINGS = {
 	handle_size: 8,
 	edge_grab: 6,
 	spatial_cell_size: 256,
-	snap_view_margin: 200
+	snap_view_margin: 200,
+	place_gap: 32,
+	media_escape_hold: 1000
 };
 
 const	workspace = {
@@ -1044,9 +1044,16 @@ function
 	if (!box.width && !box.height)
 		return (false);
 
+	/*
+	**	In the editor's own document the boxes come back scaled by the
+	**	transform last written on #content, which can lag behind the camera
+	**	(a bake runs before workspace_update applies a new zoom), so that is
+	**	what is divided out, not the camera's zoom.
+	*/
+
 	const	scale = (
 		host.ownerDocument === document
-		? (workspace.camera.zoom || 1)
+		? (workspace.content_scale || 1)
 		: (workspace.baked_zoom || 1)
 	);
 	const	view = host.ownerDocument.defaultView;
@@ -1170,6 +1177,14 @@ function
 {
 	if (!object.dom)
 		return (null);
+
+	/*
+	**	Marks the objects placed here (not laid out by their parent) for the
+	**	containment rule in style.css. toggle() with an unchanged state does
+	**	not touch the attribute, so this costs nothing on later bakes.
+	*/
+
+	object.dom.classList.toggle("obj_placed", !object.flow);
 
 	if (object.flow)
 	{
@@ -1307,7 +1322,7 @@ function
 
 	style.zIndex = index;
 
-	const	spin = object.rotation ? "rotate(" + object.rotation + "deg)" : "";
+	const	spin = workspace_spin(object);
 
 	if (workspace_is_frame(object) && zoom !== 1)
 	{
@@ -1319,9 +1334,9 @@ function
 		const	cy = object.height * zoom / 2;
 
 		object.dom.style.transform = (
-			object.rotation
+			spin
 			? "translate(" + cx + "px, " + cy + "px) " +
-				"rotate(" + object.rotation + "deg) " +
+				spin + " " +
 				"translate(" + (-cx) + "px, " + (-cy) + "px) " +
 				"scale(" + zoom + ")"
 			: "scale(" + zoom + ")"
@@ -1364,6 +1379,26 @@ function
 }
 
 const	WORKSPACE_UNIT = {x: 1, y: 1};
+
+/*
+**	An object's own turn: its rotation, then its flip (a mirror across its
+**	middle, set by dragging a resize handle past the opposite edge), both
+**	about its centre.
+*/
+
+function
+	workspace_spin(object)
+{
+	const	parts = [];
+
+	if (object.rotation)
+		parts.push("rotate(" + object.rotation + "deg)");
+
+	if (object.flip_x || object.flip_y)
+		parts.push("scale(" + (object.flip_x ? -1 : 1) + ", " + (object.flip_y ? -1 : 1) + ")");
+
+	return (parts.join(" "));
+}
 
 function
 	workspace_fine()
@@ -1481,7 +1516,7 @@ function
 
 	const	tx = fine ? workspace_clean(vx - sx * lx) : 0;
 	const	ty = fine ? workspace_clean(vy - sy * ly) : 0;
-	const	spin = object.rotation ? "rotate(" + object.rotation + "deg)" : "";
+	const	spin = workspace_spin(object);
 	const	plain = workspace_same(sx, 1) && workspace_same(sy, 1) && workspace_same(kx, 1) && workspace_same(ky, 1);
 	let		transform = "";
 
@@ -2843,6 +2878,7 @@ function
 	workspace.dom.style.backgroundSize = grid_size + "px " + grid_size + "px";
 	workspace.dom.style.backgroundPosition = (tx % grid_size) + "px " + (ty % grid_size) + "px";
 	workspace.content.style.transform = "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
+	workspace.content_scale = scale;
 	workspace_pixels_update(zoom, tx, ty);
 
 	workspace_cull_pump();

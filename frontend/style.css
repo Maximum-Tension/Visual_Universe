@@ -45,7 +45,16 @@ body
 	position: absolute !important;
 }
 
-#content *:not(.is_editing)
+/*
+**	Containment is only for the objects the editor places itself (at whole
+**	pixels). Chrome snaps the paint position of a contained box to a whole
+**	pixel but keeps its fractional size, so on children that their parent
+**	lays out (flex or grid items at widths like 109.33px) it opened 1px
+**	seams between neighbours. Those, and anything nested inside an object,
+**	are left uncontained, as they would be on a normal page.
+*/
+
+#content .obj_placed:not(.is_editing)
 {
 	contain: layout style paint;
 }

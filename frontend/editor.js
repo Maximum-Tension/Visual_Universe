@@ -49,6 +49,9 @@ const	editor = {
 	editing_text: null,
 	history: [],
 	history_index: -1,
+	nudge: null,
+	tidy: null,
+	tidy_hover: null,
 	listeners: []
 };
 
@@ -486,8 +489,9 @@ function
 					width: Math.hypot(b.x - a.x, b.y - a.y),
 					height: Math.hypot(d.x - a.x, d.y - a.y),
 					angle: angle,
+					axis: band.axis || null,
 					inset: !!band.inset,
-					hot: editor_inside_quad(quad, point)
+					hot: !band.inset && editor_inside_quad(quad, point)
 				}
 			);
 		}
@@ -1330,6 +1334,8 @@ function
 		width: exact(live.width, object.width),
 		height: exact(live.height, object.height),
 		rotation: node ? el_rotation(node) : object.rotation,
+		flip_x: !!object.flip_x,
+		flip_y: !!object.flip_y,
 		radius: object.radius,
 		radius_corners: object.radius_corners ? Object.assign({}, object.radius_corners) : null,
 		font_size: object.font_size,
@@ -1351,6 +1357,8 @@ function
 	object.width = snapshot.width;
 	object.height = snapshot.height;
 	object.rotation = snapshot.rotation;
+	object.flip_x = !!snapshot.flip_x;
+	object.flip_y = !!snapshot.flip_y;
 	object.radius = snapshot.radius;
 	object.radius_corners = snapshot.radius_corners ? Object.assign({}, snapshot.radius_corners) : null;
 
@@ -1360,8 +1368,64 @@ function
 	if (snapshot.font_size !== undefined)
 		object.font_size = snapshot.font_size;
 
-	for (let i = 0; i < object.children.length; i++)
-		editor_restore(object.children[i], snapshot.children[i]);
+	/*
+	**	A copied page builds its children in the background, so it can have
+	**	more of them than a snapshot taken before; those are left alone.
+	*/
+
+	const	kids = snapshot.children || [];
+
+	for (let i = 0; i < object.children.length && i < kids.length; i++)
+		editor_restore(object.children[i], kids[i]);
+}
+
+/*
+**	Whether an object is in the scene: neither it nor any parent taken out
+**	(deleted, undone), and its top parent on the canvas.
+*/
+
+function
+	editor_attached(object)
+{
+	let	node = object;
+	let	top = object;
+
+	for (; node; node = node.parent)
+	{
+		if (node.detached || node.released || !node.dom)
+			return (false);
+
+		top = node;
+	}
+
+	return (workspace.objects.indexOf(top) >= 0);
+}
+
+/*
+**	After an undo or redo: whatever it took out of the scene is let go of,
+**	so it cannot stay selected, hovered or entered (it was still held and
+**	the next drag put it back).
+*/
+
+function
+	editor_history_settle()
+{
+	const	kept = editor.selection.filter(editor_attached);
+
+	if (kept.length !== editor.selection.length)
+		editor.selection = kept;
+
+	if (editor.hover && !editor_attached(editor.hover))
+		editor.hover = null;
+
+	while (editor.scope && !editor_attached(editor.scope))
+		editor.scope = editor.scope.parent || null;
+
+	editor.space_hover = null;
+	editor.tidy_hover = null;
+	editor.guides = [];
+	editor.gap_marks = [];
+	editor_sync_focus();
 }
 
 function
@@ -1404,6 +1468,8 @@ function
 function
 	editor_undo()
 {
+	editor_nudge_commit();
+
 	if (editor.clone_job && editor.clone_job.dropped)
 	{
 		editor_clone_job_discard(editor.clone_job);
@@ -1419,6 +1485,7 @@ function
 	editor.history[editor.history_index].undo();
 	editor.history_index--;
 	workspace_bake();
+	editor_history_settle();
 	editor_notify();
 	return (true);
 }
@@ -1426,6 +1493,8 @@ function
 function
 	editor_redo()
 {
+	editor_nudge_commit();
+
 	if (editor.clone_job && editor.clone_job.dropped)
 		return (false);
 
@@ -1438,6 +1507,7 @@ function
 	editor.history_index++;
 	editor.history[editor.history_index].redo();
 	workspace_bake();
+	editor_history_settle();
 	editor_notify();
 	return (true);
 }
@@ -1450,8 +1520,8 @@ function
 	if (!edges)
 		return (mask);
 
-	const	mode_x = typeof(layout_mode) === "function" ? layout_mode(child, "left") : "start";
-	const	mode_y = typeof(layout_mode) === "function" ? layout_mode(child, "top") : "start";
+	const	mode_x = typeof(layout_mode) === "function" ? layout_mode(child, "x") : "start";
+	const	mode_y = typeof(layout_mode) === "function" ? layout_mode(child, "y") : "start";
 	const	tracks = function(mode, edge)
 	{
 		if (mode === "stretch" || mode === "scale" || mode === "center")
@@ -2237,6 +2307,7 @@ function
 		x: object.x, y: object.y,
 		width: object.width, height: object.height,
 		rotation: object.rotation,
+		flip_x: object.flip_x, flip_y: object.flip_y,
 		color: object.color, src: object.src,
 		font_size: object.font_size, radius: object.radius,
 		flow: object.flow,
@@ -2333,6 +2404,7 @@ function
 		x: source.x, y: source.y,
 		width: source.width, height: source.height,
 		rotation: source.rotation,
+		flip_x: source.flip_x, flip_y: source.flip_y,
 		color: source.color, src: source.src,
 		font_size: source.font_size, radius: source.radius,
 		flow: source.flow,
@@ -3086,7 +3158,11 @@ function
 		const	width = object.dom.offsetWidth || 1;
 		const	ratio = (rect.width / width) || 1;
 
-		workspace_zoom_at(
+		/*
+		**	The same gliding zoom as the canvas wheel (workspace_wheel).
+		*/
+
+		workspace_zoom_glide(
 			rect.left + event.clientX * ratio,
 			rect.top + event.clientY * ratio,
 			Math.exp(-event.deltaY * SETTINGS.zoom_speed)
@@ -3127,12 +3203,22 @@ function
 		}
 
 		if (event.type !== "keydown")
+		{
+			if (event.key === "Escape")
+				editor_media_escape_up();
+
 			return ;
+		}
 
 		const	command = event.ctrlKey || event.metaKey;
 
+		if (event.key === "Escape")
+		{
+			editor_media_escape_down(event);
+			return ;
+		}
+
 		if (
-			event.key === "Escape" ||
 			(command && event.key.toLowerCase() === "z") ||
 			(command && event.key.toLowerCase() === "y")
 		)
@@ -3146,6 +3232,112 @@ function
 	doc.addEventListener("keydown", editor.media_keys, true);
 	doc.addEventListener("keyup", editor.media_keys, true);
 	return (true);
+}
+
+/*
+**	Leaving a focused page with the keyboard.
+**
+**	Inside the page, Escape belongs to the page: a tap goes through to it,
+**	and only holding it for media_escape_hold ms leaves focus (like leaving
+**	full screen), with a readout counting it down. Pressed with the focus on
+**	the editor itself, Escape leaves at once (editor_key_down).
+**
+**	A PDF or another site's page takes every key for itself once clicked
+**	into, so for those there is also the edge of the canvas: clicking it
+**	always leaves focus (editor_media_edges).
+*/
+
+const	MEDIA_EXIT = {timer: null, hint: null, edges: null};
+
+function
+	editor_media_hint()
+{
+	if (!MEDIA_EXIT.hint)
+	{
+		const	hint = document.createElement("div");
+
+		hint.className = "media_exit_hint";
+		hint.innerHTML = "<span>Hold Esc to leave focus</span><i></i>";
+		workspace.viewport.appendChild(hint);
+		MEDIA_EXIT.hint = hint;
+	}
+
+	return (MEDIA_EXIT.hint);
+}
+
+function
+	editor_media_escape_down(event)
+{
+	if (!editor.media || event.repeat || MEDIA_EXIT.timer !== null)
+		return ;
+
+	const	hint = editor_media_hint();
+
+	hint.style.setProperty("--hold", SETTINGS.media_escape_hold + "ms");
+	hint.classList.remove("is_holding");
+	void(hint.offsetWidth);
+	hint.classList.add("is_shown", "is_holding");
+
+	MEDIA_EXIT.timer = setTimeout(
+		function()
+		{
+			MEDIA_EXIT.timer = null;
+			hint.classList.remove("is_shown", "is_holding");
+			editor_media_end();
+			editor_sync_media_focus();
+		},
+		SETTINGS.media_escape_hold
+	);
+}
+
+function
+	editor_media_escape_up()
+{
+	if (MEDIA_EXIT.timer !== null)
+	{
+		clearTimeout(MEDIA_EXIT.timer);
+		MEDIA_EXIT.timer = null;
+	}
+
+	if (MEDIA_EXIT.hint)
+		MEDIA_EXIT.hint.classList.remove("is_shown", "is_holding");
+}
+
+/*
+**	The edge of the canvas while a page or PDF is focused: four thin strips
+**	above everything, unseen until the pointer is on one; a press there
+**	leaves focus.
+*/
+
+function
+	editor_media_edges(on)
+{
+	if (!MEDIA_EXIT.edges)
+	{
+		MEDIA_EXIT.edges = [];
+
+		for (const side of ["top", "right", "bottom", "left"])
+		{
+			const	edge = document.createElement("div");
+
+			edge.className = "media_edge media_edge_" + side;
+			edge.addEventListener(
+				"pointerdown",
+				function(event)
+				{
+					event.preventDefault();
+					event.stopPropagation();
+					editor_media_end();
+					editor_sync_media_focus();
+				}
+			);
+			workspace.viewport.appendChild(edge);
+			MEDIA_EXIT.edges.push(edge);
+		}
+	}
+
+	for (const edge of MEDIA_EXIT.edges)
+		edge.classList.toggle("is_on", !!on);
 }
 
 function
@@ -3228,6 +3420,7 @@ function
 	object.dom.classList.add("is_media");
 	editor_media_wheel_bind(object);
 	editor_media_keys_bind(object);
+	editor_media_edges(object.type === "page" || object.type === "pdf");
 	editor_sync_media_focus();
 	editor_notify();
 	return (true);
@@ -3243,6 +3436,8 @@ function
 
 	editor_media_wheel_free(object);
 	editor_media_keys_free(object);
+	editor_media_escape_up();
+	editor_media_edges(false);
 	editor_media_shield(false);
 	editor_media_release_focus(object);
 
@@ -3747,6 +3942,8 @@ const	SPACE_LEVELS = 10;
 const	SPACE_SEAM = [0.125, 0.25, 0.5, 0.75, 1, 1.15, 1.3, 1.4, 1.5, 1.5];
 const	SPACE_SIDES = ["top", "right", "bottom", "left"];
 const	SPACE_FACING = {top: "bottom", bottom: "top", left: "right", right: "left"};
+const	SPACE_ARROW_TILE = 8;
+const	SPACE_ARROW_LEAST = 0.5;
 
 function
 	editor_space_step_size()
@@ -3761,6 +3958,18 @@ function
 }
 
 const	SPACE_KINDS = ["padding", "margin"];
+
+/*
+**	The values each kind of spacing button sets. Padding and margin have one
+**	per side; a gap has one per direction (column-gap between items side by
+**	side, row-gap between lines).
+*/
+
+const	SPACE_SIDES_OF = {
+	padding: ["top", "right", "bottom", "left"],
+	margin: ["top", "right", "bottom", "left"],
+	gap: ["column", "row"]
+};
 const	SPACE_TIP_AT_PARTNER = false;
 const	SPACE_JOIN = false;
 
@@ -3863,8 +4072,9 @@ function
 	const	node = object.dom || object;
 	const	margin = typeof(el_margins) === "function" ? el_margins(node) : {top: 0, right: 0, bottom: 0, left: 0};
 	const	padding = typeof(el_padding) === "function" ? el_padding(node) : {top: 0, right: 0, bottom: 0, left: 0};
+	const	gap = typeof(el_gaps) === "function" ? el_gaps(node) : {column: 0, row: 0};
 
-	return ({margin: margin, padding: padding});
+	return ({margin: margin, padding: padding, gap: gap});
 }
 
 function
@@ -3904,6 +4114,15 @@ function
 	);
 }
 
+/*
+**	Every margin, padding and gap button of the selected element, placed,
+**	with which of them are shown at full size:
+**
+**	  while one is being dragged, only that one;
+**	  otherwise only the ones the pointer comes close to, whatever their
+**	  value. The rest are hinted by thin lines (editor_space_ghosts).
+*/
+
 function
 	editor_space_zones(frame, every)
 {
@@ -3929,6 +4148,69 @@ function
 	if (!held && !point)
 		return ([]);
 
+	const	zones = editor_space_place(frame).concat(editor_gap_zones(frame));
+	const	reach = function(zone)
+	{
+		return (point ? Math.hypot(point.x - zone.cx, point.y - zone.cy) : Infinity);
+	};
+
+	if (solo)
+	{
+		for (const zone of zones)
+			zone.shown = zone.name === solo;
+	}
+	else
+	{
+		for (const zone of zones)
+			zone.shown = reach(zone) <= zone.room;
+	}
+
+	return (every ? zones : zones.filter(function(zone){return (zone.shown);}));
+}
+
+/*
+**	Whether the pointer is on the element or within space_show_reach of it.
+*/
+
+function
+	editor_space_near(frame, point)
+{
+	if (!point)
+		return (false);
+
+	const	axes = editor_frame_axes(frame);
+	const	dx = point.x - axes.origin.x;
+	const	dy = point.y - axes.origin.y;
+	const	u = dx * axes.ux.x + dy * axes.ux.y;
+	const	v = dx * axes.uy.x + dy * axes.uy.y;
+	const	near = SETTINGS.space_show_reach;
+
+	return (u >= -near && v >= -near && u <= axes.width + near && v <= axes.height + near);
+}
+
+/*
+**	Where the hidden buttons are. Every margin, padding or gap button that
+**	is not shown is hinted by a thin line in its colour along where the pill
+**	would lie, while the pointer is on or near the element, so it can still
+**	be found.
+*/
+
+function
+	editor_space_ghosts(frame, zones)
+{
+	if (!zones.length || !editor_space_near(frame, editor.space_point))
+		return ([]);
+
+	return (zones.filter(function(zone){return (!zone.shown);}));
+}
+
+/*
+**	Where the eight margin and padding buttons go.
+*/
+
+function
+	editor_space_place(frame)
+{
 	const	object = frame.object;
 	const	values = editor_space_values(object);
 	const	unit = SETTINGS.space_unit;
@@ -4118,50 +4400,73 @@ function
 
 	/*
 	**	All eight are placed first, so a button's place never depends on
-	**	which of the others happen to be revealed; only then are the ones
-	**	near the pointer (or the one being dragged) kept.
+	**	which of the others happen to be shown.
 	*/
 
-	const	settled = editor_space_settle(out, axes);
-
-	for (const zone of settled)
-	{
-		zone.shown = (
-			solo
-			? solo === zone.name
-			: !!point && Math.hypot(point.x - zone.cx, point.y - zone.cy) <= zone.room
-		);
-	}
-
-	return (every ? settled : settled.filter(function(zone){return (zone.shown);}));
+	return (editor_space_settle(out, axes));
 }
 
 /*
-**	Where the hidden buttons are. Every button that is not revealed yet is
-**	hinted by a thin line in its colour along where the pill would lie, so a
-**	button that moved (to the middle of the content box, say) can still be
-**	found. Only while the pointer is on or near the element.
+**	Gap buttons: one pill in the middle of every gap between the children of
+**	a flex or grid container, lying along the gap (upright between items
+**	side by side, flat between lines). Every pill of a direction sets the
+**	same value. A gap of 0 still gets its pills, on the seam between the two
+**	children, so it can be opened.
 */
 
 function
-	editor_space_ghosts(frame, zones)
+	editor_gap_zones(frame)
 {
-	const	point = editor.space_point;
+	const	object = frame.object;
+	let		bands = [];
 
-	if (!point || !zones.length)
+	try
+	{
+		bands = el_gap_bands_local(object.dom, true) || [];
+	}
+	catch (error)
+	{
+		bands = [];
+	}
+
+	if (!bands.length)
 		return ([]);
 
-	const	axes = editor_frame_axes(frame);
-	const	dx = point.x - axes.origin.x;
-	const	dy = point.y - axes.origin.y;
-	const	u = dx * axes.ux.x + dy * axes.ux.y;
-	const	v = dx * axes.uy.x + dy * axes.uy.y;
-	const	near = SETTINGS.space_ghost_reach;
+	const	values = editor_space_values(object).gap;
+	const	unit = SETTINGS.space_unit;
+	const	art = SPACE_ART.normal["default"];
+	const	turn = editor_world_angle(object);
+	const	out = [];
 
-	if (u < -near || v < -near || u > axes.width + near || v > axes.height + near)
-		return ([]);
+	for (let i = 0; i < bands.length; i++)
+	{
+		const	band = bands[i];
+		const	middle = editor_project(
+			object,
+			[{x: band.x + band.width / 2, y: band.y + band.height / 2}]
+		)[0];
+		const	screen = workspace_world_to_screen(middle.x, middle.y);
+		const	value = values[band.axis] || 0;
+		const	spin = turn + (band.axis === "column" ? 0 : 90);
 
-	return (zones.filter(function(zone){return (!zone.shown);}));
+		out.push(
+			{
+				name: "gap:" + band.axis + ":" + i,
+				side: band.axis,
+				kind: "gap",
+				value: value,
+				width: art.width * unit,
+				height: art.height * unit,
+				cx: screen.x,
+				cy: screen.y,
+				angle: (spin % 360 + 360) % 360,
+				room: value ? SETTINGS.space_reveal : SETTINGS.space_reveal_bare,
+				grab: Math.max(SETTINGS.space_grab, art.width * unit)
+			}
+		);
+	}
+
+	return (out);
 }
 
 /*
@@ -4449,6 +4754,9 @@ const	SPACE_PROPERTY = {
 	padding: {
 		top: "paddingTop", right: "paddingRight",
 		bottom: "paddingBottom", left: "paddingLeft"
+	},
+	gap: {
+		column: "columnGap", row: "rowGap"
 	}
 };
 
@@ -4478,7 +4786,7 @@ function
 	const	values = editor_space_values(object);
 	const	out = {};
 
-	for (const side of SPACE_SIDES)
+	for (const side of SPACE_SIDES_OF[kind])
 		out[side] = values[kind][side] || 0;
 
 	return (out);
@@ -4503,23 +4811,46 @@ function
 /*
 **	What is drawn while a margin or padding is dragged: the edges being set
 **	as full-strength dashed lines (padding) or the margin box (margin), and a
-**	column of arrows in the band of the side under the pointer, flowing the
-**	way that edge is moving.
+**	column of arrows in the band of the side under the pointer, always
+**	flowing from the element's edge into the space being set, whichever way
+**	the pointer is dragged.
+**
+**	The same view, without the edges and bands, shows the arrows while the
+**	pointer rests on a margin or padding button (spec is the hovered zone).
 */
 
 function
-	editor_space_drag_view(frame)
+	editor_space_drag_view(frame, spec)
 {
 	const	object = editor.selection[0];
 
-	if (!object || !editor.space)
+	spec = spec || editor.space;
+
+	if (!object || !spec)
 		return (null);
+
+	/*
+	**	A gap: arrows only while it is being dragged (resting on its button
+	**	lights the bands instead, see the gaps in editor_overlay).
+	*/
+
+	if (spec.kind === "gap")
+	{
+		return (
+			{
+				kind: "gap",
+				lines: [],
+				bands: [],
+				arrows: spec === editor.space ? editor_gap_arrows(object) : null
+			}
+		);
+	}
 
 	const	axes = editor_frame_axes(frame);
 	const	zoom = workspace.camera.zoom || 1;
 	const	values = editor_space_values(object);
-	const	kind = editor.space.kind;
-	const	sides = editor.space.sides || [editor.space.side];
+	const	kind = spec.kind;
+	const	sides = spec.sides || [spec.side];
 	const	at = function(x, y)
 	{
 		return (
@@ -4594,36 +4925,154 @@ function
 		}
 	}
 
-	const	side = editor.space.side;
+	const	side = spec.side;
 	const	axis = editor_space_axis(axes, side);
 	const	depth = ((kind === "padding" ? values.padding : values.margin)[side] || 0) * zoom;
 	const	grow = kind === "margin" ? 1 : -1;
 	const	band = {x: axis.normal.x * grow, y: axis.normal.y * grow};
 	const	lead = depth < 0 ? -1 : 1;
 	const	reach = Math.abs(depth);
-	const	length = Math.max(Math.min(reach, SETTINGS.space_arrow_max), SETTINGS.space_arrow_min);
-	const	trend = editor.space.trend || 1;
-	const	flow = {x: band.x * trend, y: band.y * trend};
 
 	/*
-	**	The arrows run back from the edge that is moving, and no further than
-	**	space_arrow_max, so a long band (a margin reaching past the far side)
-	**	does not fill the whole element with them.
+	**	An arrow tile is about SPACE_ARROW_TILE tall, stretched or shrunk a
+	**	little so a whole number of arrows fills the band. A band thinner
+	**	than one tile gets one smaller arrow, so none is ever cut in half.
+	**	A lone arrow stands still: sliding it would only show it being cut
+	**	at the ends of the band.
 	*/
 
-	const	middle = reach >= length ? reach - length / 2 : length / 2;
+	const	count = Math.max(1, Math.round(reach / SPACE_ARROW_TILE));
+	const	tile = reach / count;
+
+	/*
+	**	The arrows always point from the element's edge to the far side of
+	**	the band: outwards for a margin, inwards for a padding, and inwards
+	**	for a negative margin (whose band lies over the element). They do not
+	**	follow the drag direction.
+	*/
+
+	const	flow = {x: band.x * lead, y: band.y * lead};
+
+	/*
+	**	The arrows fill exactly the band, from the element's edge to the
+	**	margin or padding surface, and never reach outside it. An empty side
+	**	(a value of 0) has no band and shows no arrows.
+	*/
+
+	const	middle = reach / 2;
+	const	arrows = (
+		reach >= SPACE_ARROW_LEAST
+		? {
+			x: axis.mid.x + band.x * lead * middle,
+			y: axis.mid.y + band.y * lead * middle,
+			length: reach,
+			tile: tile,
+			still: count === 1,
+			angle: Math.atan2(flow.y, flow.x) * 180 / Math.PI - 90
+		}
+		: null
+	);
 
 	return (
 		{
 			kind: kind,
 			lines: lines,
 			bands: bands,
-			arrows: {
-				x: axis.mid.x + band.x * lead * middle,
-				y: axis.mid.y + band.y * lead * middle,
-				length: length,
-				angle: Math.atan2(flow.y, flow.x) * 180 / Math.PI - 90
-			}
+			arrows: arrows
+		}
+	);
+}
+
+/*
+**	The arrows of a gap being dragged, in the one gap whose button was
+**	pressed: a small diamond in its middle and a column of arrows on each
+**	side of it, running out towards the two children the gap pushes apart.
+**	Like the padding and margin arrows they fill the gap exactly, are sized
+**	so whole arrows fit, stand still when there is room for only one, and
+**	are not drawn at 0.
+*/
+
+const	SPACE_GAP_DIAMOND = 6;
+
+function
+	editor_gap_arrows(object)
+{
+	const	name = String(editor.space_hold || "").split(":");
+	let		bands = [];
+
+	try
+	{
+		bands = el_gap_bands_local(object.dom, true) || [];
+	}
+	catch (error)
+	{
+		bands = [];
+	}
+
+	const	band = bands[Number(name[2])];
+
+	if (!band || band.axis !== editor.space.side)
+		return (null);
+
+	const	column = band.axis === "column";
+	const	zoom = workspace.camera.zoom || 1;
+	const	length = (column ? band.width : band.height) * zoom;
+
+	if (length < SPACE_ARROW_LEAST)
+		return (null);
+
+	const	middle = editor_project(
+		object,
+		[{x: band.x + band.width / 2, y: band.y + band.height / 2}]
+	)[0];
+	const	screen = workspace_world_to_screen(middle.x, middle.y);
+
+	return (
+		editor_split_arrows(
+			screen.x, screen.y, length,
+			editor_world_angle(object) + (column ? 0 : 90)
+		)
+	);
+}
+
+/*
+**	Arrows running out both ways from a diamond at (x, y), filling length
+**	screen pixels along the direction degrees. Shared by the gaps of a
+**	container and the spacing of a tidy selection (tidy.js).
+**
+**	inward (a negative spacing, where the objects overlap): the arrows run
+**	in from both ends towards a dotted mark in the middle instead.
+*/
+
+function
+	editor_split_arrows(x, y, length, degrees, inward)
+{
+	if (!(length >= SPACE_ARROW_LEAST))
+		return (null);
+
+	const	turn = degrees * Math.PI / 180;
+	const	diamond = length >= SPACE_GAP_DIAMOND * 2.5 ? SPACE_GAP_DIAMOND : 0;
+	const	room = diamond ? diamond + 4 : 0;
+	const	half = (length - room) / 2;
+	const	count = Math.max(1, Math.round(half / SPACE_ARROW_TILE));
+	const	out = {x: Math.cos(turn), y: Math.sin(turn)};
+	const	angle = Math.atan2(out.y, out.x) * 180 / Math.PI - 90;
+
+	return (
+		{
+			split: true,
+			x: x,
+			y: y,
+			out: out,
+			reach: room / 2 + half / 2,
+			length: half >= SPACE_ARROW_LEAST ? half : 0,
+			tile: half / count,
+			still: count === 1,
+			angle: inward ? angle + 180 : angle,
+			back: inward ? angle : angle + 180,
+			diamond: diamond,
+			mark: inward ? "join" : "diamond",
+			spin: turn * 180 / Math.PI + (inward ? 0 : 45)
 		}
 	);
 }
@@ -4639,7 +5088,7 @@ function
 {
 	const	object = editor.selection[0];
 
-	if (!object || !zone)
+	if (!object || !zone || zone.kind === "gap")
 		return (null);
 
 	const	axes = editor_frame_axes(frame);
@@ -4698,7 +5147,7 @@ function
 	if (shape)
 		editor_restore(object, shape);
 
-	for (const side of SPACE_SIDES)
+	for (const side of SPACE_SIDES_OF[kind])
 		editor_space_write(object, kind, side, values[side] || 0);
 
 	if (shape)
@@ -4722,7 +5171,7 @@ function
 		shape_before.y !== shape_after.y
 	);
 
-	for (const side of SPACE_SIDES)
+	for (const side of SPACE_SIDES_OF[kind])
 	{
 		if (Math.abs((before[side] || 0) - (after[side] || 0)) > 1E-6)
 			changed = true;
@@ -4752,10 +5201,15 @@ function
 	const	dx = (event.clientX - rect.left) - editor.space.origin.x;
 	const	dy = (event.clientY - rect.top) - editor.space.origin.y;
 	const	along = (dx * editor.space.out.x + dy * editor.space.out.y) / zoom;
-	const	sign = editor.space.kind === "margin" ? 1 : -1;
+	const	kind = editor.space.kind;
+	const	sign = kind === "padding" ? -1 : 1;
 	let		next = editor.space.start[editor.space.side] + along * sign;
 
-	if (editor.space.kind === "padding")
+	/*
+	**	Padding and gap cannot go below 0 (CSS ignores a negative gap).
+	*/
+
+	if (kind === "padding" || kind === "gap")
 		next = Math.max(0, next);
 
 	if (event.shiftKey)
@@ -4768,20 +5222,17 @@ function
 	next = editor_round(next);
 
 	const	every = event.ctrlKey || event.metaKey;
-	const	facing = event.altKey;
+	const	facing = event.altKey && kind !== "gap";
 	const	sides = (
-		every ? SPACE_SIDES : (
+		every ? SPACE_SIDES_OF[kind] : (
 			facing ? [editor.space.side, SPACE_FACING[editor.space.side]] : [editor.space.side]
 		)
 	);
 
-	if (next !== editor.space.value)
-		editor.space.trend = next > editor.space.value ? 1 : -1;
-
 	editor.space.value = next;
 	editor.space.sides = sides;
 
-	for (const side of SPACE_SIDES)
+	for (const side of SPACE_SIDES_OF[kind])
 	{
 		const	want = sides.indexOf(side) >= 0 ? next : editor.space.start[side];
 
@@ -5169,7 +5620,7 @@ function
 				kind: editor.space_hover.kind,
 				side: editor.space_hover.side,
 				value: editor.space_hover.value
-			} : null
+			} : (typeof(tidy_label) === "function" ? tidy_label() : null)
 		)
 	);
 	const	space_label = (
@@ -5185,7 +5636,7 @@ function
 	);
 	const	margins = tuning ? [] : editor_band_screens("el_margin_bands_local");
 	const	paddings = tuning ? [] : editor_ring_screens("el_padding_ring_local");
-	const	space_drag = tuning && frame && frame.single ? editor_space_drag_view(frame) : null;
+	let		space_drag = tuning && frame && frame.single ? editor_space_drag_view(frame) : null;
 	const	space_focus = (
 		!tuning && editor.mode === "idle" && editor.space_hover && frame && frame.single
 		? editor_space_focus_view(frame, editor.space_hover)
@@ -5193,11 +5644,62 @@ function
 	);
 
 	/*
+	**	Resting on a button shows the same arrows a drag of it would, so the
+	**	direction is visible before pressing. Only the arrows: the band is
+	**	already lit by space_focus.
+	*/
+
+	if (
+		!space_drag && !tuning && editor.mode === "idle" &&
+		editor.space_hover && frame && frame.single
+	)
+	{
+		space_drag = editor_space_drag_view(frame, editor.space_hover);
+
+		if (space_drag)
+		{
+			space_drag.lines = [];
+			space_drag.bands = [];
+		}
+	}
+
+	/*
 	**	While the pointer is on a margin or padding button, only that one
 	**	band is lit; the bands that merely lie under the pointer stay quiet.
 	*/
 
-	if (space_focus)
+	/*
+	**	Gaps are lit by direction: every band of the gap being dragged, or of
+	**	the gap whose button is under the pointer, or of the gap whose band
+	**	is under the pointer. Margin and padding stay quiet meanwhile.
+	*/
+
+	const	gaps = editor_band_screens("el_gap_bands_local");
+	const	gap_held = (
+		tuning === "gap" ? editor.space.side : (
+			!tuning && editor.mode === "idle" && editor.space_hover &&
+			editor.space_hover.kind === "gap" ? editor.space_hover.side : null
+		)
+	);
+	const	gap_lit = {};
+
+	if (gap_held)
+		gap_lit[gap_held] = true;
+	else if (!space_focus)
+		for (const band of gaps)
+			if (band.hot)
+				gap_lit[band.axis] = true;
+
+	for (const band of gaps)
+	{
+		band.held = (
+			tuning === "gap" &&
+			(editor.space.sides || [editor.space.side]).indexOf(band.axis) >= 0
+		);
+		band.hot = !band.held && !!gap_lit[band.axis];
+	}
+
+	if (space_focus || gap_held)
 	{
 		for (const band of margins)
 			band.hot = false;
@@ -5205,7 +5707,6 @@ function
 		for (const ring of paddings)
 			ring.hot = false;
 	}
-	const	gaps = editor_band_screens("el_gap_bands_local");
 	let		hover = null;
 
 	if (editor.hover && editor.selection.indexOf(editor.hover) < 0)
@@ -5360,6 +5861,7 @@ function
 			radii: radii,
 			spaces: every_space.filter(function(zone){return (zone.shown);}),
 			space_ghosts: frame ? editor_space_ghosts(frame, every_space) : [],
+			tidy: typeof(tidy_overlay) === "function" ? tidy_overlay() : null,
 			space_drag: space_drag,
 			space_focus: space_focus,
 			margins: margins,
@@ -5738,12 +6240,20 @@ function
 		object.y = cy + offset.y - height / 2;
 	}
 
+	/*
+	**	A handle dragged past the opposite edge turns the object over on
+	**	that axis (the box itself is already mirrored by the spans above).
+	*/
+
+	object.flip_x = (sx < 0) !== !!base.flip_x;
+	object.flip_y = (sy < 0) !== !!base.flip_y;
+
 	if (event.ctrlKey)
 	{
 		if (base.font_size !== undefined)
 			object.font_size = base.font_size * Math.min(Math.abs(sx), Math.abs(sy));
 
-		editor_resize_children(object, base, sx, sy);
+		editor_resize_children(object, base, Math.abs(sx), Math.abs(sy));
 		return ;
 	}
 
@@ -5855,6 +6365,9 @@ function
 	if (editor.mode === "idle")
 		return (false);
 
+	if (editor.mode === "tidy")
+		return (typeof(tidy_cancel) === "function" ? tidy_cancel() : false);
+
 	if (editor.mode === "space")
 	{
 		const	space = editor.space;
@@ -5924,6 +6437,7 @@ function
 	editor.rect_cache = null;
 	editor.drop_target = null;
 	editor.guides = [];
+	editor.gap_marks = [];
 	editor.mode = "idle";
 	editor.handle = null;
 	workspace_bake();
@@ -5987,6 +6501,7 @@ function
 function
 	editor_pointer_down(event)
 {
+	editor_nudge_commit();
 	editor_pointer_move_flush();
 
 	/*
@@ -6076,7 +6591,19 @@ function
 	{
 		const	object = editor.selection[0];
 		const	rect = workspace_viewport_rect();
-		const	axis = editor_space_axis(editor_frame_axes(editor_frame()), space.side);
+		const	axes = editor_frame_axes(editor_frame());
+
+		/*
+		**	A margin or padding follows its edge's normal; a gap follows the
+		**	element's own x (column gap) or y (row gap) axis, so dragging
+		**	right or down opens it.
+		*/
+
+		const	out = (
+			space.kind === "gap"
+			? (space.side === "column" ? axes.ux : axes.uy)
+			: editor_space_axis(axes, space.side).normal
+		);
 
 		editor.mode = "space";
 		editor.space_hold = space.name;
@@ -6091,13 +6618,16 @@ function
 				x: event.clientX - rect.left,
 				y: event.clientY - rect.top
 			},
-			out: axis.normal
+			out: out
 		};
 
 		editor_capture_origin();
 		editor_notify();
 		return ;
 	}
+
+	if (typeof(tidy_press) === "function" && tidy_press(event))
+		return ;
 
 	const	handle = editor_handle_at(event.clientX, event.clientY);
 
@@ -6317,6 +6847,8 @@ function
 			width: object.width,
 			height: object.height,
 			rotation: object.rotation || 0,
+			flip_x: !!object.flip_x,
+			flip_y: !!object.flip_y,
 			radius: object.radius,
 			radius_corners: object.radius_corners ? Object.assign({}, object.radius_corners) : null,
 			font_size: object.font_size,
@@ -7376,7 +7908,14 @@ function
 		dirty = true;
 
 		const	space = editor_space_at(event.clientX, event.clientY);
-		const	handle = space ? null : editor_handle_at(event.clientX, event.clientY);
+		let		tidy = null;
+
+		if (space)
+			editor.tidy_hover = null;
+		else if (typeof(tidy_hover) === "function")
+			tidy = tidy_hover(event.clientX, event.clientY);
+
+		const	handle = (space || tidy) ? null : editor_handle_at(event.clientX, event.clientY);
 		const	corner = (handle || space) ? null : editor_radius_at(event.clientX, event.clientY);
 		const	rotate = (handle || space || corner) ? null : editor_rotate_at(event.clientX, event.clientY);
 		const	hover_name = corner ? corner.name : null;
@@ -7400,9 +7939,9 @@ function
 		else if (space)
 			editor.space_hover = space;
 
-		workspace.viewport.style.cursor = (
+		workspace.viewport.style.cursor = tidy || (
 			handle ? HANDLE_CURSOR[handle]
-			: (space ? (space.side === "left" || space.side === "right"
+			: (space ? (space.side === "left" || space.side === "right" || space.side === "column"
 			? "ew-resize" : "ns-resize") : (corner ? "pointer" : (rotate ? "crosshair" : "default")))
 		);
 
@@ -7493,6 +8032,12 @@ function
 	if (editor.mode === "space")
 	{
 		editor_space_drag(event);
+		return ;
+	}
+
+	if (editor.mode === "tidy")
+	{
+		tidy_drag(event);
 		return ;
 	}
 
@@ -7863,8 +8408,17 @@ function
 			object.width = fit_x.high - fit_x.low;
 			object.height = fit_y.high - fit_y.low;
 
+			/*
+			**	The selection turned over on an axis turns each object over
+			**	too; mirroring a turned object also reverses its turn.
+			*/
+
+			object.flip_x = (sx < 0) !== !!base.flip_x;
+			object.flip_y = (sy < 0) !== !!base.flip_y;
+			object.rotation = ((sx < 0) !== (sy < 0)) ? -(base.rotation || 0) : (base.rotation || 0);
+
 			if (event.ctrlKey)
-				editor_resize_children(object, base, sx, sy);
+				editor_resize_children(object, base, Math.abs(sx), Math.abs(sy));
 			else
 				for (let c = 0; c < object.children.length; c++)
 					editor_restore(object.children[c], base.children[c]);
@@ -7895,6 +8449,15 @@ function
 		workspace.viewport.releasePointerCapture(editor.pointer_id);
 
 	editor.pointer_id = null;
+
+	if (editor.mode === "tidy")
+	{
+		tidy_end();
+		workspace_space_sync();
+		editor_sync_focus();
+		editor_notify();
+		return ;
+	}
 
 	if (editor.mode === "move" && editor.clone_job)
 	{
@@ -8036,6 +8599,7 @@ function
 	editor.rect_cache = null;
 	editor.drop_target = null;
 	editor.guides = [];
+	editor.gap_marks = [];
 	editor.mode = "idle";
 	editor.handle = null;
 
@@ -8093,6 +8657,12 @@ function
 function
 	editor_key_down(event)
 {
+	if (
+		editor.nudge && NUDGE_KEYS.indexOf(event.key) < 0 &&
+		NUDGE_QUIET.indexOf(event.key) < 0
+	)
+		editor_nudge_commit();
+
 	if (editor.editing_text)
 	{
 		if (event.key === "Escape")
@@ -8158,6 +8728,35 @@ function
 		return ;
 	}
 
+	if (
+		command && !event.shiftKey && !event.altKey &&
+		(event.key.toLowerCase() === "c" || event.key.toLowerCase() === "x")
+	)
+	{
+		if (editor.selection.length)
+		{
+			event.preventDefault();
+			editor_copy(event.key.toLowerCase() === "x");
+		}
+
+		return ;
+	}
+
+	if (editor_zoom_keys(event))
+		return ;
+
+	if (event.key === "Enter" && !command && !event.altKey)
+	{
+		event.preventDefault();
+
+		if (event.shiftKey)
+			editor_select_parent();
+		else
+			editor_select_children();
+
+		return ;
+	}
+
 	if (event.key === "Delete" || event.key === "Backspace")
 	{
 		event.preventDefault();
@@ -8207,40 +8806,568 @@ function
 	if (nudge && editor.selection.length)
 	{
 		event.preventDefault();
+		editor_nudge_step(event.key, nudge, event.shiftKey ? 10 : 1);
+	}
+}
 
-		const	amount = event.shiftKey ? 10 : 1;
+/*
+**	Arrow nudging.
+**
+**	Holding arrow keys moves the selection on every key repeat, but the
+**	whole hold is one step in the history: the state before the first press
+**	is kept, and a single entry is saved once every arrow key is released
+**	(or anything else happens first: another key, a click, undo, losing
+**	focus).
+*/
 
+const	NUDGE_KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+const	NUDGE_QUIET = ["Shift", "Control", "Alt", "Meta", "CapsLock"];
+
+function
+	editor_nudge_same(objects)
+{
+	if (objects.length !== editor.selection.length)
+		return (false);
+
+	for (let i = 0; i < objects.length; i++)
+	{
+		if (objects[i] !== editor.selection[i])
+			return (false);
+	}
+
+	return (true);
+}
+
+function
+	editor_nudge_step(key, vector, amount)
+{
+	if (editor.nudge && !editor_nudge_same(editor.nudge.objects))
+		editor_nudge_commit();
+
+	if (!editor.nudge)
+	{
 		editor_pin_selection();
 
 		const	objects = editor.selection.slice();
-		const	before = objects.map(editor_capture);
 
-		for (const object of objects)
-		{
-			object.x += nudge[0] * amount;
-			object.y += nudge[1] * amount;
-		}
-
-		const	after = objects.map(editor_capture);
-
-		editor_history_push(
-			{
-				undo: function()
-				{
-					for (let i = 0; i < objects.length; i++)
-						editor_restore(objects[i], before[i]);
-				},
-				redo: function()
-				{
-					for (let i = 0; i < objects.length; i++)
-						editor_restore(objects[i], after[i]);
-				}
-			}
-		);
-
-		editor_commit_selection();
-		workspace_bake_objects(objects);
+		editor.nudge = {
+			objects: objects,
+			before: objects.map(editor_capture),
+			keys: new Set()
+		};
 	}
+
+	const	objects = editor.nudge.objects;
+
+	editor.nudge.keys.add(key);
+
+	for (const object of objects)
+	{
+		object.x += vector[0] * amount;
+		object.y += vector[1] * amount;
+	}
+
+	editor_commit_selection();
+	workspace_bake_objects(objects);
+}
+
+function
+	editor_nudge_commit()
+{
+	const	session = editor.nudge;
+
+	if (!session)
+		return (false);
+
+	editor.nudge = null;
+
+	const	objects = session.objects;
+	const	before = session.before;
+
+	/*
+	**	Read from the model: it is what was written on every step, and it
+	**	does not depend on the DOM having been baked yet.
+	*/
+
+	const	after = objects.map(editor_capture_model);
+	let		moved = false;
+
+	for (let i = 0; i < objects.length; i++)
+	{
+		if (before[i].x !== after[i].x || before[i].y !== after[i].y)
+		{
+			moved = true;
+			break ;
+		}
+	}
+
+	if (!moved)
+		return (false);
+
+	editor_history_push(
+		{
+			undo: function()
+			{
+				for (let i = 0; i < objects.length; i++)
+					editor_restore(objects[i], before[i]);
+			},
+			redo: function()
+			{
+				for (let i = 0; i < objects.length; i++)
+					editor_restore(objects[i], after[i]);
+			}
+		}
+	);
+
+	return (true);
+}
+
+function
+	editor_key_up(event)
+{
+	if (!editor.nudge || NUDGE_KEYS.indexOf(event.key) < 0)
+		return ;
+
+	editor.nudge.keys.delete(event.key);
+
+	if (!editor.nudge.keys.size)
+		editor_nudge_commit();
+}
+
+/*
+**	Zoom keys.
+**
+**	  + / -          zoom in / out around the middle of the view (with or
+**	                 without Ctrl, which would otherwise zoom the browser)
+**	  Shift + 0      100%
+**	  Shift + 1      everything in view
+**	  Shift + 2      the selection in view
+*/
+
+function
+	editor_zoom_keys(event)
+{
+	if (event.altKey)
+		return (false);
+
+	const	plus = event.key === "+" || event.key === "=" || event.code === "NumpadAdd";
+	const	minus = event.key === "-" || event.key === "_" || event.code === "NumpadSubtract";
+	const	rect = workspace_viewport_rect();
+	const	cx = rect.left + rect.width / 2;
+	const	cy = rect.top + rect.height / 2;
+
+	if (plus || minus)
+	{
+		event.preventDefault();
+		workspace_zoom_glide(cx, cy, plus ? 2 : 0.5);
+		return (true);
+	}
+
+	if (!event.shiftKey || event.ctrlKey || event.metaKey)
+		return (false);
+
+	if (event.code === "Digit0" || event.code === "Numpad0")
+	{
+		event.preventDefault();
+
+		/*
+		**	100% as the zoom readout counts it (workspace_zoom_percent):
+		**	one device pixel per unit.
+		*/
+
+		workspace_zoom_glide(cx, cy, (1 / (workspace.dpr || 1)) / workspace.camera.zoom);
+		return (true);
+	}
+
+	if (event.code === "Digit1" || event.code === "Numpad1")
+	{
+		event.preventDefault();
+		workspace.zoom_goal = null;
+		workspace.pan_goal = null;
+		workspace_fit();
+		return (true);
+	}
+
+	if (event.code === "Digit2" || event.code === "Numpad2")
+	{
+		event.preventDefault();
+		editor_zoom_selection();
+		return (true);
+	}
+
+	return (false);
+}
+
+function
+	editor_zoom_selection()
+{
+	if (!editor.selection.length)
+		return (false);
+
+	const	box = editor_model_aabb(editor.selection);
+	const	view_w = workspace.viewport.clientWidth;
+	const	view_h = workspace.viewport.clientHeight;
+	const	pad = SETTINGS.fit_padding;
+	const	zoom = workspace_zoom_set(
+		Math.min(
+			Math.max(1, view_w - pad * 2) / Math.max(1, box.width),
+			Math.max(1, view_h - pad * 2) / Math.max(1, box.height)
+		)
+	);
+
+	workspace.zoom_goal = null;
+	workspace.pan_goal = null;
+	workspace.camera.x = box.x + box.width / 2 - view_w / 2 / zoom;
+	workspace.camera.y = box.y + box.height / 2 - view_h / 2 / zoom;
+	workspace_bake(zoom);
+	editor_notify();
+	return (true);
+}
+
+/*
+**	Enter: into the selected object, selecting its children (on a text
+**	object, editing its text, caret at the end). Shift + Enter: out to the
+**	parent, selecting it.
+*/
+
+function
+	editor_select_children()
+{
+	if (editor.selection.length !== 1)
+		return ;
+
+	const	object = editor.selection[0];
+
+	if (object.type === "text" && !object.locked)
+	{
+		const	corner = editor_corners(object)[2];
+		const	screen = workspace_world_to_screen(corner.x, corner.y);
+		const	rect = workspace_viewport_rect();
+
+		editor_text_edit_start(object, rect.left + screen.x - 2, rect.top + screen.y - 2);
+		return ;
+	}
+
+	const	kids = object.children.filter(function(child){return (!child.locked);});
+
+	if (!kids.length)
+		return ;
+
+	editor_hold_cancel();
+	editor.scope = object;
+	editor_select(kids, false);
+}
+
+function
+	editor_select_parent()
+{
+	const	object = editor.selection[0];
+	const	parent = object ? object.parent : editor.scope;
+
+	if (!parent)
+		return ;
+
+	editor_hold_cancel();
+	editor.scope = parent.parent || null;
+	editor_select([parent], false);
+}
+
+/*
+**	Copy and cut.
+**
+**	The copied objects are kept here, and the clipboard gets a marker that
+**	points back to them (data-vu-clip), so pasting in the editor brings back
+**	exact copies (size, styles, turn, children), where they were if that is
+**	in view, in the middle of the view otherwise.
+**
+**	Other programs get what they can use: an image as a PNG, an SVG as its
+**	markup, a text object as its text.
+*/
+
+const	EDITOR_CLIP = {stamp: "", sources: [], copying: null};
+
+function
+	editor_svg_markup(object)
+{
+	const	clone = object.dom.cloneNode(true);
+
+	clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+	clone.setAttribute("width", String(Math.round(object.width)));
+	clone.setAttribute("height", String(Math.round(object.height)));
+	clone.removeAttribute("style");
+	clone.removeAttribute("class");
+	return (clone.outerHTML);
+}
+
+function
+	editor_html_escape(text)
+{
+	return (
+		String(text)
+		.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+		.replace(/</g, "&lt;").replace(/>/g, "&gt;")
+	);
+}
+
+function
+	editor_copy(cut)
+{
+	const	sources = editor.selection.filter(function(object){return (!!object.dom);});
+
+	if (!sources.length)
+		return ;
+
+	const	stamp = String(Date.now()) + "-" + Math.round(Math.random() * 1E6);
+	const	single = sources.length === 1 ? sources[0] : null;
+	const	mark = 'data-vu-clip="' + stamp + '"';
+	let		plain = "";
+	let		html = "<span " + mark + "></span>";
+
+	if (single && single.type === "svg")
+	{
+		plain = editor_svg_markup(single);
+		html += plain;
+	}
+	else if (single && single.type === "text")
+		plain = single.dom.textContent || "";
+	else if (single && single.type === "image" && single.src)
+		html = '<img ' + mark + ' src="' + editor_html_escape(single.src) + '">';
+
+	EDITOR_CLIP.stamp = stamp;
+	EDITOR_CLIP.sources = sources.slice();
+	EDITOR_CLIP.copying = {plain: plain, html: html};
+
+	/*
+	**	The copy event is the sure way to put text on the clipboard; an
+	**	image's pixels can only go through the asynchronous clipboard,
+	**	which replaces it once it is ready (and leaves it be if refused).
+	*/
+
+	try
+	{
+		document.execCommand("copy");
+	}
+	catch (error)
+	{}
+
+	EDITOR_CLIP.copying = null;
+
+	if (single && single.type === "image")
+		editor_copy_image(single, html);
+
+	if (cut)
+		editor_delete(sources);
+}
+
+document.addEventListener(
+	"copy",
+	function(event)
+	{
+		const	data = EDITOR_CLIP.copying;
+
+		if (!data || !event.clipboardData)
+			return ;
+
+		event.clipboardData.setData("text/html", data.html);
+
+		if (data.plain)
+			event.clipboardData.setData("text/plain", data.plain);
+
+		event.preventDefault();
+	}
+);
+
+function
+	editor_copy_image(object, html)
+{
+	if (
+		!navigator.clipboard || !navigator.clipboard.write ||
+		typeof(ClipboardItem) === "undefined"
+	)
+		return ;
+
+	const	image = object.dom;
+	const	pixels = new Promise(
+		function(resolve, reject)
+		{
+			const	canvas = document.createElement("canvas");
+
+			canvas.width = image.naturalWidth || Math.max(1, Math.round(object.width));
+			canvas.height = image.naturalHeight || Math.max(1, Math.round(object.height));
+
+			try
+			{
+				canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+				canvas.toBlob(
+					function(blob){if (blob) resolve(blob); else reject(new Error("no image"));},
+					"image/png"
+				);
+			}
+			catch (error)
+			{
+				reject(error);
+			}
+		}
+	);
+
+	try
+	{
+		navigator.clipboard.write(
+			[
+				new ClipboardItem(
+					{
+						"image/png": pixels,
+						"text/html": new Blob([html], {type: "text/html"})
+					}
+				)
+			]
+		).catch(function(){});
+	}
+	catch (error)
+	{}
+}
+
+/*
+**	Paste of the editor's own copy. Returns false when the clipboard holds
+**	something else (or the copied objects are gone).
+*/
+
+function
+	editor_clip_paste(html)
+{
+	if (!html || !EDITOR_CLIP.stamp || html.indexOf('data-vu-clip="' + EDITOR_CLIP.stamp + '"') < 0)
+		return (false);
+
+	const	sources = EDITOR_CLIP.sources.filter(function(object){return (!!object.dom);});
+
+	if (!sources.length)
+		return (false);
+
+	const	copies = [];
+	const	alive = function(parent)
+	{
+		return (!parent || (!parent.detached && !parent.released && !!parent.dom));
+	};
+
+	workspace_batch_start();
+
+	for (const source of sources)
+	{
+		const	parent = alive(source.parent) ? (source.parent || null) : (editor.scope || null);
+		const	copy = editor_clone(source, parent, undefined);
+
+		if (copy)
+			copies.push(copy);
+	}
+
+	workspace_batch_flush();
+
+	if (!copies.length)
+		return (false);
+
+	/*
+	**	Where they were, if any of that is in view; otherwise moved as one
+	**	to the middle of the view.
+	*/
+
+	const	box = editor_model_aabb(copies);
+	const	view = workspace_visible_bounds(0);
+
+	if (
+		box.x > view.max_x || box.x + box.width < view.min_x ||
+		box.y > view.max_y || box.y + box.height < view.min_y
+	)
+	{
+		const	centre = editor_view_center();
+
+		for (const copy of copies)
+		{
+			const	from = editor_to_local(copy.parent, box.x + box.width / 2, box.y + box.height / 2);
+			const	to = editor_to_local(copy.parent, centre.x, centre.y);
+
+			copy.x += to.x - from.x;
+			copy.y += to.y - from.y;
+		}
+	}
+
+	const	records = copies.map(
+		function(copy)
+		{
+			const	list = copy.parent ? copy.parent.children : workspace.objects;
+
+			return ({object: copy, parent: copy.parent, index: list.indexOf(copy)});
+		}
+	);
+
+	editor_history_push(
+		{
+			undo: function()
+			{
+				for (const record of records)
+					workspace_object_detach(record.object);
+			},
+			redo: function()
+			{
+				for (const record of records)
+					workspace_object_attach(record.object, record.parent, record.index);
+			}
+		}
+	);
+
+	for (const copy of copies)
+		layout_commit(copy);
+
+	workspace_bake();
+	editor_select(copies, false);
+	return (true);
+}
+
+/*
+**	What a link points at, by its ending: an image, a video, a sound, or
+**	null (a page).
+*/
+
+function
+	editor_media_url_kind(url)
+{
+	const	text = String(url || "");
+	const	path = text.split(/[?#]/)[0].toLowerCase();
+
+	if (/^data:image\//i.test(text) || /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/.test(path))
+		return ("image");
+
+	if (/^data:video\//i.test(text) || /\.(mp4|webm|mov|m4v|ogv)$/.test(path))
+		return ("video");
+
+	if (/^data:audio\//i.test(text) || /\.(mp3|wav|ogg|oga|m4a|flac|aac)$/.test(path))
+		return ("audio");
+
+	return (null);
+}
+
+function
+	editor_html_image(html)
+{
+	const	found = /<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/i.exec(html || "");
+
+	return (found ? found[1].replace(/&amp;/g, "&") : null);
+}
+
+function
+	editor_place_media_url(kind, url, parent, local)
+{
+	const	size = MEDIA_SIZE[kind];
+	const	object = editor_create(
+		kind,
+		{
+			x: Math.round(local.x), y: Math.round(local.y),
+			width: size.width, height: size.height, src: url
+		},
+		parent
+	);
+
+	editor_media_fit(object, kind, url);
+	return (object);
 }
 
 const	MEDIA_USABLE = ["video", "audio", "page", "pdf", "svg"];
@@ -8317,62 +9444,189 @@ function
 function
 	editor_media_fit(object, kind, url)
 {
-	if (kind === "image")
-	{
-		const	probe = new Image();
+	/*
+	**	Resolves once the object has its natural size (or could not get one),
+	**	so several placed at once can be laid out after.
+	*/
 
-		probe.onload = function()
-		{
-			object.width = probe.naturalWidth;
-			object.height = probe.naturalHeight;
-			layout_commit(object);
-			workspace_bake();
-			editor_notify();
-		};
+	return (
+		new Promise(
+			function(resolve)
+			{
+				const	done = function(width, height)
+				{
+					if (width > 0 && height > 0)
+					{
+						object.width = width;
+						object.height = height;
+						layout_commit(object);
+						workspace_bake();
+						editor_notify();
+					}
 
-		probe.src = url;
-		return ;
-	}
+					resolve(object);
+				};
 
-	if (kind !== "video")
-		return ;
+				if (kind === "image")
+				{
+					const	probe = new Image();
 
-	object.dom.addEventListener(
-		"loadedmetadata",
-		function()
-		{
-			object.width = object.dom.videoWidth;
-			object.height = object.dom.videoHeight;
-			layout_commit(object);
-			workspace_bake();
-			editor_notify();
-		},
-		{once: true}
+					probe.onload = function(){done(probe.naturalWidth, probe.naturalHeight);};
+					probe.onerror = function(){done(0, 0);};
+					probe.src = url;
+					return ;
+				}
+
+				if (kind !== "video")
+				{
+					resolve(object);
+					return ;
+				}
+
+				object.dom.addEventListener(
+					"loadedmetadata",
+					function(){done(object.dom.videoWidth, object.dom.videoHeight);},
+					{once: true}
+				);
+				object.dom.addEventListener("error", function(){done(0, 0);}, {once: true});
+			}
+		)
 	);
 }
 
+/*
+**	Several files placed at once (dropped together or pasted together):
+**	once they have their natural sizes they are laid out like Figma does, in
+**	their order, left to right in rows that wrap, place_gap apart, rows top
+**	aligned. A row may be about one and a half times as wide as the square
+**	their areas would make (never narrower than the widest of them).
+**
+**	origin is in the parent's coordinates: the top left of the layout, or
+**	its middle when centred. They end up selected, and adding them is one
+**	step in the history.
+*/
+
 function
-	editor_place_file(file, parent, local, offset)
+	editor_place_files(files, parent, origin, centred)
 {
-	const	kind = editor_file_kind(file);
+	const	objects = [];
+	const	waits = [];
 
-	if (!kind)
-		return (null);
+	parent = parent || null;
 
-	const	url = URL.createObjectURL(file);
-	const	size = MEDIA_SIZE[kind];
-	const	object = editor_create(
-		kind,
+	for (const file of files)
+	{
+		const	kind = editor_file_kind(file);
+
+		if (!kind)
+			continue ;
+
+		const	url = URL.createObjectURL(file);
+		const	size = MEDIA_SIZE[kind];
+		const	object = workspace_object_create(
+			kind,
+			{
+				x: Math.round(origin.x), y: Math.round(origin.y),
+				width: size.width, height: size.height, src: url
+			},
+			parent, undefined
+		);
+
+		objects.push(object);
+		waits.push(editor_media_fit(object, kind, url));
+	}
+
+	if (!objects.length)
+		return (objects);
+
+	const	records = objects.map(
+		function(object)
 		{
-			x: Math.round(local.x + offset),
-			y: Math.round(local.y + offset),
-			width: size.width, height: size.height, src: url
-		},
-		parent
+			const	list = object.parent ? object.parent.children : workspace.objects;
+
+			return ({object: object, parent: object.parent, index: list.indexOf(object)});
+		}
 	);
 
-	editor_media_fit(object, kind, url);
-	return (object);
+	editor_history_push(
+		{
+			undo: function()
+			{
+				for (let i = records.length - 1; i >= 0; i--)
+					workspace_object_detach(records[i].object);
+			},
+			redo: function()
+			{
+				for (const record of records)
+					workspace_object_attach(record.object, record.parent, record.index);
+			}
+		}
+	);
+
+	editor_arrange(objects, origin, centred);
+	workspace_bake();
+	editor_select(objects, false);
+
+	Promise.all(waits).then(
+		function()
+		{
+			if (!objects.every(editor_attached))
+				return ;
+
+			editor_arrange(objects, origin, centred);
+			workspace_bake();
+			editor_notify();
+		}
+	);
+
+	return (objects);
+}
+
+function
+	editor_arrange(objects, origin, centred)
+{
+	const	gap = SETTINGS.place_gap;
+	let		area = 0;
+	let		widest = 0;
+
+	for (const object of objects)
+	{
+		area += object.width * object.height;
+		widest = Math.max(widest, object.width);
+	}
+
+	const	limit = Math.max(widest, Math.sqrt(area) * 1.5);
+	let		x = 0;
+	let		y = 0;
+	let		row = 0;
+	let		right = 0;
+
+	for (const object of objects)
+	{
+		if (x > 0 && x + object.width > limit)
+		{
+			x = 0;
+			y += row + gap;
+			row = 0;
+		}
+
+		object.x = x;
+		object.y = y;
+		x += object.width + gap;
+		row = Math.max(row, object.height);
+		right = Math.max(right, object.x + object.width);
+	}
+
+	const	bottom = y + row;
+	const	dx = Math.round(centred ? origin.x - right / 2 : origin.x);
+	const	dy = Math.round(centred ? origin.y - bottom / 2 : origin.y);
+
+	for (const object of objects)
+	{
+		object.x += dx;
+		object.y += dy;
+		layout_commit(object);
+	}
 }
 
 function
@@ -8420,26 +9674,54 @@ function
 
 	if (files && files.length)
 	{
-		let	offset = 0;
-
-		for (const file of files)
-		{
-			if (editor_place_file(file, parent, local, offset))
-				offset += 20;
-		}
-
-		if (offset)
+		if (editor_place_files(Array.prototype.slice.call(files), parent, local, false).length)
 			return ;
 	}
 
-	const	url = (
-		editor_url_of(
-			data.getData("text/uri-list")) || editor_url_of(data.getData("text/plain")
-		)
-	);
+	/*
+	**	A picture dragged off a web page brings its <img> along (and often a
+	**	link to the page around it): the picture wins. A link to an image,
+	**	video or sound becomes that object; SVG markup an SVG; other links a
+	**	page; any other text a text object. All where they are dropped.
+	*/
+
+	const	plain = data.getData("text/plain") || "";
+	const	picture = editor_html_image(data.getData("text/html"));
+	const	url = editor_url_of(data.getData("text/uri-list")) || editor_url_of(plain);
+	const	media = picture ? "image" : (url ? editor_media_url_kind(url) : null);
+
+	if (media)
+	{
+		editor_place_media_url(media, picture || url, parent, local);
+		return ;
+	}
+
+	const	svg = editor_svg_of(plain);
+
+	if (svg)
+	{
+		editor_place_svg(svg, parent, world);
+		return ;
+	}
 
 	if (url)
+	{
 		editor_place_page(url, parent, local, !event.shiftKey);
+		return ;
+	}
+
+	if (plain.trim())
+	{
+		const	lines = plain.split("\n");
+		const	object = editor_place_centred(
+			"text", {text: plain, font_size: 16},
+			Math.max(80, Math.min(600, 8 * plain.length)), Math.max(24, lines.length * 22),
+			parent, world
+		);
+
+		editor_text_fit(object);
+		editor_select([object], false);
+	}
 }
 
 workspace.viewport.addEventListener("pointerdown", editor_pointer_down);
@@ -8548,6 +9830,8 @@ window.addEventListener("keydown", editor_key_down);
 window.addEventListener("keydown", editor_alt_track);
 window.addEventListener("keydown", editor_paste_keys, true);
 window.addEventListener("keyup", editor_alt_track);
+window.addEventListener("keyup", editor_key_up);
+window.addEventListener("blur", function(){editor_nudge_commit();});
 window.addEventListener(
 	"blur",
 	function()
@@ -8601,7 +9885,7 @@ function
 }
 
 function
-	editor_place_svg(markup, inside)
+	editor_place_svg(markup, inside, at)
 {
 	let	source = null;
 
@@ -8620,7 +9904,7 @@ function
 	}
 
 	const	natural = editor_svg_natural_size(source);
-	const	object = editor_place_centred("svg", {}, natural.width, natural.height, inside);
+	const	object = editor_place_centred("svg", {}, natural.width, natural.height, inside, at);
 	const	node = object.dom;
 
 	for (const attr of Array.prototype.slice.call(source.attributes))
@@ -8646,9 +9930,9 @@ function
 }
 
 function
-	editor_place_centred(type, props, width, height, inside)
+	editor_place_centred(type, props, width, height, inside, at)
 {
-	const	world = editor_view_center();
+	const	world = at || editor_view_center();
 	const	parent = inside || editor.scope;
 	const	local = editor_to_local(parent, world.x, world.y);
 
@@ -8773,25 +10057,19 @@ function
 	if (payload.replace && editor_paste_replace(payload))
 		return (true);
 
-	if (!raw)
+	if (!raw && !payload.replace && editor_clip_paste(payload.html || ""))
+		return (true);
+
+	if (!raw && payload.files.length)
 	{
-		for (const file of payload.files)
-		{
-			const	kind = editor_file_kind(file);
+		const	world = editor_view_center();
+		const	parent = editor_paste_parent() || editor.scope;
+		const	placed = editor_place_files(
+			payload.files, parent, editor_to_local(parent, world.x, world.y), true
+		);
 
-			if (!kind)
-				continue ;
-
-			const	url = URL.createObjectURL(file);
-			const	size = MEDIA_SIZE[kind];
-			const	object = editor_place_centred(
-				kind, {src: url}, size.width, size.height, editor_paste_parent()
-			);
-
-			editor_media_fit(object, kind, url);
-			editor_select([object], false);
+		if (placed.length)
 			return (true);
-		}
 	}
 
 	const	svg = raw ? null : editor_svg_of(plain);
@@ -8803,6 +10081,20 @@ function
 	}
 
 	const	link = raw ? null : editor_url_of(plain);
+
+	const	media = link ? editor_media_url_kind(link) : null;
+
+	if (media)
+	{
+		const	size = MEDIA_SIZE[media];
+		const	object = editor_place_centred(
+			media, {src: link}, size.width, size.height, editor_paste_parent()
+		);
+
+		editor_media_fit(object, media, link);
+		editor_select([object], false);
+		return (true);
+	}
 
 	if (link)
 	{

@@ -97,19 +97,134 @@ function
 		overlay_box(node, band.x, band.y, band.width, band.height, band.angle);
 	}
 
+	if (drag.arrows && drag.arrows.split)
+	{
+		overlay_gap_arrows(drag.kind, drag.arrows);
+		return ;
+	}
+
 	if (drag.arrows)
 	{
 		const	node = overlay_take("space_arrows", "ov_space_arrows");
 		const	arrows = drag.arrows;
 
-		node.className = "ov_space_arrows ov_space_arrows_" + drag.kind;
+		node.className = (
+			"ov_space_arrows ov_space_arrows_" + drag.kind +
+			(drag.arrows.still ? " ov_space_arrows_still" : "")
+		);
 		node.style.left = arrows.x + "px";
 		node.style.top = arrows.y + "px";
 		node.style.width = "";
 		node.style.height = arrows.length + "px";
+		node.style.setProperty("--tile", arrows.tile + "px");
 		node.style.transform =
 			"translate(-50%, -50%) rotate(" + arrows.angle + "deg)";
 	}
+}
+
+/*
+**	Hints of hidden buttons: a thin line where each pill would lie.
+*/
+
+function
+	overlay_ghosts(zones)
+{
+	for (const zone of zones)
+	{
+		const	node = overlay_take("space_ghost", "ov_space_ghost");
+		const	long = Math.max(zone.width, zone.height);
+
+		node.className = "ov_space_ghost ov_space_ghost_" + zone.kind;
+		node.style.left = (zone.cx - 1) + "px";
+		node.style.top = (zone.cy - long / 2) + "px";
+		node.style.width = "2px";
+		node.style.height = long + "px";
+		node.style.transform = "rotate(" + zone.angle + "deg)";
+	}
+}
+
+/*
+**	A gap being dragged: a diamond in the middle and a column of arrows on
+**	each side of it, both running outwards (inwards, to a dotted mark, for
+**	a negative spacing).
+*/
+
+function
+	overlay_gap_arrows(kind, arrows)
+{
+	if (arrows.length)
+		for (const side of [1, -1])
+		{
+			const	node = overlay_take("space_arrows", "ov_space_arrows");
+
+			node.className = (
+				"ov_space_arrows ov_space_arrows_" + kind +
+				(arrows.still ? " ov_space_arrows_still" : "")
+			);
+			node.style.left = (arrows.x + arrows.out.x * arrows.reach * side) + "px";
+			node.style.top = (arrows.y + arrows.out.y * arrows.reach * side) + "px";
+			node.style.width = "";
+			node.style.height = arrows.length + "px";
+			node.style.setProperty("--tile", arrows.tile + "px");
+			node.style.transform =
+				"translate(-50%, -50%) rotate(" + (side > 0 ? arrows.angle : arrows.back) + "deg)";
+		}
+
+	if (arrows.diamond)
+	{
+		const	node = overlay_take("space_diamond", "ov_space_diamond");
+
+		node.className = (
+			"ov_space_diamond ov_space_diamond_" + kind +
+			(arrows.mark === "join" ? " ov_space_join" : "")
+		);
+		node.style.left = arrows.x + "px";
+		node.style.top = arrows.y + "px";
+		node.style.width = arrows.diamond + "px";
+		node.style.height = arrows.diamond + "px";
+		node.style.transform = "translate(-50%, -50%) rotate(" + arrows.spin + "deg)";
+	}
+}
+
+/*
+**	A tidy selection (tidy.js): its gap bands, spacing pills, the circles in
+**	the middle of its objects, and the arrows of a pill being dragged.
+*/
+
+function
+	overlay_tidy(tidy)
+{
+	for (const band of tidy.bands)
+	{
+		const	node = overlay_take("gap", "ov_gap");
+
+		node.classList.toggle("is_hot", !!band.hot);
+		node.classList.toggle("is_held", !!band.held);
+		overlay_box(node, band.x, band.y, band.width, band.height, band.angle);
+	}
+
+	for (const pill of tidy.pills)
+	{
+		const	node = overlay_take("gap_handle", "ov_gap_handle");
+
+		node.style.left = (pill.cx - pill.width / 2) + "px";
+		node.style.top = (pill.cy - pill.height / 2) + "px";
+		node.style.width = pill.width + "px";
+		node.style.height = pill.height + "px";
+		node.style.transform = "rotate(" + pill.angle + "deg)";
+	}
+
+	for (const dot of tidy.dots)
+	{
+		const	node = overlay_take("tidy_dot", "ov_tidy_dot");
+
+		node.classList.toggle("is_hot", !!dot.hot);
+		node.style.left = dot.cx + "px";
+		node.style.top = dot.cy + "px";
+	}
+
+	if (tidy.arrows)
+		overlay_gap_arrows("gap", tidy.arrows);
 }
 
 /*
@@ -287,12 +402,18 @@ function
 		{
 			const	node = overlay_take("gap", "ov_gap");
 
+			node.classList.toggle("is_hot", !!band.hot);
+			node.classList.toggle("is_held", !!band.held);
+
 			overlay_box(node, band.x, band.y, band.width, band.height,
 				band.angle);
 		}
 
 	if (data.space_drag && !data.editing)
 		overlay_space_drag(data.space_drag);
+
+	if (data.tidy && !data.editing)
+		overlay_tidy(data.tidy);
 
 	if (data.space_focus && !data.editing)
 	{
@@ -497,20 +618,31 @@ function
 	}
 
 	if (!data.editing)
-		for (const zone of data.space_ghosts || [])
-		{
-			const	node = overlay_take("space_ghost", "ov_space_ghost");
-			const	long = Math.max(zone.width, zone.height);
-
-			node.className = "ov_space_ghost ov_space_ghost_" + zone.kind;
-			node.style.left = (zone.cx - 1) + "px";
-			node.style.top = (zone.cy - long / 2) + "px";
-			node.style.width = "2px";
-			node.style.height = long + "px";
-			node.style.transform = "rotate(" + zone.angle + "deg)";
-		}
+	{
+		overlay_ghosts(data.space_ghosts || []);
+		overlay_ghosts(data.tidy ? data.tidy.ghosts || [] : []);
+	}
 
 	overlay_spaces(data.editing ? null : data.spaces);
+
+	/*
+	**	Gap buttons: plain pills, one per gap, as many as there are gaps.
+	*/
+
+	if (!data.editing)
+		for (const zone of data.spaces || [])
+		{
+			if (zone.kind !== "gap")
+				continue ;
+
+			const	node = overlay_take("gap_handle", "ov_gap_handle");
+
+			node.style.left = (zone.cx - zone.width / 2) + "px";
+			node.style.top = (zone.cy - zone.height / 2) + "px";
+			node.style.width = zone.width + "px";
+			node.style.height = zone.height + "px";
+			node.style.transform = "rotate(" + zone.angle + "deg)";
+		}
 
 	/*
 	**	Readout of the value being changed, off the corner of the pointer.

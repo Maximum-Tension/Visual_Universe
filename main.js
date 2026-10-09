@@ -6,6 +6,7 @@ const	url_module = require("url");
 
 
 const	PORT = process.env.PORT || 8080;
+const	HOST = process.env.HOST || "127.0.0.1";
 const	ROOT = path.join(__dirname, "frontend");
 
 const	TYPES = {
@@ -283,7 +284,7 @@ const	server = http.createServer(function (request, response)
 });
 
 
-server.listen(PORT, function ()
+server.listen(PORT, HOST, function ()
 {
 	console.log("editor   http://localhost:" + PORT + "/");
 	console.log("serving  " + ROOT);
