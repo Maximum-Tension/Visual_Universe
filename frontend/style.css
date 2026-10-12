@@ -59,6 +59,17 @@ body
 	contain: layout style paint;
 }
 
+/*
+**	Paint containment clips to the box, which a page in a browser does not:
+**	children turned past the edge or dragged across it would be cut. Boxes
+**	holding children are contained without it.
+*/
+
+#content .obj_placed.obj_holds:not(.is_editing)
+{
+	contain: layout style;
+}
+
 #content
 {
 	        position: absolute;
@@ -126,7 +137,7 @@ body
 {
 	             cursor: text;
 	            outline: none;
-	        caret-color: #0d66ff;
+	        caret-color: #089BF7;
 	        user-select: text;
 	     pointer-events: auto;
 	-webkit-user-select: text;
@@ -134,7 +145,7 @@ body
 
 ::selection
 {
-	background: rgba(13, 102, 255, 0.28);
+	background: rgba(8, 155, 247, 0.28);
 }
 
 #workspace img,

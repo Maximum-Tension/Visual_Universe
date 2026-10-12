@@ -20,3 +20,15 @@ function
 {
 
 }
+
+/*
+**	Called on every zoom (each frame of a smooth zoom too), after the view
+**	has been updated. zoom is the new camera zoom, previous the one before
+**	(undefined the first time).
+*/
+
+function
+	on_resize(zoom, previous)
+{
+
+}

@@ -29,15 +29,15 @@
 {
 	outline-offset: -1px;
 	  position: absolute;
-	    outline: 2px solid #0d66ff;
-	background: rgba(13, 102, 255, 0.10);
+	    outline: 2px solid #089BF7;
+	background: rgba(8, 155, 247, 0.10);
 }
 
 .ov_hover
 {
 	outline-offset: -1px;
 	        position: absolute;
-	          outline: 2px solid #0d66ff;
+	          outline: 2px solid #089BF7;
 	         opacity: 0.55;
 	transform-origin: 0 0;
 }
@@ -46,7 +46,7 @@
 {
 	outline-offset: -1px;
 	        position: absolute;
-	          outline: 2px solid #0d66ff;
+	          outline: 2px solid #089BF7;
 	transform-origin: 0 0;
 }
 
@@ -54,7 +54,7 @@
 {
 	outline-offset: -1px;
 	        position: absolute;
-	          outline: 1px solid #ff3b6b;
+	          outline: 1px solid #FD3549;
 	transform-origin: 0 0;
 }
 
@@ -62,33 +62,45 @@
 {
 	outline-offset: -1px;
 	        position: absolute;
-	          outline: 2px solid #0d66ff;
+	          outline: 2px solid #089BF7;
 	transform-origin: 0 0;
+}
+
+/* The upright box around a turned selection, under its turned frame. */
+
+.ov_frame_bounds
+{
+	outline-offset: -1px;
+	      position: absolute;
+	       outline: 1px dashed #089BF7;
+	transform-origin: 0 0;
+	pointer-events: none;
 }
 
 .ov_radius
 {
 	     position: absolute;
 	   background: #ffffff;
-	       border: 2px solid #0d66ff;
+	       border: 2px solid var(--vu_blue);
 	border-radius: 50%;
-	   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+	       filter: var(--vu_glow_radius);
 }
 
 .ov_handle
 {
 	        position: absolute;
 	      background: #ffffff;
-	          border: 1px solid #0d66ff;
+	          border: 1px solid var(--vu_blue);
 	   border-radius: 1px;
 	transform-origin: 50% 50%;
-	      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+	      box-shadow: var(--vu_glow_blue);
 }
 
 .ov_guide
 {
 	  position: absolute;
-	background: #ff3b6b;
+	background: var(--vu_snap);
+	box-shadow: var(--vu_glow_snap);
 }
 
 .ov_guide_cross
@@ -104,7 +116,7 @@
 {
 	content: "";
 	position: absolute;
-	background: #ff3b6b;
+	background: #FD3549;
 }
 
 .ov_guide_cross::before
@@ -139,22 +151,24 @@
 {
 	outline-offset: -1px;
 	  position: absolute;
-	    outline: 1px solid #0d66ff;
-	background: rgba(13, 102, 255, 0.12);
+	    outline: 1px solid #089BF7;
+	background: rgba(8, 155, 247, 0.12);
 }
 
 .ov_scope
 {
 	outline-offset: -1px;
 	position: absolute;
-	  outline: 1px dashed rgba(13, 102, 255, 0.6);
+	  outline: 1px dashed rgba(8, 155, 247, 0.6);
 }
 
 .ov_label
 {
 	   position: absolute;
-	 background: #0d66ff;
-	      color: #ffffff;
+	    z-index: 40;
+	 background: var(--vu_blue);
+	      color: #000000;
+	 box-shadow: var(--vu_glow_label);
 	       font: 11px/1 sans-serif;
 	    padding: 3px 6px;
 	border-radius: 2px;
@@ -162,11 +176,48 @@
 	  transform: translate(-50%, 0);
 }
 
+/*
+**	Where a dragged object will join a layout (autolayout.js).
+*/
+
+.ov_insert
+{
+	        position: absolute;
+	  pointer-events: none;
+	          height: 2px;
+	transform-origin: 0 50%;
+	   border-radius: 1px;
+	      background: var(--vu_blue);
+	      box-shadow: var(--vu_glow_blue);
+	         z-index: 23;
+}
+
+/*
+**	The pivot point handle (pivot.js), on the point the selection turns
+**	around.
+*/
+
+.ov_pivot
+{
+	        position: absolute;
+	  pointer-events: none;
+	         z-index: 21;
+	      background: url("assets/pivot_point.svg") center / contain no-repeat;
+	          filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.6));
+}
+
+.ov_pivot.is_held
+{
+	transform: scale(1.15);
+}
+
 .ov_radius_label
 {
 	   position: absolute;
-	 background: #0d66ff;
-	      color: #ffffff;
+	    z-index: 40;
+	 background: var(--vu_blue);
+	      color: #000000;
+	 box-shadow: var(--vu_glow_label);
 	       font: 11px/1 sans-serif;
 	    padding: 3px 6px;
 	border-radius: 2px;
@@ -176,20 +227,29 @@
 .ov_measure
 {
 	  position: absolute;
-	background: #ff3b6b;
+	background: var(--vu_snap);
+	box-shadow: var(--vu_glow_snap);
 }
 
 .ov_measure_cap
 {
 	  position: absolute;
-	background: #ff3b6b;
+	background: var(--vu_snap);
+	box-shadow: var(--vu_glow_snap);
 }
+
+/*
+**	The distance readout: the snap red with its glow, dark text, like the
+**	size badge in blue.
+*/
 
 .ov_measure_label
 {
 	     position: absolute;
-	   background: #ff3b6b;
-	        color: #ffffff;
+	   background: var(--vu_snap);
+	        color: #000000;
+	   box-shadow: var(--vu_glow_snap);
+	      z-index: 39;
 	         font: 10px/1 sans-serif;
 	      padding: 2px 5px;
 	border-radius: 2px;
@@ -228,6 +288,24 @@
 :root
 {
 	--space_tile: 16px;
+	--space_blur: 6px;
+
+	/*
+	**	The designer's palette and glows.
+	*/
+
+	--vu_blue: #089BF7;
+	--vu_snap: #FD3549;
+	--vu_padding: #EFFF79;
+	--vu_margin: #ffb59c;
+	--vu_gap: #ee9bff;
+	--vu_glow_blue: 0px 0px 2px #089BF7, 0px 0px 4px rgba(8, 155, 247, 0.3), 0px 0px 8px rgba(8, 155, 247, 0.5);
+	--vu_glow_label: 0px 0px 2px rgba(8, 155, 247, 0.2), 0px 0px 4px rgba(8, 155, 247, 0.2), 0px 0px 8px rgba(8, 155, 247, 0.3);
+	--vu_glow_snap: 0px 0px 4px rgba(233, 62, 65, 0.4), 0px 0px 8px rgba(239, 35, 62, 0.16), 0px 0px 16px rgba(223, 17, 44, 0.4);
+	--vu_glow_radius: drop-shadow(0px 0px 1px rgba(255, 155, 139, 0.3)) drop-shadow(0px 0px 2px rgba(255, 130, 111, 0.3));
+	--vu_glow_padding: drop-shadow(0px 0px 2px rgba(239, 255, 121, 0.3)) drop-shadow(0px 0px 4px rgba(239, 255, 121, 0.3)) drop-shadow(0px 0px 8px rgba(239, 255, 121, 0.5));
+	--vu_glow_margin: drop-shadow(0px 0px 2px rgba(255, 181, 156, 0.3)) drop-shadow(0px 0px 4px rgba(255, 181, 156, 0.3)) drop-shadow(0px 0px 8px rgba(255, 181, 156, 0.5));
+	--vu_glow_gap: 0px 0px 2px rgba(238, 155, 255, 0.3), 0px 0px 4px rgba(238, 155, 255, 0.3), 0px 0px 8px rgba(238, 155, 255, 0.5);
 }
 
 .ov_margin
@@ -243,8 +321,62 @@
 
 .ov_margin.is_hot
 {
-	background: url("assets/margin.svg") 0 0 / var(--space_tile) var(--space_tile) repeat;
 	outline-color: rgba(255, 120, 110, 1);
+	-webkit-mask: linear-gradient(#000 0 0);
+	        mask: linear-gradient(#000 0 0);
+	-webkit-backdrop-filter: blur(var(--space_blur));
+	        backdrop-filter: blur(var(--space_blur));
+}
+
+/*
+**	Margin and padding stripes keep their angle on the screen whatever the
+**	object's turn (gap stripes turn with it): the tile is drawn on a layer
+**	larger than the band, turned back by the band's angle (--turn, set with
+**	the box), and the band's mask keeps it to the band. It covers only the
+**	part of the band on the screen (overlay_stripes in overlay.js).
+*/
+
+.ov_margin.is_hot::before,
+.ov_padding.is_hot::before,
+.ov_space_focus_margin::before,
+.ov_space_focus_padding::before
+{
+	content: "";
+	position: absolute;
+	left: var(--stripes_left, 0px);
+	top: var(--stripes_top, 0px);
+	width: var(--stripes_side, 0px);
+	height: var(--stripes_side, 0px);
+	pointer-events: none;
+	transform: rotate(calc(var(--turn, 0deg) * -1));
+	background-position: var(--stripes_shift, 0px 0px);
+	background-size: var(--space_tile) var(--space_tile);
+	background-repeat: repeat;
+}
+
+/*
+**	Too big on the screen to blur behind (zoomed in close).
+*/
+
+.ov_margin.is_vast,
+.ov_padding.is_vast,
+.ov_gap.is_vast,
+.ov_space_focus.is_vast
+{
+	-webkit-backdrop-filter: none !important;
+	        backdrop-filter: none !important;
+}
+
+.ov_margin.is_hot::before,
+.ov_space_focus_margin::before
+{
+	background-image: url("assets/margin.svg");
+}
+
+.ov_padding.is_hot::before,
+.ov_space_focus_padding::before
+{
+	background-image: url("assets/padding.svg");
 }
 
 .ov_padding
@@ -283,7 +415,8 @@
 
 .ov_padding.is_hot
 {
-	background: url("assets/padding.svg") 0 0 / var(--space_tile) var(--space_tile) repeat;
+	-webkit-backdrop-filter: blur(var(--space_blur));
+	        backdrop-filter: blur(var(--space_blur));
 	-webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
 	-webkit-mask-composite: xor;
 	        mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
@@ -315,12 +448,13 @@
 
 .ov_space_label_padding
 {
-	background: #f2ff94;
+	background: #EFFF79;
 }
 
 .ov_space_label_gap
 {
 	background: #ee9bff;
+	box-shadow: 0px 0px 4px rgba(248, 119, 255, 0.4), 0px 0px 8px rgba(248, 119, 255, 0.16), 0px 0px 16px rgba(248, 119, 255, 0.4);
 }
 
 /*
@@ -340,6 +474,18 @@
 .ov_gap.is_hot
 {
 	background: url("assets/gap.svg") 0 0 / var(--space_tile) var(--space_tile) repeat;
+	-webkit-backdrop-filter: blur(var(--space_blur));
+	        backdrop-filter: blur(var(--space_blur));
+}
+
+/*
+**	The dashes run across the gap: a gap between columns (an upright band)
+**	has level dashes, a gap between rows (a level band) upright ones.
+*/
+
+.ov_gap.is_hot.is_row
+{
+	background-image: url("assets/gap_row.svg");
 }
 
 /*
@@ -360,7 +506,8 @@
 	transform-origin: 50% 50%;
 	pointer-events: none;
 	border-radius: 999px;
-	background: #ee9bff;
+	background: var(--vu_gap);
+	box-shadow: var(--vu_glow_gap);
 	z-index: 20;
 }
 
@@ -398,12 +545,14 @@
 
 .ov_space_margin
 {
-	fill: #ffb59c;
+	  fill: var(--vu_margin);
+	filter: var(--vu_glow_margin);
 }
 
 .ov_space_padding
 {
-	fill: #f2ff94;
+	  fill: var(--vu_padding);
+	filter: var(--vu_glow_padding);
 }
 
 /*
@@ -415,7 +564,7 @@
 {
 	        position: absolute;
 	  pointer-events: none;
-	      background: rgba(13, 102, 255, 0.07);
+	      background: rgba(8, 155, 247, 0.07);
 	transform-origin: 0 0;
 }
 
@@ -429,8 +578,8 @@
 	       height: 28px;
 	       margin: -14px 0 0 -14px;
 	border-radius: 50%;
-	       border: 3px solid rgba(13, 102, 255, 0.22);
-	border-top-color: #0d66ff;
+	       border: 3px solid rgba(8, 155, 247, 0.22);
+	border-top-color: #089BF7;
 	    animation: ov_busy_spin 0.75s linear infinite;
 	  will-change: transform;
 }
@@ -480,7 +629,7 @@
 	        position: absolute;
 	  pointer-events: none;
 	transform-origin: 0 0;
-	      border-top: 1px dashed #f2ff94;
+	      border-top: 1px dashed #EFFF79;
 	      margin-top: -0.5px;
 }
 
@@ -532,7 +681,7 @@
 	position: absolute;
 	width: 10px;
 	height: 10px;
-	margin: -6.5px 0 0 -6.5px;
+	margin: -5px 0 0 -5px;
 	border: 1.5px solid #ee9bff;
 	border-radius: 50%;
 	background: rgba(28, 28, 28, 0.35);
@@ -586,7 +735,7 @@
 
 .ov_space_ghost_padding
 {
-	background: #f2ff94;
+	background: #EFFF79;
 }
 
 .ov_space_ghost_margin
@@ -629,15 +778,22 @@
 	  outline-offset: -1px;
 }
 
+.ov_space_focus_margin,
+.ov_space_focus_padding
+{
+	-webkit-mask: linear-gradient(#000 0 0);
+	        mask: linear-gradient(#000 0 0);
+	-webkit-backdrop-filter: blur(var(--space_blur));
+	        backdrop-filter: blur(var(--space_blur));
+}
+
 .ov_space_focus_margin
 {
-	background: url("assets/margin.svg") 0 0 / var(--space_tile) var(--space_tile) repeat;
 	   outline: 1px dashed rgba(255, 120, 110, 1);
 }
 
 .ov_space_focus_padding
 {
-	background: url("assets/padding.svg") 0 0 / var(--space_tile) var(--space_tile) repeat;
 	   outline: 1px dashed rgba(239, 255, 121, 1);
 }
 
@@ -703,7 +859,7 @@
 
 .media_edge:hover
 {
-	background: rgba(13, 102, 255, 0.35);
+	background: rgba(8, 155, 247, 0.35);
 }
 
 .media_edge_top { left: 0; right: 0; top: 0; height: 12px; }

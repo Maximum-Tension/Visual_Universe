@@ -58,6 +58,88 @@ function
 }
 
 
+/*
+**	The upright stripe layer of a margin or padding band (see editor.css)
+**	covers only the part of the band on the screen: zoomed in close, a band
+**	can be tens of thousands of pixels across, and a layer that big (turned,
+**	masked, blurred behind) is more than the graphics card will draw. The
+**	layer is a square around the visible part, its side that part's
+**	diagonal so it still covers it turned; its tiles are shifted so the
+**	stripes stay put on the band as it moves. A band bigger than
+**	OVERLAY_VAST on the screen also drops the blur behind it.
+*/
+
+const	OVERLAY_VAST = 4096;
+const	OVERLAY_STRIPES = {tile: 0, reach: 32};
+
+function
+	overlay_stripes(node, x, y, width, height, angle)
+{
+	if (!OVERLAY_STRIPES.tile)
+	{
+		OVERLAY_STRIPES.tile = parseFloat(
+			getComputedStyle(document.documentElement).getPropertyValue("--space_tile")
+		) || 16;
+	}
+
+	node.classList.toggle("is_vast", width > OVERLAY_VAST || height > OVERLAY_VAST);
+
+	const	radians = angle * Math.PI / 180;
+	const	c = Math.cos(radians);
+	const	s = Math.sin(radians);
+	const	reach = OVERLAY_STRIPES.reach;
+	const	view_w = overlay.dom ? overlay.dom.clientWidth : window.innerWidth;
+	const	view_h = overlay.dom ? overlay.dom.clientHeight : window.innerHeight;
+	const	corners = [[-reach, -reach], [view_w + reach, -reach], [view_w + reach, view_h + reach], [-reach, view_h + reach]];
+	let		x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+
+	for (const corner of corners)
+	{
+		const	dx = corner[0] - x;
+		const	dy = corner[1] - y;
+		const	lx = dx * c + dy * s;
+		const	ly = -dx * s + dy * c;
+
+		x0 = Math.min(x0, lx);
+		y0 = Math.min(y0, ly);
+		x1 = Math.max(x1, lx);
+		y1 = Math.max(y1, ly);
+	}
+
+	x0 = Math.max(0, x0);
+	y0 = Math.max(0, y0);
+	x1 = Math.min(width, x1);
+	y1 = Math.min(height, y1);
+
+	if (x1 <= x0 || y1 <= y0)
+	{
+		node.style.setProperty("--stripes_side", "0px");
+		return ;
+	}
+
+	const	side = Math.ceil(Math.hypot(x1 - x0, y1 - y0)) + 2;
+	const	mx = (x0 + x1) / 2;
+	const	my = (y0 + y1) / 2;
+	const	border_left = parseFloat(node.style.borderLeftWidth) || 0;
+	const	border_top = parseFloat(node.style.borderTopWidth) || 0;
+
+	/*
+	**	Where the square's corner lands on the screen (it is upright there),
+	**	against the band's own corner: the tiles start that far back.
+	*/
+
+	const	tile = OVERLAY_STRIPES.tile;
+	const	sx = mx * c - my * s - side / 2;
+	const	sy = mx * s + my * c - side / 2;
+	const	wrap = function(value){return (((-value % tile) + tile) % tile);};
+
+	node.style.setProperty("--stripes_left", (mx - side / 2 - border_left) + "px");
+	node.style.setProperty("--stripes_top", (my - side / 2 - border_top) + "px");
+	node.style.setProperty("--stripes_side", side + "px");
+	node.style.setProperty("--stripes_shift", wrap(sx) + "px " + wrap(sy) + "px");
+}
+
+
 function
 	overlay_box(node, x, y, width, height, angle)
 {
@@ -66,6 +148,8 @@ function
 	node.style.width = Math.max(0, width) + "px";
 	node.style.height = Math.max(0, height) + "px";
 	node.style.transform = angle ? "rotate(" + angle + "deg)" : "";
+	node.style.setProperty("--turn", (angle || 0) + "deg");
+	overlay_stripes(node, x, y, Math.max(0, width), Math.max(0, height), angle || 0);
 }
 
 
@@ -200,6 +284,7 @@ function
 
 		node.classList.toggle("is_hot", !!band.hot);
 		node.classList.toggle("is_held", !!band.held);
+		node.classList.toggle("is_row", band.axis === "row");
 		overlay_box(node, band.x, band.y, band.width, band.height, band.angle);
 	}
 
@@ -307,8 +392,10 @@ function
 	{
 		const	node = overlay_take("scope", "ov_scope");
 
+		node.style.transformOrigin = "0 0";
+
 		overlay_box(node, data.scope.x, data.scope.y,
-			data.scope.width, data.scope.height, 0);
+			data.scope.width, data.scope.height, data.scope.angle || 0);
 	}
 
 	if (data.pick)
@@ -323,8 +410,10 @@ function
 	{
 		const	node = overlay_take("drop", "ov_drop");
 
+		node.style.transformOrigin = "0 0";
+
 		overlay_box(node, data.drop.x, data.drop.y,
-			data.drop.width, data.drop.height, 0);
+			data.drop.width, data.drop.height, data.drop.angle || 0);
 	}
 
 	if (data.hover && !data.editing)
@@ -404,6 +493,7 @@ function
 
 			node.classList.toggle("is_hot", !!band.hot);
 			node.classList.toggle("is_held", !!band.held);
+			node.classList.toggle("is_row", band.axis === "row");
 
 			overlay_box(node, band.x, band.y, band.width, band.height,
 				band.angle);
@@ -422,6 +512,14 @@ function
 
 		node.className = "ov_space_focus ov_space_focus_" + focus.kind;
 		overlay_box(node, focus.x, focus.y, focus.width, focus.height, focus.angle);
+	}
+
+	if (data.frame && data.frame.bounds && !data.using)
+	{
+		const	bounds = overlay_take("frame_bounds", "ov_frame_bounds");
+
+		overlay_box(bounds, data.frame.bounds.x, data.frame.bounds.y,
+			data.frame.bounds.width, data.frame.bounds.height, 0);
 	}
 
 	if (data.frame)
@@ -491,6 +589,30 @@ function
 		}
 	}
 
+	if (data.insert)
+	{
+		const	line = overlay_take("insert", "ov_insert");
+		const	dx = data.insert.x2 - data.insert.x1;
+		const	dy = data.insert.y2 - data.insert.y1;
+
+		line.style.left = data.insert.x1 + "px";
+		line.style.top = data.insert.y1 + "px";
+		line.style.width = Math.max(1, Math.hypot(dx, dy)) + "px";
+		line.style.transform = "rotate(" + (Math.atan2(dy, dx) * 180 / Math.PI) + "deg) translateY(-50%)";
+	}
+
+	if (data.pivot && !data.editing && !data.using)
+	{
+		const	node = overlay_take("pivot", "ov_pivot");
+		const	size = data.pivot.size;
+
+		node.style.left = (data.pivot.x - size / 2) + "px";
+		node.style.top = (data.pivot.y - size / 2) + "px";
+		node.style.width = size + "px";
+		node.style.height = size + "px";
+		node.classList.toggle("is_held", !!data.pivot.held);
+	}
+
 	if (data.radius_hover && !data.editing && !data.using)
 	{
 		const	label = overlay_take("radius_label", "ov_radius_label");
@@ -506,6 +628,32 @@ function
 
 	for (const guide of data.guides)
 	{
+		if (guide.axis === "line")
+		{
+			const	line = overlay_take("guide_line", "ov_guide ov_guide_line");
+			const	dx = guide.x2 - guide.x1;
+			const	dy = guide.y2 - guide.y1;
+
+			line.style.left = guide.x1 + "px";
+			line.style.top = guide.y1 + "px";
+			line.style.width = Math.hypot(dx, dy) + "px";
+			line.style.height = "1px";
+			line.style.transformOrigin = "0 0.5px";
+			line.style.transform = "rotate(" + (Math.atan2(dy, dx) * 180 / Math.PI) + "deg)";
+
+			const	marks = [{x: guide.x1, y: guide.y1}, {x: guide.x2, y: guide.y2}].concat(guide.marks || []);
+
+			for (const mark of marks)
+			{
+				const	cross = overlay_take("guide_cross", "ov_guide_cross");
+
+				cross.style.left = mark.x + "px";
+				cross.style.top = mark.y + "px";
+			}
+
+			continue ;
+		}
+
 		const	node = overlay_take(
 			"guide", "ov_guide ov_guide_" + guide.axis
 		);
@@ -566,9 +714,9 @@ function
 		if (measure.dashed)
 		{
 			line.style.borderTop = horizontal
-				? "1px dashed #FF3B30" : "none";
+				? "1px dashed #FD3549" : "none";
 			line.style.borderLeft = horizontal
-				? "none" : "1px dashed #FF3B30";
+				? "none" : "1px dashed #FD3549";
 
 			continue ;
 		}

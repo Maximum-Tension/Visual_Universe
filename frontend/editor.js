@@ -16,6 +16,12 @@ const	editor = {
 	radius_grab: 0,
 	radius_single: false,
 	radius_hover: null,
+	pivot_drag: null,
+	press_pick: null,
+	flow_drop: null,
+	pivot_group: null,
+	rotate_pivot: null,
+	pin_laid: null,
 	space: null,
 	space_point: null,
 	space_ease: null,
@@ -40,10 +46,12 @@ const	editor = {
 	clone_sources: null,
 	move_base: null,
 	move_alt: false,
+	move_laid: null,
 	last_world: null,
 	last_client_x: 0,
 	last_client_y: 0,
 	marquee: null,
+	marquee_base: null,
 	rect_cache: null,
 	guides: [],
 	editing_text: null,
@@ -775,6 +783,11 @@ function
 		);
 	}
 
+	const	turned = editor_frame_turned(editor.selection);
+
+	if (turned)
+		return (turned);
+
 	const	box = editor_model_aabb(editor.selection);
 
 	return (
@@ -793,6 +806,89 @@ function
 			center: {x: box.x + box.width / 2, y: box.y + box.height / 2}
 		}
 	);
+}
+
+/*
+**	The frame of a selection whose objects are all turned the same way
+**	(give or take quarter turns, and not upright): turned with them, around
+**	them as tightly as an upright frame is around upright objects. It also
+**	carries bounds, the upright box around them, drawn dashed. Anything
+**	else gets the upright frame.
+*/
+
+function
+	editor_frame_turned(objects)
+{
+	if (objects.length < 2)
+		return (null);
+
+	const	first = editor_model_angle(objects[0]);
+	const	turn = editor_snap_quarter(first);
+
+	if (Math.abs(turn) <= SNAP_TURN.tolerance)
+		return (null);
+
+	for (const object of objects)
+	{
+		if (Math.abs(editor_snap_quarter(editor_model_angle(object) - turn)) > SNAP_TURN.tolerance)
+			return (null);
+	}
+
+	let		angle = ((first % 360) + 360) % 360;
+
+	if (angle > 180)
+		angle -= 360;
+
+	const	radians = angle * Math.PI / 180;
+	const	c = Math.cos(radians);
+	const	s = Math.sin(radians);
+	let		min_u = Infinity, min_v = Infinity, max_u = -Infinity, max_v = -Infinity;
+
+	for (const object of objects)
+	{
+		const	box = editor_frame_turned_box(object, angle, c, s);
+
+		min_u = Math.min(min_u, box.x);
+		min_v = Math.min(min_v, box.y);
+		max_u = Math.max(max_u, box.x + box.width);
+		max_v = Math.max(max_v, box.y + box.height);
+	}
+
+	const	world = function(u, v){return ({x: u * c - v * s, y: u * s + v * c});};
+	const	corners = [world(min_u, min_v), world(max_u, min_v), world(max_u, max_v), world(min_u, max_v)];
+
+	return (
+		{
+			single: false,
+			object: null,
+			angle: angle,
+			corners: corners,
+			width: max_u - min_u,
+			height: max_v - min_v,
+			center: world((min_u + max_u) / 2, (min_v + max_v) / 2),
+			bounds: editor_model_aabb(objects)
+		}
+	);
+}
+
+/*
+**	An object's box in a frame turned by angle (cos c, sin s): its centre
+**	turned back, its own size, sideways when it is a quarter turn off.
+*/
+
+function
+	editor_frame_turned_box(object, angle, c, s)
+{
+	const	centre = editor_to_world(
+		object.parent, object.x + object.width / 2, object.y + object.height / 2
+	);
+	const	u = centre.x * c + centre.y * s;
+	const	v = -centre.x * s + centre.y * c;
+	const	odd = Math.abs(Math.round((editor_model_angle(object) - angle) / 90)) % 2 === 1;
+	const	w = odd ? object.height : object.width;
+	const	h = odd ? object.width : object.height;
+
+	return ({x: u - w / 2, y: v - h / 2, width: w, height: h, odd: odd, cu: u, cv: v});
 }
 
 function
@@ -1261,17 +1357,27 @@ function
 	if (deep)
 		return (hit);
 
+	/*
+	**	The object on the canvas it belongs to, however deep it is.
+	*/
+
 	let	node = hit;
 
-	while (node)
-	{
-		if (editor.selection.indexOf(node) >= 0)
-			return (node);
-
+	while (node.parent)
 		node = node.parent;
-	}
 
-	return (editor_in_scope(hit));
+	return (node);
+}
+
+/*
+**	Which object a press or hover means: the deepest one under the pointer,
+**	or with Ctrl (Cmd) held the one on the canvas it belongs to.
+*/
+
+function
+	editor_deep(event)
+{
+	return (!(event.ctrlKey || event.metaKey));
 }
 
 function
@@ -1340,6 +1446,9 @@ function
 		radius_corners: object.radius_corners ? Object.assign({}, object.radius_corners) : null,
 		font_size: object.font_size,
 		css: object.css ? Object.assign({}, object.css) : null,
+		pivot: object.pivot ? Object.assign({}, object.pivot) : null,
+		flow: !!object.flow,
+		flow_style: object.flow && node ? (node.getAttribute("style") || "") : object.flow_style,
 		children: []
 	};
 
@@ -1352,6 +1461,18 @@ function
 function
 	editor_restore(object, snapshot)
 {
+	/*
+	**	In or out of the parent's layout as it was then.
+	*/
+
+	if (snapshot.flow === true && !object.flow)
+		editor_reflow(object, snapshot.flow_style, snapshot.css);
+	else if (snapshot.flow === false && object.flow)
+	{
+		object.flow_style = object.dom ? (object.dom.getAttribute("style") || "") : "";
+		object.flow = false;
+	}
+
 	object.x = snapshot.x;
 	object.y = snapshot.y;
 	object.width = snapshot.width;
@@ -1361,6 +1482,9 @@ function
 	object.flip_y = !!snapshot.flip_y;
 	object.radius = snapshot.radius;
 	object.radius_corners = snapshot.radius_corners ? Object.assign({}, snapshot.radius_corners) : null;
+
+	if (snapshot.pivot !== undefined)
+		object.pivot = snapshot.pivot ? Object.assign({}, snapshot.pivot) : null;
 
 	if (snapshot.css)
 		object.css = Object.assign({}, snapshot.css);
@@ -1642,7 +1766,8 @@ function
 			list.push(
 				{
 					rect: live ? editor_rect(object) : editor_rect_cached(object),
-					mask: mask
+					mask: mask,
+					object: object
 				}
 			);
 
@@ -1666,6 +1791,222 @@ function
 		list.push({rect: editor_rect(scope), mask: null, always: true});
 
 	return (list);
+}
+
+/*
+**	Snapping turned objects. When everything moved is turned by the same
+**	angle (give or take quarter turns, and not upright), its edges and
+**	middles snap to those of the other objects turned the same way, along
+**	their shared tilt, and the guides are drawn along it. When nothing turned
+**	that way is near, the usual upright snapping takes over.
+**
+**	Boxes here are in the tilted frame: the world turned back by the angle.
+*/
+
+const	SNAP_TURN = {
+	tolerance: 0.05,
+	match: 1,
+	cache: new WeakMap()
+};
+
+function
+	editor_snap_quarter(degrees)
+{
+	let		rest = (((degrees || 0) % 90) + 90) % 90;
+
+	if (rest > 90 - SNAP_TURN.tolerance)
+		rest -= 90;
+
+	return (rest);
+}
+
+function
+	editor_model_angle(object)
+{
+	let		angle = 0;
+
+	for (let node = object; node; node = node.parent)
+		angle += node.rotation || 0;
+
+	return (angle);
+}
+
+function
+	editor_snap_turned_box(object, turn, c, s)
+{
+	const	known = SNAP_TURN.cache.get(object);
+
+	if (
+		known && known.turn === turn && known.x === object.x && known.y === object.y &&
+		known.width === object.width && known.height === object.height &&
+		known.rotation === object.rotation
+	)
+		return (known.box);
+
+	const	centre = editor_to_world(
+		object.parent, object.x + object.width / 2, object.y + object.height / 2
+	);
+	const	u = centre.x * c + centre.y * s;
+	const	v = -centre.x * s + centre.y * c;
+	const	odd = Math.abs(Math.round((editor_model_angle(object) - turn) / 90)) % 2 === 1;
+	const	w = odd ? object.height : object.width;
+	const	h = odd ? object.width : object.height;
+	const	box = {x: u - w / 2, y: v - h / 2, width: w, height: h};
+
+	SNAP_TURN.cache.set(
+		object,
+		{
+			turn: turn, x: object.x, y: object.y,
+			width: object.width, height: object.height,
+			rotation: object.rotation, box: box
+		}
+	);
+
+	return (box);
+}
+
+function
+	editor_snap_turned(rect, moving, lock_x, lock_y, candidates, threshold)
+{
+	if (lock_x || lock_y || !moving.length)
+		return (null);
+
+	const	turn = editor_snap_quarter(editor_model_angle(moving[0]));
+
+	if (Math.abs(turn) <= SNAP_TURN.tolerance)
+		return (null);
+
+	const	same = function(object)
+	{
+		return (
+			Math.abs(editor_snap_quarter(editor_model_angle(object) - turn)) <= SNAP_TURN.tolerance
+		);
+	};
+
+	for (const object of moving)
+	{
+		if (!same(object))
+			return (null);
+	}
+
+	const	radians = turn * Math.PI / 180;
+	const	c = Math.cos(radians);
+	const	s = Math.sin(radians);
+	const	us = [];
+	const	vs = [];
+
+	for (const entry of candidates)
+	{
+		const	object = entry.object;
+
+		if (!object || object.type === "page" || !same(object))
+			continue ;
+
+		const	box = editor_snap_turned_box(object, turn, c, s);
+
+		us.push({at: box.x, rect: box}, {at: box.x + box.width / 2, rect: box}, {at: box.x + box.width, rect: box});
+		vs.push({at: box.y, rect: box}, {at: box.y + box.height / 2, rect: box}, {at: box.y + box.height, rect: box});
+	}
+
+	if (!us.length)
+		return (null);
+
+	/*
+	**	The moved box where rect says it is (rect may be ahead of the
+	**	objects' own places, as in a fast move).
+	*/
+
+	const	aabb = editor_model_aabb(moving);
+	const	ox = rect.x - aabb.x;
+	const	oy = rect.y - aabb.y;
+	let		min_u = Infinity, min_v = Infinity, max_u = -Infinity, max_v = -Infinity;
+
+	for (const object of moving)
+	{
+		const	box = editor_snap_turned_box(object, turn, c, s);
+
+		min_u = Math.min(min_u, box.x);
+		min_v = Math.min(min_v, box.y);
+		max_u = Math.max(max_u, box.x + box.width);
+		max_v = Math.max(max_v, box.y + box.height);
+	}
+
+	min_u += ox * c + oy * s;
+	max_u += ox * c + oy * s;
+	min_v += -ox * s + oy * c;
+	max_v += -ox * s + oy * c;
+
+	const	picks_u = [{at: min_u}, {at: (min_u + max_u) / 2}, {at: max_u}];
+	const	picks_v = [{at: min_v}, {at: (min_v + max_v) / 2}, {at: max_v}];
+	const	best_u = editor_snap_axis(picks_u, us, threshold);
+	const	best_v = editor_snap_axis(picks_v, vs, threshold);
+
+	if (!best_u && !best_v)
+		return (null);
+
+	const	du = best_u ? best_u.diff : 0;
+	const	dv = best_v ? best_v.diff : 0;
+	const	guides = [];
+	const	lay = function(axis, picks, entries, shift, near_min, near_max)
+	{
+		const	seen = {};
+
+		for (const pick of picks)
+		{
+			for (const entry of entries)
+			{
+				if (Math.abs(pick.at + shift - entry.at) > SNAP_TURN.match)
+					continue ;
+
+				const	other = entry.rect;
+				const	other_min = axis === "x" ? other.y : other.x;
+				const	other_max = axis === "x" ? other.y + other.height : other.x + other.width;
+				const	centre = (near_min + near_max) / 2;
+				const	far = centre <= (other_min + other_max) / 2 ? other_max : other_min;
+				const	from = Math.min(centre, far);
+				const	to = Math.max(centre, far);
+				const	crossings = [near_min, near_max, other_min, other_max].filter(
+					function(edge){return (edge > from + 0.5 && edge < to - 0.5);}
+				);
+				const	key = entry.at.toFixed(1);
+				const	had = seen[key];
+
+				if (had)
+				{
+					had.from = Math.min(had.from, from);
+					had.to = Math.max(had.to, to);
+
+					for (const edge of crossings)
+					{
+						if (had.crossings.indexOf(edge) < 0)
+							had.crossings.push(edge);
+					}
+
+					continue ;
+				}
+
+				seen[key] = {
+					axis: axis, at: entry.at, from: from, to: to,
+					crossings: crossings, turn: turn, cos: c, sin: s
+				};
+				guides.push(seen[key]);
+			}
+		}
+	};
+
+	if (best_u)
+		lay("x", picks_u, us, du, min_v + dv, max_v + dv);
+
+	if (best_v)
+		lay("y", picks_v, vs, dv, min_u + du, max_u + du);
+
+	return (
+		{
+			dx: du * c - dv * s,
+			dy: du * s + dv * c,
+			guides: guides
+		}
+	);
 }
 
 function
@@ -1705,6 +2046,17 @@ function
 	const	candidates = editor_snap_candidates(moving, include_children, edges, region);
 	const	xs = [];
 	const	ys = [];
+
+	if (!edges)
+	{
+		const	turned = editor_snap_turned(rect, moving, lock_x, lock_y, candidates, threshold);
+
+		if (turned)
+		{
+			editor.guides = turned.guides;
+			return ({dx: turned.dx, dy: turned.dy});
+		}
+	}
 
 	for (const entry of candidates)
 	{
@@ -2316,6 +2668,7 @@ function
 		html: object.html,
 		base: object.base,
 		radius_corners: object.radius_corners ? Object.assign({}, object.radius_corners) : null,
+		pivot: object.pivot ? Object.assign({}, object.pivot) : null,
 		css: object.css ? Object.assign({}, object.css) : undefined
 	};
 
@@ -2625,7 +2978,15 @@ function
 
 	for (const object of editor.selection)
 	{
-		const	copy = editor_clone(object, object.parent, undefined);
+		/*
+		**	A laid-out child's copy goes right after it in the layout.
+		*/
+
+		const	list = object.parent ? object.parent.children : workspace.objects;
+		const	copy = editor_clone(object, object.parent, object.flow ? list.indexOf(object) + 1 : undefined);
+
+		if (!copy)
+			continue ;
 
 		copy.x += dx;
 		copy.y += dy;
@@ -2633,6 +2994,12 @@ function
 	}
 
 	workspace_batch_flush();
+
+	for (const copy of copies)
+	{
+		if (copy.flow)
+			editor_settle(copy.parent);
+	}
 
 	const	records = [];
 
@@ -2743,11 +3110,73 @@ function
 	return (group);
 }
 
+/*
+**	Ungroup (Ctrl + Backspace, Ctrl + Shift + G): each selected group's
+**	children are put where the group was, in its parent and at its place in
+**	the stacking order, looking exactly as they did (the group's turn is
+**	handed to them); children the group laid out (flex, grid) leave the
+**	layout where they stand. The group itself is removed. One step in the
+**	history.
+*/
+
+function
+	editor_ungroup_one(record)
+{
+	const	group = record.group;
+	const	parent = record.parent;
+	let		at = record.index;
+
+	/*
+	**	Laid-out children are measured all together first: one leaving the
+	**	layout lets the others close up behind it.
+	*/
+
+	const	stood = new Map();
+
+	for (const child of record.children)
+	{
+		if (!child.flow)
+			continue ;
+
+		workspace_measure(child);
+		stood.set(child, {x: child.x, y: child.y, width: child.width, height: child.height});
+	}
+
+	for (const child of record.children)
+	{
+		const	held = stood.get(child);
+
+		if (held)
+		{
+			editor_unflow(child);
+			child.x = held.x;
+			child.y = held.y;
+			child.width = Math.max(1, Math.round(held.width));
+			child.height = Math.max(1, Math.round(held.height));
+		}
+
+		const	centre = editor_to_world(group, child.x + child.width / 2, child.y + child.height / 2);
+		const	turn = ((child.rotation || 0) + (group.rotation || 0)) % 360;
+
+		workspace_object_detach(child);
+		workspace_object_attach(child, parent, at++);
+
+		const	local = editor_to_local(parent, centre.x, centre.y);
+
+		child.x = local.x - child.width / 2;
+		child.y = local.y - child.height / 2;
+		child.rotation = (turn + 360) % 360;
+		layout_commit(child);
+	}
+
+	workspace_object_detach(group);
+}
+
 function
 	editor_ungroup()
 {
 	const	groups = editor.selection.filter(
-		function(object){return (object.type === "group");}
+		function(object){return (object.type === "group" && object.children.length && !object.locked);}
 	);
 
 	if (!groups.length)
@@ -2758,78 +3187,60 @@ function
 
 	for (const group of groups)
 	{
-		const	parent = group.parent;
+		const	parent = group.parent || null;
 		const	list = parent ? parent.children : workspace.objects;
-		const	index = list.indexOf(group);
-		const	children = group.children.slice();
+		const	children = group.children.filter(function(child){return (!child.detached);});
 
 		records.push(
 			{
 				group: group,
 				parent: parent,
-				index: index,
+				index: list.indexOf(group),
 				children: children,
-				positions: children.map(function(c){return ({x: c.x, y: c.y});})
+				shapes: children.map(editor_capture)
 			}
 		);
+	}
 
-		const	origin = parent ? editor_to_world(parent, 0, 0) : {x: 0, y: 0};
+	for (const record of records)
+	{
+		editor_ungroup_one(record);
 
-		for (const child of children)
-		{
-			const	world = editor_to_world(child.parent, child.x, child.y);
-
-			workspace_object_detach(child);
-			workspace_object_attach(child, parent, undefined);
-			child.x = world.x - origin.x;
-			child.y = world.y - origin.y;
+		for (const child of record.children)
 			freed.push(child);
-		}
-
-		workspace_object_detach(group);
 	}
 
 	editor_history_push(
 		{
 			undo: function()
 			{
-				for (const record of records)
+				for (let r = records.length - 1; r >= 0; r--)
 				{
+					const	record = records[r];
+
 					workspace_object_attach(record.group, record.parent, record.index);
 
 					for (let i = 0; i < record.children.length; i++)
 					{
-						workspace_object_detach(record.children[i]);
-						workspace_object_attach(record.children[i], record.group, undefined);
-						record.children[i].x = record.positions[i].x;
-						record.children[i].y = record.positions[i].y;
+						const	child = record.children[i];
+
+						workspace_object_detach(child);
+						workspace_object_attach(child, record.group, i);
+						editor_restore(child, record.shapes[i]);
 					}
 				}
+
+				workspace_bake();
 			},
 			redo: function()
 			{
 				for (const record of records)
-				{
-					const	origin = record.parent ? editor_to_world(record.parent, 0, 0) : {x: 0, y: 0};
+					editor_ungroup_one(record);
 
-					for (const child of record.children)
-					{
-						const	world = editor_to_world(child.parent, child.x, child.y);
-
-						workspace_object_detach(child);
-						workspace_object_attach(child, record.parent, undefined);
-						child.x = world.x - origin.x;
-						child.y = world.y - origin.y;
-					}
-
-					workspace_object_detach(record.group);
-				}
+				workspace_bake();
 			}
 		}
 	);
-
-	for (const child of freed)
-		layout_commit(child);
 
 	workspace_bake();
 	editor_select(freed, false);
@@ -3499,6 +3910,341 @@ function
 	return (true);
 }
 
+/*
+**	The caret of the text being edited, in world units: {left, top, right,
+**	bottom}, or null. It is where the selection's focus is (the end that
+**	moves), read from the text itself; an empty line has no box of its own,
+**	so the element it sits in stands in for it.
+**
+**	Inside a page the box is in the page's own pixels and is carried to the
+**	world through the page's model (its place and scroll), not through the
+**	screen, which can lag a frame behind a moving camera.
+*/
+
+function
+	editor_text_caret_world()
+{
+	const	info = editor.editing_text;
+
+	if (!info)
+		return (null);
+
+	const	doc = info.doc;
+	const	selection = doc.getSelection ? doc.getSelection() : null;
+
+	if (!selection || !selection.rangeCount || !selection.focusNode)
+		return (null);
+
+	if (!info.object.dom.contains(selection.focusNode))
+		return (null);
+
+	let		box = null;
+
+	try
+	{
+		const	range = doc.createRange();
+
+		range.setStart(selection.focusNode, selection.focusOffset);
+		range.collapse(true);
+
+		const	rects = range.getClientRects();
+
+		box = rects.length ? rects[0] : range.getBoundingClientRect();
+	}
+	catch (error)
+	{
+		box = null;
+	}
+
+	if (!box || (!box.width && !box.height && !box.left && !box.top))
+	{
+		let		node = selection.focusNode;
+
+		if (node.nodeType === 1 && node.childNodes[selection.focusOffset])
+			node = node.childNodes[selection.focusOffset];
+
+		while (node && node.nodeType !== 1)
+			node = node.parentNode;
+
+		if (!node || !node.getBoundingClientRect)
+			return (null);
+
+		const	whole = node.getBoundingClientRect();
+
+		box = {left: whole.left, top: whole.top, right: whole.left + 1, bottom: whole.top + (whole.height || 16)};
+	}
+
+	return (editor_text_box_world(info, box));
+}
+
+/*
+**	A box read from the edited text's document (client coordinates there)
+**	in world units. Inside a page it is carried through the page's model,
+**	not the screen, which can lag a frame behind a moving camera.
+*/
+
+function
+	editor_text_box_world(info, box)
+{
+	const	doc = info.doc;
+	const	right = Math.max(box.right, box.left + 1);
+	const	bottom = Math.max(box.bottom, box.top + 1);
+
+	if (doc === document)
+	{
+		const	a = workspace_screen_to_world(box.left, box.top);
+		const	b = workspace_screen_to_world(right, bottom);
+
+		return (
+			{
+				left: Math.min(a.x, b.x), top: Math.min(a.y, b.y),
+				right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y)
+			}
+		);
+	}
+
+	const	page = editor_page_chain(info.object)[0];
+
+	if (!page)
+		return (null);
+
+	const	scroll = editor_page_scroll(page);
+	const	a = editor_to_world(page, box.left + scroll.x, box.top + scroll.y);
+	const	b = editor_to_world(page, right + scroll.x, bottom + scroll.y);
+
+	return (
+		{
+			left: Math.min(a.x, b.x), top: Math.min(a.y, b.y),
+			right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y)
+		}
+	);
+}
+
+/*
+**	The selected characters' box in world units, or null when nothing is
+**	selected (just a caret).
+*/
+
+function
+	editor_text_selection_world()
+{
+	const	info = editor.editing_text;
+	const	selection = info && info.doc.getSelection ? info.doc.getSelection() : null;
+
+	if (!selection || !selection.rangeCount || selection.isCollapsed)
+		return (null);
+
+	const	box = selection.getRangeAt(0).getBoundingClientRect();
+
+	if (!box || (!box.width && !box.height))
+		return (null);
+
+	return (editor_text_box_world(info, box));
+}
+
+/*
+**	Zooms by factor (glided) so that a world point ends up in the middle of
+**	the view: zooming about the screen point p moves a point at s to
+**	p + (s - p) * factor, so p is chosen to land it in the middle.
+*/
+
+function
+	editor_camera_zoom_on(world_x, world_y, factor)
+{
+	const	rect = workspace_viewport_rect();
+	const	s = workspace_world_to_screen(world_x, world_y);
+	const	mx = rect.width / 2;
+	const	my = rect.height / 2;
+
+	if (Math.abs(1 - factor) < 1e-3)
+		return ;
+
+	const	px = (mx - factor * s.x) / (1 - factor);
+	const	py = (my - factor * s.y) / (1 - factor);
+
+	workspace_zoom_glide(rect.left + px, rect.top + py, factor);
+}
+
+/*
+**	Too close to read: when fewer than text_view_lines lines of the edited
+**	text's own font would fit on the screen, the camera glides out until
+**	they do, the caret in the middle. Never zooms in.
+*/
+
+function
+	editor_text_fit_lines()
+{
+	const	info = editor.editing_text;
+
+	if (!info || typeof(workspace_zoom_glide) !== "function")
+		return (false);
+
+	const	view = info.doc.defaultView;
+	const	style = view ? view.getComputedStyle(info.object.dom) : null;
+
+	if (!style)
+		return (false);
+
+	let		line = parseFloat(style.lineHeight);
+
+	if (!(line > 0))
+		line = (parseFloat(style.fontSize) || 16) * 1.2;
+
+	const	zoom = workspace.camera.zoom || 1;
+	const	room = workspace_viewport_rect().height * 0.8;
+	const	need = line * SETTINGS.text_view_lines * zoom;
+
+	if (need <= room)
+		return (false);
+
+	const	caret = editor_text_caret_world();
+	const	box = editor_rect(info.object);
+	const	cx = caret ? (caret.left + caret.right) / 2 : box.x + box.width / 2;
+	const	cy = caret ? (caret.top + caret.bottom) / 2 : box.y + box.height / 2;
+
+	editor_camera_zoom_on(cx, cy, room / need);
+	return (true);
+}
+
+/*
+**	A selection too big for the screen (Ctrl + A from up close): the camera
+**	glides out until it fits, centred on it. Never zooms in.
+*/
+
+function
+	editor_text_fit_selection()
+{
+	const	world = editor_text_selection_world();
+
+	if (!world || typeof(workspace_zoom_glide) !== "function")
+		return (false);
+
+	const	zoom = workspace.camera.zoom || 1;
+	const	rect = workspace_viewport_rect();
+	const	w = (world.right - world.left) * zoom;
+	const	h = (world.bottom - world.top) * zoom;
+	const	factor = Math.min(1, rect.width * 0.85 / Math.max(1, w), rect.height * 0.85 / Math.max(1, h));
+
+	if (factor >= 0.999)
+		return (false);
+
+	editor_camera_zoom_on((world.left + world.right) / 2, (world.top + world.bottom) / 2, factor);
+	return (true);
+}
+
+/*
+**	The same on the screen, inside the viewport (0, 0 at its corner), for
+**	the camera as it is now.
+*/
+
+function
+	editor_text_caret_screen()
+{
+	const	world = editor_text_caret_world();
+
+	if (!world)
+		return (null);
+
+	const	a = workspace_world_to_screen(world.left, world.top);
+	const	b = workspace_world_to_screen(world.right, world.bottom);
+
+	return (
+		{
+			left: Math.min(a.x, b.x), top: Math.min(a.y, b.y),
+			right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y)
+		}
+	);
+}
+
+/*
+**	Keeps the caret on the screen while typing: when it is past an edge
+**	(or within text_follow_margin of it), the camera glides just enough to
+**	bring it back in; when it is far off (the view was moved away), the
+**	camera glides to centre it. Typing always follows; a caret moved by the
+**	keys or a drag follows too, but merely moving the view does not move
+**	the caret, so the view stays where it was put until the next keystroke.
+*/
+
+function
+	editor_text_follow(now)
+{
+	const	info = editor.editing_text;
+
+	if (!info || typeof(workspace_pan_to) !== "function")
+		return ;
+
+	if (info.follow)
+		return ;
+
+	const	run = function()
+	{
+		info.follow = 0;
+
+		if (editor.editing_text !== info)
+			return ;
+
+		/*
+		**	A zoom glide (to fit the lines or a selection) puts things in
+		**	view itself; a selection too big for the screen starts one.
+		*/
+
+		if (workspace.zoom_goal || editor_text_fit_selection())
+			return ;
+
+		const	caret = editor_text_caret_screen();
+
+		if (!caret)
+			return ;
+
+		const	rect = workspace_viewport_rect();
+		const	view = {left: 0, top: 0, right: rect.width, bottom: rect.height, width: rect.width, height: rect.height};
+		const	margin_x = Math.min(SETTINGS.text_follow_margin, view.width / 4);
+		const	margin_y = Math.min(SETTINGS.text_follow_margin, view.height / 4);
+		let		dx = 0;
+		let		dy = 0;
+
+		if (caret.left < view.left + margin_x)
+			dx = caret.left - (view.left + margin_x);
+		else if (caret.right > view.right - margin_x)
+			dx = caret.right - (view.right - margin_x);
+
+		if (caret.top < view.top + margin_y)
+			dy = caret.top - (view.top + margin_y);
+		else if (caret.bottom > view.bottom - margin_y)
+			dy = caret.bottom - (view.bottom - margin_y);
+
+		if (!dx && !dy)
+			return ;
+
+		if (Math.abs(dx) > view.width / 2 || Math.abs(dy) > view.height / 2)
+		{
+			dx = (caret.left + caret.right) / 2 - (view.left + view.width / 2);
+			dy = (caret.top + caret.bottom) / 2 - (view.top + view.height / 2);
+		}
+
+		/*
+		**	Measured against where the camera is now (mid-glide too), so a
+		**	quick run of keystrokes keeps retargeting the same place.
+		*/
+
+		const	zoom = workspace.camera.zoom || 1;
+
+		workspace_pan_to(workspace.camera.x + dx / zoom, workspace.camera.y + dy / zoom);
+	};
+
+	/*
+	**	After typing, the text is laid out already; a caret move is read on
+	**	the next frame, once the selection has settled (one read per frame).
+	*/
+
+	if (now)
+		run();
+	else if (typeof(requestAnimationFrame) === "function")
+		info.follow = requestAnimationFrame(run);
+	else
+		run();
+}
+
 function
 	editor_text_edit_start(object, client_x, client_y)
 {
@@ -3512,15 +4258,50 @@ function
 		before: object.dom.innerHTML,
 		doc: doc,
 		on_down: null,
-		on_input: null
+		on_input: null,
+		on_caret: null,
+		follow: 0,
+		caret_node: null,
+		caret_offset: -1,
+		anchor_node: null,
+		anchor_offset: -1
 	};
 	editor.editing_text.on_input = function()
 	{
 		editor_text_fit(object);
 		editor_notify();
+		editor_text_follow(true);
+	};
+	editor.editing_text.on_caret = function()
+	{
+		/*
+		**	Only a caret that really moved in the text counts: inside a page
+		**	the browser also reports a selection change when the view moves.
+		*/
+
+		const	info = editor.editing_text;
+		const	selection = info && info.doc.getSelection ? info.doc.getSelection() : null;
+
+		if (!info || !selection)
+			return ;
+
+		if (
+			selection.focusNode === info.caret_node &&
+			selection.focusOffset === info.caret_offset &&
+			selection.anchorNode === info.anchor_node &&
+			selection.anchorOffset === info.anchor_offset
+		)
+			return ;
+
+		info.caret_node = selection.focusNode;
+		info.caret_offset = selection.focusOffset;
+		info.anchor_node = selection.anchorNode;
+		info.anchor_offset = selection.anchorOffset;
+		editor_text_follow(false);
 	};
 
 	object.dom.addEventListener("input", editor.editing_text.on_input);
+	doc.addEventListener("selectionchange", editor.editing_text.on_caret);
 
 	for (const page of editor_page_chain(object))
 		page.dom.style.pointerEvents = "auto";
@@ -3535,10 +4316,15 @@ function
 			function()
 			{
 				if (editor.editing_text && editor.editing_text.object === object)
+				{
 					editor_text_focus(object, client_x, client_y, false);
+					editor_text_fit_lines();
+				}
 			}
 		);
 	}
+	else
+		editor_text_fit_lines();
 
 	if (doc !== document)
 	{
@@ -3566,6 +4352,12 @@ function
 
 	if (info.on_input)
 		object.dom.removeEventListener("input", info.on_input);
+
+	if (info.on_caret)
+		info.doc.removeEventListener("selectionchange", info.on_caret);
+
+	if (info.follow && typeof(cancelAnimationFrame) === "function")
+		cancelAnimationFrame(info.follow);
 
 	object.dom.contentEditable = "false";
 	object.dom.classList.remove("is_editing");
@@ -4148,6 +4940,9 @@ function
 	if (!held && !point)
 		return ([]);
 
+	if (!held && !editor_space_roomy(frame))
+		return ([]);
+
 	const	zones = editor_space_place(frame).concat(editor_gap_zones(frame));
 	const	reach = function(zone)
 	{
@@ -4205,6 +5000,31 @@ function
 }
 
 /*
+**	Whether a frame is big enough on the screen for handles on it: too
+**	small (zoomed far out), the spacing buttons, gap buttons and reorder
+**	circles all stay hidden, since they would cover the object.
+*/
+
+function
+	editor_space_roomy(frame)
+{
+	if (!frame)
+		return (false);
+
+	const	unit = SETTINGS.space_unit;
+	const	axes = editor_frame_axes(frame);
+	const	full = SPACE_ART.normal["default"];
+	const	slot = full.height * unit;
+	const	thick = full.width * unit + SETTINGS.space_offset * 2;
+
+	return (
+		axes.width >= slot && axes.height >= slot &&
+		axes.width - thick >= SETTINGS.space_room &&
+		axes.height - thick >= SETTINGS.space_room
+	);
+}
+
+/*
 **	Where the eight margin and padding buttons go.
 */
 
@@ -4217,15 +5037,8 @@ function
 	const	zoom = workspace.camera.zoom;
 	const	axes = editor_frame_axes(frame);
 	const	full = SPACE_ART.normal["default"];
-	const	slot = full.height * unit;
 
-	if (axes.width < slot || axes.height < slot)
-		return ([]);
-
-	const	thick = full.width * unit + SETTINGS.space_offset * 2;
-
-	if (axes.width - thick < SETTINGS.space_room ||
-		axes.height - thick < SETTINGS.space_room)
+	if (!editor_space_roomy(frame))
 		return ([]);
 
 	const	walls = {};
@@ -4465,6 +5278,9 @@ function
 			}
 		);
 	}
+
+	if (typeof(pivot_clear) === "function")
+		pivot_clear(out);
 
 	return (out);
 }
@@ -5564,12 +6380,56 @@ function
 			world_height: frame.height,
 			single: frame.single
 		};
+
+		if (frame.bounds)
+		{
+			const	a = workspace_world_to_screen(frame.bounds.x, frame.bounds.y);
+			const	b = workspace_world_to_screen(
+				frame.bounds.x + frame.bounds.width, frame.bounds.y + frame.bounds.height
+			);
+
+			screen_frame.bounds = {
+				x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+				width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y)
+			};
+		}
 	}
 
 	const	guides = [];
 
 	for (const guide of editor.guides)
 	{
+		if (guide.turn !== undefined)
+		{
+			/*
+			**	A guide along a tilt: its ends and marks turned back to the
+			**	world, then to the screen.
+			*/
+
+			const	screen = function(u, v)
+			{
+				const	along = guide.axis === "x" ? {x: guide.at, y: u} : {x: u, y: guide.at};
+
+				return (
+					workspace_world_to_screen(
+						along.x * guide.cos - along.y * guide.sin,
+						along.x * guide.sin + along.y * guide.cos
+					)
+				);
+			};
+			const	a = screen(guide.from);
+			const	b = screen(guide.to);
+
+			guides.push(
+				{
+					axis: "line",
+					x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+					marks: (guide.crossings || []).map(function(value){return (screen(value));})
+				}
+			);
+			continue ;
+		}
+
 		if (guide.axis === "x")
 		{
 			const	a = workspace_world_to_screen(guide.at, guide.from);
@@ -5707,6 +6567,24 @@ function
 		for (const ring of paddings)
 			ring.hot = false;
 	}
+
+	/*
+	**	While a child is dragged to another place (or its circle is under
+	**	the pointer), the spacing bands stay quiet.
+	*/
+
+	if (editor.tidy || (editor.tidy_hover && editor.tidy_hover.kind === "dot"))
+	{
+		for (const band of margins)
+			band.hot = false;
+
+		for (const ring of paddings)
+			ring.hot = false;
+
+		for (const band of gaps)
+			band.hot = false;
+	}
+
 	let		hover = null;
 
 	if (editor.hover && editor.selection.indexOf(editor.hover) < 0)
@@ -5766,16 +6644,21 @@ function
 
 	if (editor.drop_target)
 	{
-		const	box = editor_aabb([editor.drop_target]);
-		const	a = workspace_world_to_screen(box.x, box.y);
-		const	b = workspace_world_to_screen(box.x + box.width, box.y + box.height);
+		/*
+		**	Drawn along the target itself, turned with it.
+		*/
+
+		const	screen = editor_corners(editor.drop_target).map(
+			function(c){return (workspace_world_to_screen(c.x, c.y));}
+		);
 
 		drop = {
 			object: editor.drop_target,
-			x: a.x,
-			y: a.y,
-			width: b.x - a.x,
-			height: b.y - a.y
+			angle: editor_world_angle(editor.drop_target),
+			x: screen[0].x,
+			y: screen[0].y,
+			width: Math.hypot(screen[1].x - screen[0].x, screen[1].y - screen[0].y),
+			height: Math.hypot(screen[3].x - screen[0].x, screen[3].y - screen[0].y)
 		};
 	}
 
@@ -5793,11 +6676,17 @@ function
 
 	if (editor.scope)
 	{
-		const	box = editor_aabb([editor.scope]);
-		const	a = workspace_world_to_screen(box.x, box.y);
-		const	b = workspace_world_to_screen(box.x + box.width, box.y + box.height);
+		const	screen = editor_corners(editor.scope).map(
+			function(c){return (workspace_world_to_screen(c.x, c.y));}
+		);
 
-		scope = {x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y};
+		scope = {
+			angle: editor_world_angle(editor.scope),
+			x: screen[0].x,
+			y: screen[0].y,
+			width: Math.hypot(screen[1].x - screen[0].x, screen[1].y - screen[0].y),
+			height: Math.hypot(screen[3].x - screen[0].x, screen[3].y - screen[0].y)
+		};
 	}
 
 	const	radii = frame && !editor.fast && editor.mode !== "space" ? editor_radius_zones(frame) : [];
@@ -5862,6 +6751,8 @@ function
 			spaces: every_space.filter(function(zone){return (zone.shown);}),
 			space_ghosts: frame ? editor_space_ghosts(frame, every_space) : [],
 			tidy: typeof(tidy_overlay) === "function" ? tidy_overlay() : null,
+			pivot: typeof(pivot_overlay) === "function" ? pivot_overlay() : null,
+			insert: typeof(autolayout_drop_line) === "function" ? autolayout_drop_line() : null,
 			space_drag: space_drag,
 			space_focus: space_focus,
 			margins: margins,
@@ -5973,6 +6864,113 @@ function
 	}
 
 	return (null);
+}
+
+/*
+**	Resizing a turned selection: the same as an upright one, but along the
+**	frame's own axes. Each object (turned with the frame, give or take
+**	quarter turns) has its middle moved and its sides scaled along them;
+**	turned over on an axis, it flips on its own matching axis.
+*/
+
+function
+	editor_resize_turned(frame, handle, world, event)
+{
+	const	radians = frame.angle * Math.PI / 180;
+	const	c = Math.cos(radians);
+	const	s = Math.sin(radians);
+	const	to_u = function(x, y){return (x * c + y * s);};
+	const	to_v = function(x, y){return (-x * s + y * c);};
+	const	base_left = to_u(frame.corners[0].x, frame.corners[0].y);
+	const	base_top = to_v(frame.corners[0].x, frame.corners[0].y);
+	const	base_right = base_left + frame.width;
+	const	base_bottom = base_top + frame.height;
+	const	pu = to_u(world.x, world.y);
+	const	pv = to_v(world.x, world.y);
+	const	box = {left: base_left, top: base_top, right: base_right, bottom: base_bottom};
+	const	cu = base_left + frame.width / 2;
+	const	cv = base_top + frame.height / 2;
+
+	if (handle.indexOf("w") >= 0)
+		box.left = pu;
+
+	if (handle.indexOf("e") >= 0)
+		box.right = pu;
+
+	if (handle.indexOf("n") >= 0)
+		box.top = pv;
+
+	if (handle.indexOf("s") >= 0)
+		box.bottom = pv;
+
+	if (event.altKey)
+	{
+		if (handle.indexOf("w") >= 0)
+			box.right = cu + (cu - box.left);
+
+		if (handle.indexOf("e") >= 0)
+			box.left = cu - (box.right - cu);
+
+		if (handle.indexOf("n") >= 0)
+			box.bottom = cv + (cv - box.top);
+
+		if (handle.indexOf("s") >= 0)
+			box.top = cv - (box.bottom - cv);
+	}
+
+	if (event.shiftKey && frame.width > 0 && frame.height > 0)
+	{
+		const	fit = editor_resize_aspect(box, handle, frame.width, frame.height, event.altKey);
+
+		box.left = fit.left;
+		box.right = fit.right;
+		box.top = fit.top;
+		box.bottom = fit.bottom;
+	}
+
+	const	sx = frame.width > 0 ? (box.right - box.left) / frame.width : 1;
+	const	sy = frame.height > 0 ? (box.bottom - box.top) / frame.height : 1;
+	const	anchor_u = (
+		event.altKey ? cu
+		: (handle.indexOf("w") >= 0 ? base_right : (handle.indexOf("e") >= 0 ? base_left : cu))
+	);
+	const	anchor_v = (
+		event.altKey ? cv
+		: (handle.indexOf("n") >= 0 ? base_bottom : (handle.indexOf("s") >= 0 ? base_top : cv))
+	);
+
+	for (let i = 0; i < editor.selection.length; i++)
+	{
+		const	object = editor.selection[i];
+		const	base = editor.origin_geometry[i];
+		const	was = editor_frame_turned_box(
+			Object.assign({}, base, {parent: object.parent}), frame.angle, c, s
+		);
+		const	nu = anchor_u + (was.cu - anchor_u) * sx;
+		const	nv = anchor_v + (was.cv - anchor_v) * sy;
+		const	own_x = was.odd ? Math.abs(sy) : Math.abs(sx);
+		const	own_y = was.odd ? Math.abs(sx) : Math.abs(sy);
+		const	width = Math.max(1, base.width * own_x);
+		const	height = Math.max(1, base.height * own_y);
+		const	centre = editor_to_local(object.parent, nu * c - nv * s, nu * s + nv * c);
+
+		object.width = width;
+		object.height = height;
+		object.x = centre.x - width / 2;
+		object.y = centre.y - height / 2;
+		object.rotation = base.rotation || 0;
+		object.flip_x = ((was.odd ? sy : sx) < 0) !== !!base.flip_x;
+		object.flip_y = ((was.odd ? sx : sy) < 0) !== !!base.flip_y;
+
+		if (event.ctrlKey)
+			editor_resize_children(object, base, own_x, own_y);
+		else
+			for (let k = 0; k < object.children.length; k++)
+				editor_restore(object.children[k], base.children[k]);
+	}
+
+	editor_commit_selection();
+	workspace_bake_objects(editor.selection);
 }
 
 function
@@ -6320,26 +7318,248 @@ function
 	editor_notify();
 }
 
+/*
+**	Taking an object out of its parent's layout (flex, grid, text flow) so
+**	it can be placed freely, where it stands. Its own style attribute is
+**	kept with it, so that putting it back in the layout (undo) gives back
+**	exactly what laid it out.
+*/
+
+function
+	editor_unflow(object)
+{
+	if (!object || !object.flow || !object.dom)
+		return (false);
+
+	workspace_measure(object);
+	object.flow_style = object.dom.getAttribute("style") || "";
+	object.flow = false;
+	object.x = Math.round(object.x);
+	object.y = Math.round(object.y);
+	object.width = Math.max(1, Math.round(object.width));
+	object.height = Math.max(1, Math.round(object.height));
+	object.css = layout_default_object(object);
+	workspace_bake_subtree(object);
+	editor_settle(object.parent);
+	workspace_update();
+	return (true);
+}
+
+/*
+**	A box whose size follows its content (a hugging layout) grows or shrinks
+**	when a child leaves or joins it. The model takes the new size, and a
+**	turned box keeps its turned top left corner where it was (CSS turns it
+**	about its middle, so it would otherwise slide along with every change).
+**	A laid-out box passes it on to the first placed box above it.
+*/
+
+function
+	editor_settle(box)
+{
+	while (box && box.flow)
+		box = box.parent;
+
+	if (!box || !box.dom || box.type === "page" || box.type === "pdf" || !box.dom.isConnected)
+		return (false);
+
+	const	live = el_local(box.dom);
+
+	if (!live.width && !live.height)
+		return (false);
+
+	if (Math.abs(live.width - box.width) < 0.5 && Math.abs(live.height - box.height) < 0.5)
+		return (false);
+
+	if (box.rotation)
+	{
+		const	corner = editor_rotate_point(
+			box.x, box.y, box.x + box.width / 2, box.y + box.height / 2, box.rotation
+		);
+		const	turned = editor_rotate_point(-live.width / 2, -live.height / 2, 0, 0, box.rotation);
+
+		box.x = corner.x - live.width / 2 - turned.x;
+		box.y = corner.y - live.height / 2 - turned.y;
+	}
+
+	box.width = live.width;
+	box.height = live.height;
+	layout_commit(box);
+	workspace_bake_subtree(box);
+	return (true);
+}
+
+/*
+**	The other way: back into the layout, with the style it had there.
+*/
+
+function
+	editor_reflow(object, style, css)
+{
+	if (!object || object.flow || !object.dom)
+		return ;
+
+	object.flow = true;
+	object.css = css ? Object.assign({}, css) : null;
+
+	if (style)
+		object.dom.setAttribute("style", style);
+	else
+		object.dom.removeAttribute("style");
+
+	object.dom.classList.remove("obj_placed");
+	editor_settle(object.parent);
+}
+
+/*
+**	The start of moving the selection (past the drag threshold, or a child
+**	dragged out of its parent's layout).
+*/
+
+function
+	editor_move_begin(event)
+{
+	/*
+	**	A child laid out by its parent is taken out of the layout first;
+	**	where it started is kept as it was in the layout, so cancel and undo
+	**	put it back there.
+	*/
+
+	const	laid = editor.selection.map(
+		function(object){return (object.flow ? editor_capture(object) : null);}
+	);
+
+	editor.mode = "move";
+	editor_pin_selection();
+	editor_capture_origin();
+
+	for (let i = 0; i < laid.length; i++)
+	{
+		if (laid[i])
+			editor.origin_geometry[i] = laid[i];
+	}
+
+	editor.move_base = (
+		editor_weight(editor.selection) >= FAST_MOVE.min
+		? editor.selection.map(editor_capture_model)
+		: editor.selection.map(editor_capture)
+	);
+	editor.move_laid = laid.some(function(state){return (!!state);}) ? laid : null;
+	editor.move_alt = event.altKey;
+
+	const	fast_ok = editor_fast_eligible(editor.selection);
+	const	fast_box = fast_ok ? editor_model_aabb(editor.selection) : null;
+
+	if (event.altKey && fast_ok && editor_clone_job_wanted(editor.selection))
+		editor_clone_job_start(editor.selection.slice());
+	else if (event.altKey)
+	{
+		const	copies = [];
+
+		workspace_batch_start();
+
+		for (const object of editor.selection)
+			copies.push(editor_clone(object, object.parent, undefined));
+
+		workspace_batch_flush();
+		editor.duplicated = copies;
+		editor.clone_sources = editor.selection.slice();
+		editor_move_relay(editor.clone_sources);
+		editor.selection = copies;
+		editor_capture_origin();
+	}
+
+	if (fast_ok)
+		editor_fast_begin(fast_box);
+}
+
+/*
+**	Alt + drag on a laid-out child: the copy is what moves, so the original
+**	goes straight back into its layout, as it was (editor.move_laid holds
+**	how each object of the drag stood there, null for placed ones).
+*/
+
+function
+	editor_move_relay(sources)
+{
+	const	laid = editor.move_laid;
+
+	if (!laid || laid.length !== sources.length)
+		return ;
+
+	const	back = [];
+
+	for (let i = 0; i < sources.length; i++)
+	{
+		if (laid[i] && !sources[i].flow)
+		{
+			editor_restore(sources[i], laid[i]);
+			back.push(sources[i]);
+		}
+	}
+
+	if (back.length)
+	{
+		workspace_bake_objects(back);
+		workspace_update();
+	}
+}
+
 function
 	editor_pin_selection()
 {
-	if (typeof(import_pin) !== "function")
-		return ;
+	/*
+	**	How each laid-out object stood in its layout is kept first, so that
+	**	cancel and undo (editor_capture_origin, the nudge) put it back there.
+	*/
+
+	editor.pin_laid = {
+		objects: editor.selection.slice(),
+		captures: editor.selection.map(
+			function(object){return (object.flow ? editor_capture(object) : null);}
+		)
+	};
 
 	for (const object of editor.selection)
 	{
 		if (object.flow)
-			import_pin(object);
+			editor_unflow(object);
 	}
+}
+
+function
+	editor_pin_restore(captures)
+{
+	const	pin = editor.pin_laid;
+
+	editor.pin_laid = null;
+
+	if (!pin || pin.objects.length !== captures.length)
+		return (captures);
+
+	for (let i = 0; i < pin.objects.length; i++)
+	{
+		if (pin.objects[i] !== editor.selection[i])
+			return (captures);
+	}
+
+	for (let i = 0; i < pin.captures.length; i++)
+	{
+		if (pin.captures[i])
+			captures[i] = pin.captures[i];
+	}
+
+	return (captures);
 }
 
 function
 	editor_capture_origin()
 {
-	editor.origin_geometry = editor.selection.map(
-		editor_weight(editor.selection) >= FAST_MOVE.min
-		? editor_capture_model
-		: editor_capture
+	editor.origin_geometry = editor_pin_restore(
+		editor.selection.map(
+			editor_weight(editor.selection) >= FAST_MOVE.min
+			? editor_capture_model
+			: editor_capture
+		)
 	);
 	editor.origin_world = editor.selection.map(
 		function(object)
@@ -6368,6 +7588,11 @@ function
 	if (editor.mode === "tidy")
 		return (typeof(tidy_cancel) === "function" ? tidy_cancel() : false);
 
+	if (editor.mode === "pivot")
+		return (typeof(pivot_cancel) === "function" ? pivot_cancel() : false);
+
+	editor.rotate_pivot = null;
+
 	if (editor.mode === "space")
 	{
 		const	space = editor.space;
@@ -6379,7 +7604,7 @@ function
 		editor.mode = "idle";
 		workspace_bake();
 		editor_notify();
-		return ;
+		return (true);
 	}
 
 	if (
@@ -6433,9 +7658,11 @@ function
 	editor.duplicated = null;
 	editor.clone_sources = null;
 	editor.move_base = null;
+	editor.move_laid = null;
 	editor.marquee = null;
 	editor.rect_cache = null;
 	editor.drop_target = null;
+	editor.flow_drop = null;
 	editor.guides = [];
 	editor.gap_marks = [];
 	editor.mode = "idle";
@@ -6585,6 +7812,13 @@ function
 		y: event.clientY - press_rect.top
 	};
 
+	/*
+	**	The pivot comes before anything under it.
+	*/
+
+	if (typeof(pivot_press) === "function" && pivot_press(event))
+		return ;
+
 	const	space = editor_space_at(event.clientX, event.clientY);
 
 	if (space)
@@ -6664,12 +7898,27 @@ function
 
 	if (rotate)
 	{
-		editor_pin_selection();
+		/*
+		**	One laid-out object turning about its own middle stays in its
+		**	layout (a turn does not move its box); anything else that turns
+		**	moves, so it is taken out first.
+		*/
+
+		const	only = editor.selection.length === 1 ? editor.selection[0] : null;
+		const	still = (
+			only && only.flow &&
+			(!only.pivot || (only.pivot.x === 0.5 && only.pivot.y === 0.5))
+		);
+
+		if (!still)
+			editor_pin_selection();
 
 		const	frame = editor_frame();
-		const	center = workspace_world_to_screen(frame.center.x, frame.center.y);
+		const	pivot = typeof(pivot_world) === "function" ? (pivot_world() || frame.center) : frame.center;
+		const	center = workspace_world_to_screen(pivot.x, pivot.y);
 		const	rect = workspace_viewport_rect();
 
+		editor.rotate_pivot = {x: pivot.x, y: pivot.y};
 		editor.mode = "rotate";
 		editor.origin_frame = frame;
 		editor_capture_origin();
@@ -6681,19 +7930,28 @@ function
 		return ;
 	}
 
-	const	deep = event.ctrlKey || event.metaKey;
+	const	deep = editor_deep(event);
 	const	hit = editor_hit(editor.start_world.x, editor.start_world.y);
 	let		target = editor_resolve(hit, deep);
 
-	if (
-		!deep && !event.shiftKey &&
-		(!target || editor.selection.indexOf(target) < 0)
-	)
+	/*
+	**	A press inside the selection keeps it, so a drag moves it; a plain
+	**	click there picks what was under the pointer (on release).
+	*/
+
+	editor.press_pick = null;
+
+	if (!event.shiftKey && (!target || editor.selection.indexOf(target) < 0))
 	{
 		const	held = editor_selected_at(editor.start_world.x, editor.start_world.y);
 
 		if (held)
+		{
+			if (target && target !== held)
+				editor.press_pick = target;
+
 			target = held;
+		}
 	}
 
 	if (deep && typeof(import_take_at) === "function" &&
@@ -6716,11 +7974,28 @@ function
 
 	if (!target)
 	{
+		/*
+		**	A press outside the object entered (Enter, double click) leaves
+		**	it, up to the one around the press (the canvas at the top), so
+		**	the box selects there.
+		*/
+
+		while (
+			editor.scope &&
+			!editor_inside_object(editor.scope, editor.start_world.x, editor.start_world.y)
+		)
+			editor.scope = editor.scope.parent || null;
+
 		editor.mode = "marquee";
 
 		if (!event.shiftKey)
 			editor.selection = [];
 
+		/*
+		**	With Shift, the box toggles what it touches (see the drag).
+		*/
+
+		editor.marquee_base = editor.selection.slice();
 		editor.marquee = {x: editor.start_world.x, y: editor.start_world.y, width: 0, height: 0};
 		editor.rect_cache = new Map();
 		editor_sync_focus();
@@ -6853,6 +8128,9 @@ function
 			radius_corners: object.radius_corners ? Object.assign({}, object.radius_corners) : null,
 			font_size: object.font_size,
 			css: object.css ? Object.assign({}, object.css) : null,
+			pivot: object.pivot ? Object.assign({}, object.pivot) : null,
+			flow: !!object.flow,
+			flow_style: object.flow && object.dom ? (object.dom.getAttribute("style") || "") : object.flow_style,
 			children: object.children.map(editor_capture_model)
 		}
 	);
@@ -7730,6 +9008,22 @@ function
 	editor_sync_focus();
 }
 
+/*
+**	Whether an object stands somewhere else than place ({parent, index}):
+**	another parent, or another spot among its siblings (a layout's order).
+*/
+
+function
+	editor_moved_place(object, place)
+{
+	if (object.parent !== place.parent)
+		return (true);
+
+	const	list = object.parent ? object.parent.children : workspace.objects;
+
+	return (list.indexOf(object) !== place.index);
+}
+
 function
 	editor_move_toggle_alt(alt_key)
 {
@@ -7753,6 +9047,18 @@ function
 		editor.selection = originals;
 		editor.duplicated = null;
 		editor.clone_sources = null;
+
+		/*
+		**	Without Alt the originals move again: out of their layout, as
+		**	at the start of the drag.
+		*/
+
+		if (editor.move_laid)
+		{
+			editor_pin_selection();
+			workspace_update();
+		}
+
 		editor_capture_origin();
 
 		if (fast)
@@ -7763,8 +9069,34 @@ function
 	}
 	else
 	{
+		/*
+		**	Back where they started, under the parent they started in (the
+		**	drag may have carried them into another one): the copies are made
+		**	there, and the originals stay.
+		*/
+
+		const	homes = editor.origin_parents || [];
+
 		for (let i = 0; i < editor.selection.length; i++)
-			editor_restore(editor.selection[i], editor.move_base[i]);
+		{
+			const	object = editor.selection[i];
+			const	home = homes[i];
+
+			if (home && object.parent !== home.parent)
+			{
+				const	pages = editor_page_snapshot(object);
+
+				workspace_object_detach(object);
+				workspace_object_attach(object, home.parent, home.index);
+
+				if (pages.length)
+					editor_page_restore(pages);
+			}
+
+			editor_restore(object, editor.move_base[i]);
+		}
+
+		editor.drop_target = null;
 
 		if (fast)
 			editor_fast_unmark_all(editor.selection);
@@ -7787,6 +9119,7 @@ function
 			workspace_batch_flush();
 			editor.duplicated = copies;
 			editor.clone_sources = sources;
+			editor_move_relay(sources);
 			editor.selection = copies;
 			editor_capture_origin();
 
@@ -7897,25 +9230,27 @@ function
 			dirty = true;
 		}
 
-		const	deep = event.ctrlKey || event.metaKey;
+		const	ctrl = event.ctrlKey || event.metaKey;
+		const	deep = !ctrl;
 
-		if (deep !== editor.ctrl)
+		if (ctrl !== editor.ctrl)
 		{
-			editor.ctrl = deep;
+			editor.ctrl = ctrl;
 			dirty = true;
 		}
 
 		dirty = true;
 
-		const	space = editor_space_at(event.clientX, event.clientY);
+		const	pivot = typeof(pivot_at) === "function" && pivot_at(event.clientX, event.clientY);
+		const	space = pivot ? null : editor_space_at(event.clientX, event.clientY);
 		let		tidy = null;
 
-		if (space)
+		if (space || pivot)
 			editor.tidy_hover = null;
 		else if (typeof(tidy_hover) === "function")
 			tidy = tidy_hover(event.clientX, event.clientY);
 
-		const	handle = (space || tidy) ? null : editor_handle_at(event.clientX, event.clientY);
+		const	handle = (space || tidy || pivot) ? null : editor_handle_at(event.clientX, event.clientY);
 		const	corner = (handle || space) ? null : editor_radius_at(event.clientX, event.clientY);
 		const	rotate = (handle || space || corner) ? null : editor_rotate_at(event.clientX, event.clientY);
 		const	hover_name = corner ? corner.name : null;
@@ -7939,7 +9274,7 @@ function
 		else if (space)
 			editor.space_hover = space;
 
-		workspace.viewport.style.cursor = tidy || (
+		workspace.viewport.style.cursor = tidy || (pivot ? "move" : null) || (
 			handle ? HANDLE_CURSOR[handle]
 			: (space ? (space.side === "left" || space.side === "right" || space.side === "column"
 			? "ew-resize" : "ns-resize") : (corner ? "pointer" : (rotate ? "crosshair" : "default")))
@@ -8000,7 +9335,8 @@ function
 			height: Math.abs(world.y - editor.start_world.y)
 		};
 
-		const	found = [];
+		const	base = editor.marquee_base || [];
+		const	touched = [];
 		const	region = {
 			min_x: editor.marquee.x,
 			min_y: editor.marquee.y,
@@ -8021,6 +9357,22 @@ function
 				rect.y < editor.marquee.y + editor.marquee.height &&
 				rect.y + rect.height > editor.marquee.y
 			)
+				touched.push(object);
+		}
+
+		/*
+		**	With Shift the box toggles: what it touches that was selected
+		**	is let go, the rest is added. Letting go of the box's touch
+		**	(shrinking it back) restores them.
+		*/
+
+		const	hit = new Set(touched);
+		const	had = new Set(base);
+		const	found = base.filter(function(object){return (!hit.has(object));});
+
+		for (const object of touched)
+		{
+			if (!had.has(object))
 				found.push(object);
 		}
 
@@ -8038,6 +9390,12 @@ function
 	if (editor.mode === "tidy")
 	{
 		tidy_drag(event);
+		return ;
+	}
+
+	if (editor.mode === "pivot")
+	{
+		pivot_drag(event);
 		return ;
 	}
 
@@ -8060,7 +9418,8 @@ function
 	if (editor.mode === "rotate")
 	{
 		const	frame = editor.origin_frame;
-		const	center = workspace_world_to_screen(frame.center.x, frame.center.y);
+		const	pivot = editor.rotate_pivot || frame.center;
+		const	center = workspace_world_to_screen(pivot.x, pivot.y);
 		const	rect = workspace_viewport_rect();
 		const	now = Math.atan2(
 			(event.clientY - rect.top) - center.y,
@@ -8080,7 +9439,14 @@ function
 
 			object.rotation = ((value % 360) + 360) % 360;
 
-			if (editor.selection.length === 1)
+			/*
+			**	Turned around the pivot: the object's middle goes round it.
+			**	A lone object whose pivot is its middle only turns.
+			*/
+
+			const	single = editor.selection.length === 1;
+
+			if (single && !object.pivot)
 				continue ;
 
 			const	middle = editor_to_world(
@@ -8088,11 +9454,11 @@ function
 				base.x + base.width / 2,
 				base.y + base.height / 2
 			);
-			const	spun = editor_rotate_point(middle.x, middle.y, frame.center.x, frame.center.y, delta);
+			const	spun = editor_rotate_point(middle.x, middle.y, pivot.x, pivot.y, delta);
 			const	local = editor_to_local(object.parent, spun.x, spun.y);
 
-			object.x = editor_round(local.x - base.width / 2);
-			object.y = editor_round(local.y - base.height / 2);
+			object.x = single ? local.x - base.width / 2 : editor_round(local.x - base.width / 2);
+			object.y = single ? local.y - base.height / 2 : editor_round(local.y - base.height / 2);
 		}
 
 		editor_commit_selection();
@@ -8106,39 +9472,15 @@ function
 			return ;
 
 		editor_hold_cancel();
-		editor.mode = "move";
-		editor_pin_selection();
-		editor_capture_origin();
-		editor.move_base = (
-			editor_weight(editor.selection) >= FAST_MOVE.min
-			? editor.selection.map(editor_capture_model)
-			: editor.selection.map(editor_capture)
-		);
-		editor.move_alt = event.altKey;
 
-		const	fast_ok = editor_fast_eligible(editor.selection);
-		const	fast_box = fast_ok ? editor_model_aabb(editor.selection) : null;
+		if (
+			editor.selection.length === 1 && !event.altKey &&
+			typeof(tidy_flow_drag_start) === "function" &&
+			tidy_flow_drag_start(editor.selection[0], event)
+		)
+			return ;
 
-		if (event.altKey && fast_ok && editor_clone_job_wanted(editor.selection))
-			editor_clone_job_start(editor.selection.slice());
-		else if (event.altKey)
-		{
-			const	copies = [];
-
-			workspace_batch_start();
-
-			for (const object of editor.selection)
-				copies.push(editor_clone(object, object.parent, undefined));
-
-			workspace_batch_flush();
-			editor.duplicated = copies;
-			editor.clone_sources = editor.selection.slice();
-			editor.selection = copies;
-			editor_capture_origin();
-		}
-
-		if (fast_ok)
-			editor_fast_begin(fast_box);
+		editor_move_begin(event);
 	}
 
 	if (editor.mode === "move")
@@ -8163,7 +9505,26 @@ function
 		dy = editor_round(dy);
 
 		const	exclude = editor.clone_sources ? editor.selection.concat(editor.clone_sources) : editor.selection;
-		const	container = editor_container_at(world.x, world.y, exclude);
+		let		container = editor_container_at(world.x, world.y, exclude);
+
+		/*
+		**	Over a flex or grid container: it is where the selection goes,
+		**	joining its layout on release (autolayout.js).
+		*/
+
+		editor.flow_drop = null;
+
+		if (typeof(autolayout_drop_target) === "function")
+		{
+			const	box = autolayout_drop_target(container);
+			const	pages = editor.selection.some(function(object){return (object.type === "page");});
+
+			if (box && !pages)
+			{
+				container = box;
+				editor.flow_drop = {box: box, x: world.x, y: world.y};
+			}
+		}
 		const	lock_x = event.shiftKey && dx === 0;
 		const	lock_y = event.shiftKey && dy === 0;
 		const	place = function(extra_x, extra_y)
@@ -8196,6 +9557,19 @@ function
 		editor.drop_target = container;
 
 		place(0, 0);
+
+		/*
+		**	Over a layout the layout decides where it goes: no snapping.
+		*/
+
+		if (editor.flow_drop)
+		{
+			editor.guides = [];
+			editor.gap_marks = [];
+			editor_commit_selection();
+			workspace_bake_objects(editor.selection);
+			return ;
+		}
 
 		const	box = editor_model_aabb(editor.selection);
 		const	even = editor_gap_snap(
@@ -8314,6 +9688,13 @@ function
 
 		const	frame = editor.origin_frame;
 		const	handle = editor.handle;
+
+		if (frame.angle)
+		{
+			editor_resize_turned(frame, handle, world, event);
+			return ;
+		}
+
 		const	box = {
 			base_left: frame.corners[0].x,
 			base_top: frame.corners[0].y,
@@ -8459,6 +9840,39 @@ function
 		return ;
 	}
 
+	if (editor.mode === "pivot")
+	{
+		pivot_end();
+		return ;
+	}
+
+	/*
+	**	A click (no drag) inside the selection on something else under the
+	**	pointer: that is picked.
+	*/
+
+	if (editor.mode === "press" && editor.press_pick)
+	{
+		const	pick = editor.press_pick;
+
+		editor.press_pick = null;
+
+		if (!pick.detached && !pick.locked)
+			editor.selection = [pick];
+	}
+
+	editor.press_pick = null;
+
+	if (editor.mode === "rotate" && editor.rotate_pivot)
+	{
+		const	held = editor.rotate_pivot;
+
+		editor.rotate_pivot = null;
+
+		if (typeof(pivot_reanchor) === "function")
+			pivot_reanchor(held);
+	}
+
 	if (editor.mode === "move" && editor.clone_job)
 	{
 		const	job = editor.clone_job;
@@ -8477,6 +9891,7 @@ function
 		editor.duplicated = null;
 		editor.clone_sources = null;
 		editor.move_base = null;
+		editor.move_laid = null;
 		editor.marquee = null;
 		editor.rect_cache = null;
 		editor.drop_target = null;
@@ -8488,6 +9903,24 @@ function
 		editor_notify();
 		return ;
 	}
+
+	/*
+	**	Dropped on a layout: the selection joins it where the line showed.
+	*/
+
+	if (editor.mode === "move" && editor.flow_drop && !editor.fast && typeof(autolayout_join) === "function")
+	{
+		const	drop = editor.flow_drop;
+		const	slot = autolayout_drop_slot(drop.box, editor.selection, drop.x, drop.y);
+
+		autolayout_join(
+			drop.box,
+			editor.selection.filter(function(object){return (object.parent === drop.box);}),
+			slot.index
+		);
+	}
+
+	editor.flow_drop = null;
 
 	const	fast_used = !!editor.fast && editor.mode === "move";
 
@@ -8508,6 +9941,7 @@ function
 			editor.duplicated = null;
 			editor.clone_sources = null;
 			editor.move_base = null;
+			editor.move_laid = null;
 			editor.marquee = null;
 			editor.rect_cache = null;
 			editor.drop_target = null;
@@ -8553,7 +9987,7 @@ function
 				{
 					for (let i = 0; i < objects.length; i++)
 					{
-						if (objects[i].parent !== from[i].parent)
+						if (editor_moved_place(objects[i], from[i]))
 						{
 							workspace_object_detach(objects[i]);
 							workspace_object_attach(objects[i], from[i].parent, from[i].index);
@@ -8572,7 +10006,7 @@ function
 
 					for (let i = 0; i < objects.length; i++)
 					{
-						if (objects[i].parent !== to[i].parent)
+						if (editor_moved_place(objects[i], to[i]))
 						{
 							workspace_object_detach(objects[i]);
 							workspace_object_attach(objects[i], to[i].parent, to[i].index);
@@ -8595,6 +10029,7 @@ function
 	editor.duplicated = null;
 	editor.clone_sources = null;
 	editor.move_base = null;
+	editor.move_laid = null;
 	editor.marquee = null;
 	editor.rect_cache = null;
 	editor.drop_target = null;
@@ -8634,6 +10069,12 @@ function
 function
 	editor_double_click(event)
 {
+	if (typeof(pivot_at) === "function" && pivot_at(event.clientX, event.clientY))
+	{
+		pivot_reset();
+		return ;
+	}
+
 	const	world = workspace_screen_to_world(event.clientX, event.clientY);
 	const	hit = editor_hit(world.x, world.y);
 
@@ -8745,15 +10186,48 @@ function
 	if (editor_zoom_keys(event))
 		return ;
 
-	if (event.key === "Enter" && !command && !event.altKey)
+	/*
+	**	Shift + A: add auto layout (autolayout.js).
+	*/
+
+	if (
+		event.code === "KeyA" && event.shiftKey && !command && !event.altKey &&
+		typeof(autolayout_add) === "function"
+	)
+	{
+		if (autolayout_add())
+			event.preventDefault();
+
+		return ;
+	}
+
+	if (event.key === "Tab" && !command && !event.altKey)
+	{
+		event.preventDefault();
+		editor_select_sibling(event.shiftKey ? -1 : 1);
+		return ;
+	}
+
+	if (event.key === "Enter" && !event.altKey)
 	{
 		event.preventDefault();
 
-		if (event.shiftKey)
+		if (event.shiftKey && command)
+			editor_select_root();
+		else if (event.shiftKey)
 			editor_select_parent();
-		else
+		else if (command)
 			editor_select_children();
+		else
+			editor_select_first_child();
 
+		return ;
+	}
+
+	if (event.key === "Backspace" && command && !event.altKey)
+	{
+		event.preventDefault();
+		editor_ungroup();
 		return ;
 	}
 
@@ -8779,10 +10253,19 @@ function
 			return ;
 		}
 
+		/*
+		**	Esc cancels: what is under way first, the selection next, and
+		**	with nothing selected, the object entered.
+		*/
+
 		if (editor_cancel())
 			return ;
 
-		editor_exit();
+		if (editor.selection.length)
+			editor_clear_selection();
+		else
+			editor_exit();
+
 		return ;
 	}
 
@@ -8838,11 +10321,110 @@ function
 	return (true);
 }
 
+/*
+**	Arrow keys on a laid-out child (flex or grid) move it through the
+**	layout instead of by pixels: it trades places with the neighbour on that
+**	side (one in the same row for left and right, the same column for up and
+**	down).
+*/
+
+function
+	editor_flow_neighbour(kid, vector)
+{
+	const	box = kid.parent;
+	const	ax = vector[0] ? 0 : 1;
+	const	along = ax ? "y" : "x";
+	const	across = ax ? "x" : "y";
+	const	size_along = ax ? "height" : "width";
+	const	size_across = ax ? "width" : "height";
+	const	sign = vector[0] || vector[1];
+	const	mid = kid[along] + kid[size_along] / 2;
+	let		best = null;
+	let		near = Infinity;
+
+	for (const other of box.children)
+	{
+		if (other === kid || !other.flow || other.locked)
+			continue ;
+
+		const	step = (other[along] + other[size_along] / 2 - mid) * sign;
+
+		if (step < 0.5)
+			continue ;
+
+		/*
+		**	Same row (or column): the two overlap across the direction.
+		*/
+
+		const	overlap = (
+			Math.min(kid[across] + kid[size_across], other[across] + other[size_across]) -
+			Math.max(kid[across], other[across])
+		);
+
+		if (overlap <= 0)
+			continue ;
+
+		const	off = Math.abs(
+			(other[across] + other[size_across] / 2) - (kid[across] + kid[size_across] / 2)
+		);
+		const	score = step + off * 2;
+
+		if (score < near)
+		{
+			near = score;
+			best = other;
+		}
+	}
+
+	return (best);
+}
+
+function
+	editor_flow_step(vector)
+{
+	if (editor.selection.length !== 1 || typeof(tidy_flow_move) !== "function")
+		return ;
+
+	const	kid = editor.selection[0];
+	const	box = kid.parent;
+	const	other = editor_flow_neighbour(kid, vector);
+
+	if (!box || !other)
+		return ;
+
+	/*
+	**	The two trade places; the rest stay where they are (in a grid, one
+	**	row down does not shift the row in between).
+	*/
+
+	const	swap = function()
+	{
+		const	a = box.children.indexOf(kid);
+		const	b = box.children.indexOf(other);
+
+		tidy_flow_move(box, kid, b);
+		tidy_flow_move(box, other, a);
+		workspace_bake_objects([box]);
+		editor_notify();
+	};
+	const	before = tidy_rects([kid.dom, other.dom]);
+
+	swap();
+	tidy_glide(before);
+	editor_history_push({undo: swap, redo: swap});
+}
+
 function
 	editor_nudge_step(key, vector, amount)
 {
 	if (editor.nudge && !editor_nudge_same(editor.nudge.objects))
 		editor_nudge_commit();
+
+	if (!editor.nudge && editor.selection.some(function(object){return (object.flow);}))
+	{
+		editor_flow_step(vector);
+		return ;
+	}
 
 	if (!editor.nudge)
 	{
@@ -8852,7 +10434,7 @@ function
 
 		editor.nudge = {
 			objects: objects,
-			before: objects.map(editor_capture),
+			before: editor_pin_restore(objects.map(editor_capture)),
 			keys: new Set()
 		};
 	}
@@ -9025,51 +10607,155 @@ function
 }
 
 /*
-**	Enter: into the selected object, selecting its children (on a text
-**	object, editing its text, caret at the end). Shift + Enter: out to the
-**	parent, selecting it.
+**	Enter keys, going through the tree:
+**	  Enter                 into the selection, its first child
+**	  Ctrl + Enter          into the selection, all its children
+**	  Shift + Enter         out to the parent
+**	  Ctrl + Shift + Enter  out to the object on the canvas holding it
+**	On a lone text object, Enter and Ctrl + Enter edit its text instead
+**	(caret at the end).
 */
+
+function
+	editor_enter_text()
+{
+	if (editor.selection.length !== 1)
+		return (false);
+
+	const	object = editor.selection[0];
+
+	if (object.type !== "text" || object.locked)
+		return (false);
+
+	const	corner = editor_corners(object)[2];
+	const	screen = workspace_world_to_screen(corner.x, corner.y);
+	const	rect = workspace_viewport_rect();
+
+	editor_text_edit_start(object, rect.left + screen.x - 2, rect.top + screen.y - 2);
+	return (true);
+}
+
+/*
+**	Selects a list reached by walking the tree; the scope follows it, being
+**	the parent they share (none if they are on the canvas or apart).
+*/
+
+function
+	editor_select_walk(objects)
+{
+	const	unique = [];
+
+	for (const object of objects)
+	{
+		if (object && unique.indexOf(object) < 0)
+			unique.push(object);
+	}
+
+	if (!unique.length)
+		return (false);
+
+	const	parent = unique[0].parent || null;
+	const	shared = unique.every(function(object){return ((object.parent || null) === parent);});
+
+	editor_hold_cancel();
+	editor.scope = shared ? parent : null;
+	editor_select(unique, false);
+	return (true);
+}
+
+function
+	editor_children_of(object)
+{
+	return ((object.children || []).filter(function(child){return (!child.locked);}));
+}
+
+function
+	editor_select_first_child()
+{
+	if (editor_enter_text())
+		return ;
+
+	editor_select_walk(
+		editor.selection.map(function(object){return (editor_children_of(object)[0]);})
+	);
+}
 
 function
 	editor_select_children()
 {
-	if (editor.selection.length !== 1)
+	if (editor_enter_text())
 		return ;
 
-	const	object = editor.selection[0];
+	const	kids = [];
 
-	if (object.type === "text" && !object.locked)
-	{
-		const	corner = editor_corners(object)[2];
-		const	screen = workspace_world_to_screen(corner.x, corner.y);
-		const	rect = workspace_viewport_rect();
+	for (const object of editor.selection)
+		kids.push.apply(kids, editor_children_of(object));
 
-		editor_text_edit_start(object, rect.left + screen.x - 2, rect.top + screen.y - 2);
-		return ;
-	}
-
-	const	kids = object.children.filter(function(child){return (!child.locked);});
-
-	if (!kids.length)
-		return ;
-
-	editor_hold_cancel();
-	editor.scope = object;
-	editor_select(kids, false);
+	editor_select_walk(kids);
 }
 
 function
 	editor_select_parent()
 {
-	const	object = editor.selection[0];
-	const	parent = object ? object.parent : editor.scope;
+	if (!editor.selection.length)
+	{
+		if (editor.scope)
+			editor_select_walk([editor.scope]);
 
-	if (!parent)
+		return ;
+	}
+
+	editor_select_walk(
+		editor.selection.map(function(object){return (object.parent);})
+	);
+}
+
+/*
+**	Tab / Shift + Tab: the next / previous object beside the selection,
+**	among its parent's children, round at the ends. Objects lying on the
+**	canvas itself have no neighbours here: nothing happens.
+*/
+
+function
+	editor_select_sibling(step)
+{
+	const	from = editor.selection[step > 0 ? editor.selection.length - 1 : 0];
+
+	if (!from || !from.parent)
 		return ;
 
-	editor_hold_cancel();
-	editor.scope = parent.parent || null;
-	editor_select([parent], false);
+	const	list = from.parent.children.filter(
+		function(object){return (!object.locked || object === from);}
+	);
+
+	if (list.length < 2)
+		return ;
+
+	const	at = list.indexOf(from);
+	let		next = list[(at + step + list.length) % list.length];
+
+	if (next.locked)
+		return ;
+
+	editor_select_walk([next]);
+}
+
+function
+	editor_select_root()
+{
+	const	from = editor.selection.length ? editor.selection : (editor.scope ? [editor.scope] : []);
+
+	editor_select_walk(
+		from.map(
+			function(object)
+			{
+				while (object.parent)
+					object = object.parent;
+
+				return (object);
+			}
+		)
+	);
 }
 
 /*
@@ -9831,6 +11517,43 @@ window.addEventListener("keydown", editor_alt_track);
 window.addEventListener("keydown", editor_paste_keys, true);
 window.addEventListener("keyup", editor_alt_track);
 window.addEventListener("keyup", editor_key_up);
+
+/*
+**	A press that never gets its release: the window lost focus (Alt + Tab,
+**	another app) or the pointer capture was taken away. The drag is finished
+**	as if released where the pointer last was, and a pan is let go of.
+*/
+
+function
+	editor_pointer_lost()
+{
+	if (editor.pointer_id !== null)
+	{
+		editor_pointer_up(
+			{
+				pointerId: editor.pointer_id,
+				clientX: editor.last_client_x,
+				clientY: editor.last_client_y,
+				button: 0,
+				altKey: false, shiftKey: false, ctrlKey: false, metaKey: false,
+				preventDefault: function(){}
+			}
+		);
+	}
+
+	if (workspace.is_panning)
+		workspace_pan_end({pointerId: workspace.pan_pointer_id});
+}
+
+window.addEventListener("blur", editor_pointer_lost);
+workspace.viewport.addEventListener(
+	"lostpointercapture",
+	function(event)
+	{
+		if (editor.pointer_id !== null && event.pointerId === editor.pointer_id)
+			editor_pointer_lost();
+	}
+);
 window.addEventListener("blur", function(){editor_nudge_commit();});
 window.addEventListener(
 	"blur",

@@ -1,0 +1,219 @@
+VISUAL UNIVERSE - TODO
+======================
+
+Legend:  [x] done   [ ] to do   [~] started / partial   (!) decision needed first
+
+Order matters: each phase builds on the one before it. Phases 0-2 are the
+spine; everything after plugs into them.
+
+
+PHASE 0 - DECISIONS TO MAKE BEFORE MORE CODE
+--------------------------------------------
+[x] License: Apache-2.0 for VU, matching CMT (patent grant included).
+(!) Project file format (.vu?): a folder or zip holding the scene graph
+    (JSON), assets, components, styles, scripts and per-editor data
+    (layers, frames, bones). Every editor in later phases reads and writes it.
+    Version it from day one (format_version + migrations).
+(!) Editor module contract: how a sub-editor (image, SVG, GIF, ICO, text...)
+    opens an object, edits it and commits back:
+      open(object) -> edit session -> commit(result) / cancel
+    with ONE shared undo history across all editors.
+(!) Rendering truth: what decides "correct" - your WebView, or what Chrome,
+    Firefox and Safari do. Exports must look the same in real browsers, so
+    the engine must not let designs depend on its own quirks.
+(!) Where heavy work runs: pixel editing, brushes, filters and GIF encoding
+    belong in C (or WASM / GPU), not in DOM/JS.
+
+
+PHASE 1 - CORE CANVAS ENGINE (current)
+--------------------------------------
+[x] Scene graph on real DOM, pages as frames, bake renderer + camera
+[x] Selection, marquee, Shift toggle, hover, scope (deep select)
+[x] Move / resize / rotate / radius, flip past the opposite edge
+[x] Nudge with one history entry per key hold
+[x] Snapping, gap snapping, rotated (tilted) snapping with tilted guides
+[x] Padding / margin / gap editors (buttons, arrows, ghosts, Ctrl = all)
+[x] Tidy arrangements: uniform grids + mixed-size lines, negative spacing,
+    rotation at any angle, swap / reorder circles with glide
+[x] Tilted selection frame for same-rotation selections + dashed bounds
+[x] Flex / grid children: reorder in place, drag out to leave the layout,
+    undo back into it, placed objects inside laid-out children
+[x] Copy / cut / paste (internal + images), drag-drop of files, structured
+    multi-file layout, media focus + exit
+[x] Zoom keys, smooth Ctrl+wheel, zoom to selection, on_resize UI hook
+[x] Pivot point (pivot.js): turn around it, transform-origin only when moved
+[ ] Drag INTO a flex / grid container (join the layout at the drop slot)
+[x] Shift + A add auto layout (autolayout.js): grid / nested lines / flex
+[ ] Tidy-up command (snap a loose selection into an even arrangement)
+[ ] Constraints / resizing rules for children (fixed, hug, fill, scale)
+[ ] Alignment + distribute commands
+[ ] Grouping / ungrouping, boolean groups later (SVG phase)
+[ ] Lock / hide / show model (UI part in Phase 3)
+[ ] Remove main.js + import.js once the WebView merge lands
+[ ] Performance budget: 10k objects, measure + profile regularly
+
+
+PHASE 2 - SAVE / LOAD + WEB EXPORT (the current focus)
+------------------------------------------------------
+[ ] Save / load the project format (Phase 0)
+[ ] Autosave + crash recovery (one of the things users hate losing most)
+[ ] Components
+    [ ] Define: template + props + slots (+ variants / states)
+    [ ] Instances with overrides; edit the main -> all instances update
+    [ ] Detach instance
+[ ] Exporter ("compile at export", no runtime framework)
+    [ ] Components expanded to plain HTML at export time
+    [ ] Same component available as a JS string / factory for dynamic use
+    [ ] Clean CSS output: classes instead of inline styles, dedupe,
+        design tokens -> CSS variables
+    [ ] Assets: copy, hash names, optimize images, subset fonts
+    [ ] Responsive: breakpoints / container queries from the editor
+    [ ] Output targets: static folder, zip, push to server / git
+    [ ] Optional small script layer (event bindings, state) - decide scope
+[ ] Import: HTML / CSS back into the editor (round trip)
+[ ] Styles: classes panel, editing a .css file live, specificity view
+[ ] Scripts: attach .js to pages / components, safe preview run
+[ ] Fonts: load .ttf / .otf / .woff2, font picker, export subsetting
+
+
+PHASE 3 - UI SHELL
+------------------
+[ ] Layers panel (tree, drag reorder, rename, lock / hide)
+[ ] Properties / inspector panel (all CSS, grouped, with mixed values)
+[ ] Toolbar + tool system (one active tool, shortcuts, tool options)
+[ ] Hide / show and flip menus
+[ ] Assets / components panel
+[ ] Command palette + rebindable shortcuts
+[ ] Themes, i18n
+[ ] Custom explorer (project files, assets, recent)
+
+
+PHASE 4 - WEBVIEW ENGINE INTEGRATION
+------------------------------------
+[ ] Swap iframes for the custom <webview> tag
+[ ] Sandboxing: remote pages become editable DOM - isolate scripts,
+    cookies, storage and network per webview
+[ ] "Take from page": lift elements / styles / assets from live sites
+[ ] Browser simulations: viewport, DPR, user agent, reduced motion,
+    color scheme, feature toggles ("what works where")
+[ ] 3D CSS tooling (perspective, transforms, preserve-3d gizmos)
+
+
+PHASE 5 - VECTOR (SVG) EDITOR
+-----------------------------
+[ ] Pen, pencil, shape tools, node editing (bezier handles)
+[ ] Boolean operations, outline stroke, offset path
+[ ] Gradients, patterns, masks, clip paths, filters
+[ ] Text on path, text to outlines
+[ ] Symbols + instances (shares the component system)
+[ ] Export: SVG (clean / minified), PNG, PDF
+[ ] SVG -> font export (glyph set editor, kerning, TTF / OTF / WOFF2,
+    icon fonts with ligatures)
+[ ] Bone / rig editor for SVG animation
+    [ ] Bones, weights, IK constraints
+    [ ] DragonBones-style variants: mesh deformation + weighted skinning,
+        free-form deformation (FFD), slots + skin swapping, animation
+        blending / layering
+    [ ] Timeline, keyframes, easing curves
+    [ ] Import existing rigs (DragonBones JSON first, Spine JSON later)
+    [ ] Export: CSS animations, SMIL, JS, Lottie-like JSON, GIF / video
+
+
+PHASE 6 - RASTER IMAGE EDITOR (double-click an image)
+-----------------------------------------------------
+[ ] Layer stack (blend modes, opacity, masks, groups)
+[ ] Brush engine in C / GPU: pressure, tilt, smoothing, stamps, grain
+[ ] Procreate-style brush import (check the brushset format first)
+[ ] Selections (marquee, lasso, magic wand), transform, warp
+[ ] Adjustments + filters (non-destructive where possible)
+[ ] Large canvas tiling + memory limits
+[ ] Commit back to the scene object (keep layered source in the project)
+
+
+PHASE 7 - FRAMED / MULTI-IMAGE FORMATS
+--------------------------------------
+[ ] GIF: frame strip, onion skin, timing, palette / dithering on export
+[ ] APNG / WebP animated (same frame editor)
+[ ] ICO: multiple sizes + bit depths per file
+[ ] CUR: hotspot editor
+[ ] ANI: frames + rates + sequence
+[ ] Shared "frames x sizes" model so all of these reuse one editor
+
+
+PHASE 8 - VIDEO EDITOR + EXPORT AS VIDEO
+----------------------------------------
+Goal: smooth editing on the timeline, not just fast exports.
+[ ] Export as video first (the quick win): step a virtual clock frame by
+    frame through CSS / SVG / bone animations, feed frames to VideoEncoder
+    (MediaRecorder + canvas.captureStream() only as a real-time fallback)
+[ ] Browser-first media stack:
+    [ ] WebCodecs (VideoDecoder / VideoEncoder / AudioDecoder) for exact,
+        hardware-accelerated frame access
+    [ ] WebGPU (WebGL fallback) for compositing + effects, frames uploaded
+        straight to textures
+    [ ] Web Audio for mixing, levels, fades, waveforms
+    [ ] <video> + requestVideoFrameCallback for quick rough previews
+    [ ] Container layer in CMT (own code, no FFmpeg): MP4 (ISO BMFF) and
+        WebM / MKV (EBML) demux + mux
+    [ ] Runtime codec checks (isConfigSupported) + graceful fallback
+    [ ] Close every VideoFrame (GPU memory) - frame pool / cache limits
+[ ] Expose the same WebCodecs-style API from the own WebView where the
+    system view lacks it (WebView2 strong; WKWebView / WebKitGTK vary)
+[ ] Fallback through the OS media APIs from CMT (no bundled codecs, patent
+    licensing handled by the OS): Media Foundation (Windows), VideoToolbox /
+    AVFoundation (macOS), VA-API (Linux)
+[ ] Optional small royalty-free decoders if ever needed: dav1d (AV1, BSD-2),
+    libvpx (VP8 / VP9, BSD), libopus (Opus, BSD) - all Apache-2.0 friendly
+    NO FFmpeg (size + licensing)
+[ ] Pipelined playback: decode (workers), effects / compositing and display
+    run in parallel with frame caches; audio as the master clock
+[ ] Automatic background proxies (low-res, easy-to-seek) on import, so
+    scrubbing is instant with no manual setup
+[ ] Effects rendered at preview size while editing, full size on export
+[ ] Timeline: tracks, trim / ripple / roll / slip / slide, markers,
+    keyframes (shares the animation timeline from Phase 5)
+[ ] Audio: waveforms, levels, fades, basic mixing
+[ ] Titles + overlays straight from canvas objects (VU's own scene graph)
+[ ] Color: managed pipeline, scopes, LUTs (later)
+[ ] Export presets (MP4 / WebM / GIF / image sequence), background export
+
+
+PHASE 9 - TEXT / CODE EDITOR
+----------------------------
+[ ] Sublime-like editor: syntax highlighting (HTML, CSS, JS, JSON, SVG...)
+[ ] Multi-cursor, find / replace, minimap
+[ ] Two-way sync: code edit <-> canvas edit on the same element
+[ ] Same editor for on-canvas text: multi-cursor on canvas text, Sublime
+    keyboard controls (column select, split selection into lines, swap
+    lines, expand selection, goto anything ...)
+[x] Canvas text: camera follows the caret, zooms out to show 5 lines on
+    edit start and to fit a selection (Ctrl + A from up close)
+[ ] Diagnostics (CSS / HTML validation)
+
+
+PHASE 10 - PDF + OFFICE EDITORS (shared page engine)
+---------------------------------------------------
+[ ] Page layout engine: pagination, text flow, columns, headers / footers,
+    footnotes (shared by PDF, documents and slides)
+[ ] Font shaping + line breaking (fidelity is the hard part, not parsing)
+[ ] PDF: open, edit text / images / pages, forms, export (own pdf library)
+[ ] Documents: .docx read / write (ECMA-376, OOXML)
+[ ] Slides: .pptx (reuses the canvas + pages model)
+[ ] Spreadsheets: .xlsx grid, formulas engine, charts
+
+
+PHASE 11 - BIG EXTRAS (much later)
+----------------------------------
+[ ] Figma file import (no reverse engineering of .fig; REST API route)
+[ ] TCC integration: compile / export native executables from VU
+[ ] Plugin API for third parties (falls out of the Phase 0 contract)
+[ ] Collaboration / multiplayer (only if the file format allows it - CRDT
+    friendly structure is easier to plan now than to retrofit)
+
+
+ALWAYS-ON
+---------
+[ ] Automated tests for the engine (headless page + scripted pointer)
+[ ] Stability: no data loss, recover from any crash
+[ ] Docs: user guide, contributor guide, architecture notes
+[ ] Release builds per platform, update channel

@@ -11,6 +11,10 @@ const	SETTINGS = {
 	pixel_grid_min_cell: 8,
 	pixel_grid_color: "255, 255, 255",
 	pixel_grid_alpha: 0.16,
+	pixel_grid_adaptive: true,
+	pixel_grid_adaptive_alpha: 0.4,
+	text_follow_margin: 48,
+	text_view_lines: 5,
 	fit_padding: 64,
 	fit_zoom_max: 1,
 	simplify_while_interacting: true,
@@ -272,8 +276,8 @@ const	PAGE_STYLE =
 	",#workspace h5,#workspace h6{word-break:break-word;white-space:pre-wrap;pointer-events:none}" +
 	"#workspace p.is_editing,#workspace span.is_editing,#workspace a.is_editing,#workspace h1.is_editing," +
 	"#workspace h2.is_editing,#workspace h3.is_editing,#workspace h4.is_editing,#workspace h5.is_editing," +
-	"#workspace h6.is_editing{cursor:text;outline:none;caret-color:#0d66ff;user-select:text;pointer" +
-	"-events:auto;-webkit-user-select:text}::selection{background:#0d66ff47}#workspace img,#workspace " +
+	"#workspace h6.is_editing{cursor:text;outline:none;caret-color:#089BF7;user-select:text;pointer" +
+	"-events:auto;-webkit-user-select:text}::selection{background:#089BF747}#workspace img,#workspace " +
 	"video{display:block;object-fit:fill;image-rendering:pixelated}#workspace video{pointer-events:auto" +
 	"}#workspace audio{display:block;pointer-events:auto}";
 
@@ -476,6 +480,44 @@ function
 	return (node);
 }
 
+/*
+**	Placed objects are positioned from their parent's box, so the parent
+**	has to be what positions them. Objects made here are; one laid out by
+**	its own parent (a flex child, say) usually is not, and an object put
+**	inside it would be placed from further up. Such a parent is made
+**	relative (which leaves where its layout puts it unchanged) as soon as
+**	it holds a placed object.
+*/
+
+function
+	workspace_frame_children(object)
+{
+	const	node = object.dom;
+
+	if (!node || !node.style || node.style.position || object.type === "page")
+		return ;
+
+	let		placed = false;
+
+	for (const child of object.children)
+	{
+		if (!child.flow)
+		{
+			placed = true;
+			break ;
+		}
+	}
+
+	if (!placed)
+		return ;
+
+	const	view = node.ownerDocument && node.ownerDocument.defaultView;
+	const	style = view ? view.getComputedStyle(node) : null;
+
+	if (style && style.position === "static")
+		node.style.position = "relative";
+}
+
 function
 	workspace_host_of(parent)
 {
@@ -658,6 +700,22 @@ function
 {
 	spatial_remove(object);
 
+	if (object.type !== "page" && object.children)
+	{
+		for (const child of object.children)
+		{
+			const	reach = child.spatial_box;
+
+			if (!reach || child.detached)
+				continue ;
+
+			min_x = Math.min(min_x, reach.min_x);
+			min_y = Math.min(min_y, reach.min_y);
+			max_x = Math.max(max_x, reach.max_x);
+			max_y = Math.max(max_y, reach.max_y);
+		}
+	}
+
 	const	level = spatial_level(object.parent);
 	const	ids = spatial_cells_for_size(min_x, min_y, max_x, max_y, level.cell_size);
 
@@ -678,6 +736,33 @@ function
 	object.spatial_cells = ids;
 	object.spatial_box = {min_x: min_x, min_y: min_y, max_x: max_x, max_y: max_y};
 	spatial_note_size(level, max_x - min_x, max_y - min_y);
+
+	/*
+	**	A child reaching past its parent (turned, or moved beyond its edge,
+	**	which is drawn: nothing clips it) widens the parent's place in the
+	**	index, so what is found under the pointer, or kept in view, still
+	**	leads down to it. Not past a page, whose children have their own
+	**	frame.
+	*/
+
+	const	parent = object.parent;
+
+	if (parent && parent.type !== "page" && parent.spatial_box)
+	{
+		const	held = parent.spatial_box;
+
+		if (
+			min_x < held.min_x || min_y < held.min_y ||
+			max_x > held.max_x || max_y > held.max_y
+		)
+		{
+			spatial_update(
+				parent,
+				Math.min(min_x, held.min_x), Math.min(min_y, held.min_y),
+				Math.max(max_x, held.max_x), Math.max(max_y, held.max_y)
+			);
+		}
+	}
 }
 
 function
@@ -782,6 +867,15 @@ function
 
 	list.splice(index, 0, object);
 
+	/*
+	**	Holding children changes how the parent is contained (no clipping,
+	**	style.css): told now, not at its next bake, as a child carried into
+	**	it by a drag would be cut until the drag ends.
+	*/
+
+	if (parent && parent.dom && parent.dom.classList)
+		parent.dom.classList.add("obj_holds");
+
 	const	settled = (
 		object.flow && object.dom.parentNode &&
 		host.ownerDocument === object.dom.ownerDocument &&
@@ -885,6 +979,9 @@ function
 
 	if (index >= 0)
 		list.splice(index, 1);
+
+	if (object.parent && !list.length && object.parent.dom && object.parent.dom.classList)
+		object.parent.dom.classList.remove("obj_holds");
 
 	workspace.painting = true;
 
@@ -1038,8 +1135,30 @@ function
 	if (!host || !host.getBoundingClientRect)
 		return (false);
 
+	/*
+	**	Boxes are read as laid out, not as drawn: the object's own turn (and
+	**	any turned object above it) would hand back the turned bounds, so
+	**	those turns are lifted for the read and put back after it.
+	*/
+
+	const	lifted = [];
+
+	for (let up = object; up && up.type !== "page"; up = up.parent)
+	{
+		const	drawn = up.dom ? up.dom.style.transform : "";
+
+		if (drawn && (up.rotation || up.flip_x || up.flip_y || /rotate|scale\(-/.test(drawn)))
+		{
+			lifted.push([up.dom, drawn]);
+			up.dom.style.transform = "none";
+		}
+	}
+
 	const	box = node.getBoundingClientRect();
 	const	frame = host.getBoundingClientRect();
+
+	for (const [dom, transform] of lifted)
+		dom.style.transform = transform;
 
 	if (!box.width && !box.height)
 		return (false);
@@ -1102,6 +1221,60 @@ function
 	const	hh = (width * sin + height * cos) / 2;
 
 	return ({min_x: cx - hw, min_y: cy - hh, max_x: cx + hw, max_y: cy + hh});
+}
+
+/*
+**	An object's bounds in the frame its spatial index is queried in (the
+**	canvas, or the page it is in), through the turns of everything above it:
+**	the bake's own world_x / world_y leave those turns out.
+*/
+
+function
+	spatial_object_box(object)
+{
+	const	turn = function(point, cx, cy, degrees)
+	{
+		if (!degrees)
+			return (point);
+
+		const	r = degrees * Math.PI / 180;
+		const	c = Math.cos(r);
+		const	s = Math.sin(r);
+		const	dx = point.x - cx;
+		const	dy = point.y - cy;
+
+		return ({x: cx + dx * c - dy * s, y: cy + dx * s + dy * c});
+	};
+	let		points = [
+		{x: 0, y: 0}, {x: object.width, y: 0},
+		{x: object.width, y: object.height}, {x: 0, y: object.height}
+	];
+
+	for (let node = object; node && node.type !== "page"; node = node.parent)
+	{
+		const	cx = node.width / 2;
+		const	cy = node.height / 2;
+
+		points = points.map(
+			function(point)
+			{
+				const	turned = turn(point, cx, cy, node.rotation);
+
+				return ({x: turned.x + node.x, y: turned.y + node.y});
+			}
+		);
+
+		if (node.parent && node.parent.type === "page")
+			break ;
+	}
+
+	const	xs = points.map(function(point){return (point.x);});
+	const	ys = points.map(function(point){return (point.y);});
+
+	return ({
+		min_x: Math.min.apply(null, xs), min_y: Math.min.apply(null, ys),
+		max_x: Math.max.apply(null, xs), max_y: Math.max.apply(null, ys)
+	});
 }
 
 function
@@ -1185,14 +1358,45 @@ function
 	*/
 
 	object.dom.classList.toggle("obj_placed", !object.flow);
+	object.dom.classList.toggle("obj_holds", object.children.length > 0);
+
+	/*
+	**	A placed object is taken out of its parent's layout. Objects made
+	**	here start out that way, but one that was laid out by its parent (a
+	**	flex child taken out of the row, say) has to be told, or inside a
+	**	flex or grid parent it would go on being laid out by it.
+	*/
+
+	if (!object.flow && object.dom.style && object.dom.style.position !== "absolute")
+		object.dom.style.position = "absolute";
+
+	if (!object.flow && object.parent && object.parent.flow)
+		workspace_frame_children(object.parent);
 
 	if (object.flow)
 	{
+		workspace_frame_children(object);
+
+		/*
+		**	The parent lays it out; its own turn (and pivot) is still drawn
+		**	here, about its middle like a placed object's.
+		*/
+
+		const	pivot = workspace_pivot_css(object, zoom);
+		const	turn = [pivot ? pivot.shift : "", workspace_spin(object)].filter(function(part){return (!!part);}).join(" ");
+		const	origin = pivot ? pivot.origin : "";
+
+		if (object.dom.style.transform !== turn)
+			object.dom.style.transform = turn;
+
+		if (object.dom.style.transformOrigin !== origin)
+			object.dom.style.transformOrigin = origin;
+
 		workspace_measure(object);
 
 		const	fx = world_x + object.x;
 		const	fy = world_y + object.y;
-		const	box = spatial_world_aabb(fx, fy, object.width, object.height, object.rotation);
+		const	box = spatial_object_box(object);
 
 		spatial_update(object, box.min_x, box.min_y, box.max_x, box.max_y);
 		return (
@@ -1207,7 +1411,7 @@ function
 
 	const	ax = world_x + object.x;
 	const	ay = world_y + object.y;
-	const	spatial_box = spatial_world_aabb(ax, ay, object.width, object.height, object.rotation);
+	const	spatial_box = spatial_object_box(object);
 
 	spatial_update(object, spatial_box.min_x, spatial_box.min_y, spatial_box.max_x, spatial_box.max_y);
 
@@ -1358,8 +1562,20 @@ function
 			object.dom.style.transformOrigin = "";
 
 		const	nudge = (drift.x || drift.y) ? "translate(" + drift.x + "px, " + drift.y + "px)" : "";
+		const	pivot = workspace_pivot_css(object, zoom);
+		const	parts = [nudge, pivot ? pivot.shift : "", spin].filter(function(part){return (!!part);});
 
-		object.dom.style.transform = nudge && spin ? nudge + " " + spin : (nudge || spin);
+		object.dom.style.transform = parts.join(" ");
+
+		/*
+		**	Left alone while the pivot is the middle (the browser's own
+		**	default), written only once it has been moved.
+		*/
+
+		const	origin = pivot ? pivot.origin : "";
+
+		if (!workspace_is_frame(object) && object.dom.style.transformOrigin !== origin)
+			object.dom.style.transformOrigin = origin;
 	}
 
 	if (object.radius_corners)
@@ -1379,6 +1595,45 @@ function
 }
 
 const	WORKSPACE_UNIT = {x: 1, y: 1};
+
+/*
+**	An object's pivot as CSS, or null while it is the middle: origin is the
+**	transform-origin; shift is a translate that goes before the turn, so the
+**	object stays exactly where it is (the editor places objects turning about
+**	their middle; turning about the pivot instead moves them by
+**	(1 - M)(middle - pivot), M being the turn and flips, which shift makes
+**	up for). unit is CSS pixels per model unit (the bake scale; 1 to export).
+*/
+
+function
+	workspace_pivot_css(object, unit)
+{
+	const	pivot = object.pivot;
+
+	if (!pivot || (pivot.x === 0.5 && pivot.y === 0.5))
+		return (null);
+
+	const	round = function(value){return (Math.round(value * 10000) / 10000);};
+	const	origin = round(pivot.x * 100) + "% " + round(pivot.y * 100) + "%";
+
+	if (!object.rotation && !object.flip_x && !object.flip_y)
+		return ({origin: origin, shift: ""});
+
+	const	vx = (0.5 - pivot.x) * object.width * unit;
+	const	vy = (0.5 - pivot.y) * object.height * unit;
+	const	sx = object.flip_x ? -vx : vx;
+	const	sy = object.flip_y ? -vy : vy;
+	const	radians = (object.rotation || 0) * Math.PI / 180;
+	const	c = Math.cos(radians);
+	const	s = Math.sin(radians);
+	const	dx = vx - (sx * c - sy * s);
+	const	dy = vy - (sx * s + sy * c);
+
+	if (Math.abs(dx) < 0.0005 && Math.abs(dy) < 0.0005)
+		return ({origin: origin, shift: ""});
+
+	return ({origin: origin, shift: "translate(" + round(dx) + "px, " + round(dy) + "px)"});
+}
 
 /*
 **	An object's own turn: its rotation, then its flip (a mirror across its
@@ -1523,13 +1778,22 @@ function
 	if (plain)
 	{
 		const	nudge = (tx || ty) ? "translate(" + tx + "px, " + ty + "px)" : "";
+		const	pivot = workspace_pivot_css(object, zoom);
 
-		transform = nudge && spin ? nudge + " " + spin : (nudge || spin);
+		transform = [nudge, pivot ? pivot.shift : "", spin].filter(function(part){return (!!part);}).join(" ");
 
-		if (object.bake_origin || workspace_is_frame(object))
+		/*
+		**	transform-origin is left alone while the pivot is the middle, and
+		**	written once it has been moved (see workspace_pivot_css).
+		*/
+
+		if (pivot)
+			style.transformOrigin = pivot.origin;
+		else if (style.transformOrigin)
 			style.transformOrigin = "";
 
 		object.bake_origin = false;
+		object.pivot_origin = !!pivot;
 	}
 	else
 	{
@@ -1651,7 +1915,7 @@ function
 
 	const	ax = world_x + object.x;
 	const	ay = world_y + object.y;
-	const	box = spatial_world_aabb(ax, ay, object.width, object.height, object.rotation);
+	const	box = spatial_object_box(object);
 
 	spatial_update(object, box.min_x, box.min_y, box.max_x, box.max_y);
 
@@ -2053,6 +2317,33 @@ function
 window.addEventListener("resize", workspace_viewport_forget);
 window.addEventListener("scroll", workspace_viewport_forget, true);
 
+/*
+**	The canvas never scrolls: the camera is what moves it. The browser still
+**	scrolls a clipped box on its own to keep a text caret or a focused
+**	element in sight, which would slide the content away from its grid,
+**	frames and handles, so any such scroll is put straight back.
+*/
+
+function
+	workspace_scroll_pin(event)
+{
+	const	node = event.target === document ? document.scrollingElement : event.target;
+
+	if (
+		node !== workspace.dom && node !== workspace.viewport &&
+		node !== document.scrollingElement && node !== document.body
+	)
+		return ;
+
+	if (node.scrollLeft || node.scrollTop)
+	{
+		node.scrollLeft = 0;
+		node.scrollTop = 0;
+	}
+}
+
+window.addEventListener("scroll", workspace_scroll_pin, true);
+
 if (window.ResizeObserver)
 	new ResizeObserver(workspace_viewport_forget).observe(workspace.viewport);
 
@@ -2090,16 +2381,35 @@ function
 		at: Date.now()
 	};
 
+	workspace_pan_run();
+}
+
+/*
+**	Glides the camera toward workspace.pan_goal, a frame at a time (one
+**	glide at a time; a new goal just retargets it).
+*/
+
+function
+	workspace_pan_run()
+{
 	if (workspace.pan_glide)
 		return ;
+
+	let		last = {x: workspace.camera.x, y: workspace.camera.y};
 
 	const	step = function()
 	{
 		const	aim = workspace.pan_goal;
 
-		if (!aim)
+		/*
+		**	Moved by something else meanwhile (a drag of the view, say): that
+		**	wins, the glide lets go.
+		*/
+
+		if (!aim || workspace.camera.x !== last.x || workspace.camera.y !== last.y)
 		{
 			workspace.pan_glide = 0;
+			workspace.pan_goal = null;
 			return ;
 		}
 
@@ -2120,12 +2430,26 @@ function
 
 		workspace.camera.x += gx * SETTINGS.pan_glide;
 		workspace.camera.y += gy * SETTINGS.pan_glide;
+		last = {x: workspace.camera.x, y: workspace.camera.y};
 		workspace_interact(true);
 		workspace_update();
 		workspace.pan_glide = requestAnimationFrame(step);
 	};
 
 	workspace.pan_glide = requestAnimationFrame(step);
+}
+
+/*
+**	Glides the camera to a place (its top-left corner, in world units), the
+**	same smooth way a wheel pan moves it.
+*/
+
+function
+	workspace_pan_to(x, y)
+{
+	workspace.zoom_goal = null;
+	workspace.pan_goal = {x: x, y: y, at: Date.now()};
+	workspace_pan_run();
 }
 
 function
@@ -2329,13 +2653,53 @@ function
 	}
 
 	workspace.pixels.style.display = "block";
-	workspace.pixels.style.opacity = cell < min ? "0" : "1";
 
 	if (cell < min)
+	{
+		workspace.pixels.style.opacity = "0";
 		return ;
+	}
 
 	const	ramp  = Math.min(1, (cell - min) / min);
 	const	line  = 1 / workspace.dpr;
+
+	/*
+	**	Adaptive: the lines are drawn from what is under them, dark over
+	**	light pixels and light over dark ones (the backdrop turned grey,
+	**	pushed to black or white and inverted, seen only through the grid
+	**	lines). The strength is the element's opacity.
+	*/
+
+	if (SETTINGS.pixel_grid_adaptive)
+	{
+		const	mask = (
+			"linear-gradient(to right, #000 0px, #000 " + line + "px, transparent " + line + "px), " +
+			"linear-gradient(to bottom, #000 0px, #000 " + line + "px, transparent " + line + "px)"
+		);
+		const	size = cell + "px " + cell + "px";
+		const	place = (tx % cell) + "px " + (ty % cell) + "px";
+		const	style = workspace.pixels.style;
+
+		if (mask !== workspace.pixels_image)
+		{
+			style.backgroundImage = "none";
+			style.webkitMaskImage = mask;
+			style.maskImage = mask;
+			style.backdropFilter = "grayscale(1) contrast(100) invert(1)";
+			style.webkitBackdropFilter = style.backdropFilter;
+			workspace.pixels_image = mask;
+		}
+
+		style.opacity = (SETTINGS.pixel_grid_adaptive_alpha * ramp).toFixed(3);
+		style.webkitMaskSize = size;
+		style.maskSize = size;
+		style.webkitMaskPosition = place;
+		style.maskPosition = place;
+		return ;
+	}
+
+	workspace.pixels.style.opacity = "1";
+
 	const	color = (
 		"rgba(" + SETTINGS.pixel_grid_color + ", " +
 		(SETTINGS.pixel_grid_alpha * ramp).toFixed(3) + ")"
@@ -2351,6 +2715,9 @@ function
 	if (image !== workspace.pixels_image)
 	{
 		workspace.pixels.style.backgroundImage = image;
+		workspace.pixels.style.maskImage = "none";
+		workspace.pixels.style.webkitMaskImage = "none";
+		workspace.pixels.style.backdropFilter = "none";
 		workspace.pixels_image = image;
 	}
 
@@ -2882,6 +3249,19 @@ function
 	workspace_pixels_update(zoom, tx, ty);
 
 	workspace_cull_pump();
+
+	/*
+	**	The UI hears of every change of zoom (each step of a glide too), once
+	**	the view shows it.
+	*/
+
+	if (zoom !== workspace.told_zoom && typeof(on_resize) === "function")
+	{
+		const	was = workspace.told_zoom;
+
+		workspace.told_zoom = zoom;
+		on_resize(zoom, was);
+	}
 
 	if (typeof(editor_notify) === "function")
 		editor_notify();

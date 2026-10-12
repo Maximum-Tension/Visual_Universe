@@ -222,10 +222,20 @@ function
 		);
 	}
 
-	if (has_size)
+	/*
+	**	A size that hugs the content (max-content, fit-content, ...) stays
+	**	so while the object is the size its content makes it; set to any
+	**	other size (a resize), it becomes that size in pixels.
+	*/
+
+	const	hugging = has_size && typeof(css[axis.size]) === "string" && /content/.test(css[axis.size]);
+	const	measured = element ? (axis.size === "width" ? element.offsetWidth : element.offsetHeight) : NaN;
+	const	keeps = hugging && !(Math.abs(measured - size) > 0.5);
+
+	if (has_size && !keeps)
 	{
 		css[axis.size] = layout_format(
-			css[axis.size], size, parent_size, element, axis.size
+			hugging ? null : css[axis.size], size, parent_size, element, axis.size
 		);
 	}
 
@@ -318,6 +328,21 @@ function
 
 	if (object.rotation || object.flip_x || object.flip_y)
 		rules.transform = workspace_spin(object);
+
+	/*
+	**	A pivot moved off the middle: transform-origin, and the translate that
+	**	keeps the object where it is drawn.
+	*/
+
+	const	pivot = typeof(workspace_pivot_css) === "function" ? workspace_pivot_css(object, 1) : null;
+
+	if (pivot)
+	{
+		rules["transform-origin"] = pivot.origin;
+
+		if (rules.transform && pivot.shift)
+			rules.transform = pivot.shift + " " + rules.transform;
+	}
 
 	if (object.color)
 		rules.background = object.color;
@@ -735,6 +760,22 @@ function
 	if (!off_x && !off_y && !off_w && !off_h)
 		return (false);
 
+	/*
+	**	A turned box that only changed size (its content grew or shrank)
+	**	keeps its turned corner in place (editor_settle).
+	*/
+
+	if (
+		object.rotation && !off_x && !off_y &&
+		typeof(editor_settle) === "function" && editor_settle(object)
+	)
+	{
+		if (typeof(editor_notify) === "function")
+			editor_notify();
+
+		return (true);
+	}
+
 	if (off_x)
 		object.x = live.x;
 
@@ -748,6 +789,14 @@ function
 		object.height = live.height;
 
 	layout_commit(object);
+
+	/*
+	**	Baked again, so that what finds objects under the pointer (the
+	**	spatial index) knows its new size too.
+	*/
+
+	if (typeof(workspace_bake_subtree) === "function")
+		workspace_bake_subtree(object);
 
 	if (typeof(editor_notify) === "function")
 		editor_notify();

@@ -2,33 +2,170 @@
 /*
 **	Tidy selections.
 **
-**	When the selected objects are the same size, share a parent and stand
-**	evenly spaced in a row, a column or a grid (every row full but the last,
-**	which fills from the left), they can be handled as one arrangement, the
-**	way Figma does:
+**	When the selected objects share a parent and stand evenly spaced, they
+**	can be handled as one arrangement, the way Figma does. Two kinds:
+**
+**	  uniform: all the same size, in a row, a column or a grid (every row
+**	  full but the last, which fills from the left);
+**
+**	  lines: any sizes, in columns (each a stack, left aligned, all starting
+**	  at the same top) or in rows (each a line, top aligned, all starting at
+**	  the same left), with one spacing between the lines and one inside
+**	  them. A tall object beside two rows of small ones is a column of its
+**	  own.
+**
+**	Either way:
 **
 **	  a spacing pill sits in every gap between neighbours (a long one between
 **	  rows); dragging one respaces the whole arrangement in that direction,
 **	  the first object staying put;
 **
 **	  a circle sits in the middle of every object; dragging one moves that
-**	  object to another place in the arrangement, the others closing up
-**	  behind it and making room in front of it.
+**	  object to another place in the arrangement (uniform: the others close
+**	  up behind it and make room in front of it; lines: it trades places
+**	  with the object it is dropped on, and the lines are laid out again so
+**	  the spacing stays even).
 **
 **	A flex or grid container gets the same circles on its children: dragging
 **	one reorders the children in the document, and the layout does the rest.
 **	(Its gaps are set by the gap buttons of the spacing system.)
 **
-**	Coordinates are the parent's own (model x / y), turned to the screen
-**	only to draw and to hit-test.
+**	Rotated objects take part too: an arrangement is measured in a frame of
+**	its own, turned with its objects (see tidy_frames_of).
+**
+**	Coordinates are that frame's (the parent's own when nothing is turned),
+**	turned to the screen only to draw and to hit-test.
 */
 
 const	TIDY = {
 	tolerance: 0.5,
+	turned_tolerance: 2,
 	dot: 5,
 	dot_grab: 10,
-	row_reach: 0.8
+	row_reach: 0.8,
+	glide: 180,
+	leave: 8
 };
+
+/*
+**	Moving into place smoothly: where each node was on the screen before a
+**	change is taken first; once the change is laid out, each is started off
+**	at its old place (a translate animation, which costs no layout) and
+**	slides to the new one. A slide already running is picked up from where
+**	it is. done runs when the last one ends.
+*/
+
+function
+	tidy_rects(nodes)
+{
+	const	out = new Map();
+
+	for (const node of nodes)
+	{
+		if (node && node.getBoundingClientRect)
+			out.set(node, node.getBoundingClientRect());
+	}
+
+	return (out);
+}
+
+function
+	tidy_glide(before, done)
+{
+	let		running = 0;
+
+	for (const entry of before)
+	{
+		const	node = entry[0];
+		const	old = entry[1];
+
+		if (!node.isConnected)
+			continue ;
+
+		if (node.__tidy_glide)
+			node.__tidy_glide.cancel();
+
+		const	now = node.getBoundingClientRect();
+		const	size = node.offsetWidth || (node.getBBox ? node.getBBox().width : 0);
+		const	turned = node.style && /rotate|scale/.test(node.style.transform || "");
+		const	scale = (
+			(!turned && size ? now.width / size : 0) || (workspace.content_scale || 1)
+		);
+		const	dx = (old.left - now.left) / scale;
+		const	dy = (old.top - now.top) / scale;
+
+		if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)
+			continue ;
+
+		const	glide = node.animate(
+			[
+				{translate: dx + "px " + dy + "px"},
+				{translate: "0px 0px"}
+			],
+			{duration: TIDY.glide, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)"}
+		);
+
+		running++;
+		node.__tidy_glide = glide;
+		glide.onfinish = glide.oncancel = function()
+		{
+			if (node.__tidy_glide === glide)
+				node.__tidy_glide = null;
+
+			if (--running === 0 && done)
+				done();
+		};
+	}
+
+	if (!running && done)
+		done();
+}
+
+/*
+**	Dragging a child of a flex or grid container (not by its circle, by the
+**	child itself) reorders it within the layout too, like Figma does, rather
+**	than taking it out of the layout. Returns true when the drag was taken.
+*/
+
+function
+	tidy_flow_drag_start(kid, event)
+{
+	const	box = kid ? kid.parent : null;
+	const	kids = tidy_flow_children(box);
+
+	if (!box || kids.indexOf(kid) < 0 || kids.length < 2)
+		return (false);
+
+	const	rect = workspace_viewport_rect();
+	const	press = tidy_local(
+		box,
+		rect.left + (editor.start_client_x - rect.left),
+		rect.top + (editor.start_client_y - rect.top)
+	);
+	const	place = el_child_local(box.dom, kid.dom);
+
+	editor.tidy = {
+		context: {kind: "flow", box: box, kids: kids},
+		kind: "flow",
+		object: kid,
+		from: box.children.indexOf(kid),
+		grab: {x: press.x - place.x, y: press.y - place.y}
+	};
+	editor.mode = "tidy";
+	editor.tidy_hover = null;
+	workspace.viewport.style.cursor = "grabbing";
+	tidy_drag(event);
+	return (true);
+}
+
+/*
+**	How close positions must be to count as equal while an arrangement is
+**	read. Rotating a group rounds every object's new place to a whole pixel,
+**	which along a turned frame is off by up to about one pixel per object,
+**	so a turned arrangement is read more loosely.
+*/
+
+let		tidy_tol = TIDY.tolerance;
 
 /*
 **	The distinct values of a list, close ones taken as one (the smallest).
@@ -42,7 +179,7 @@ function
 
 	for (const value of sorted)
 	{
-		if (!out.length || value - out[out.length - 1] > TIDY.tolerance)
+		if (!out.length || value - out[out.length - 1] > tidy_tol)
 			out.push(value);
 	}
 
@@ -54,7 +191,7 @@ function
 {
 	for (let i = 0; i < levels.length; i++)
 	{
-		if (Math.abs(levels[i] - value) <= TIDY.tolerance)
+		if (Math.abs(levels[i] - value) <= tidy_tol)
 			return (i);
 	}
 
@@ -77,16 +214,17 @@ function
 
 	for (let i = 2; i < levels.length; i++)
 	{
-		if (Math.abs((levels[i] - levels[i - 1] - size) - gap) > TIDY.tolerance)
+		if (Math.abs((levels[i] - levels[i - 1] - size) - gap) > tidy_tol)
 			return (null);
 	}
 
-	return (Math.abs(gap) <= TIDY.tolerance ? 0 : gap);
+	return (Math.abs(gap) <= tidy_tol ? 0 : gap);
 }
 
 /*
-**	The arrangement a selection forms, or null:
-**	{parent, order (row by row), rows, cols, w, h, x0, y0, gap_x, gap_y}.
+**	The arrangement a selection forms, or null. Both kinds carry parent,
+**	order (every object), gap_x and gap_y (the spacing across and down) and
+**	has_x / has_y (whether there is any spacing that way).
 */
 
 function
@@ -96,17 +234,243 @@ function
 		return (null);
 
 	const	parent = objects[0].parent || null;
-	const	w = objects[0].width;
-	const	h = objects[0].height;
 
 	for (const object of objects)
 	{
 		if (
 			(object.parent || null) !== parent || object.flow ||
-			object.locked || object.rotation || !object.dom || object.detached
+			object.locked || !object.dom || object.detached
 		)
 			return (null);
+	}
 
+	/*
+	**	Detection runs on stand-ins: each object's box in the arrangement's
+	**	frame. The results are turned back to the objects themselves.
+	*/
+
+	let		frame = null;
+	let		grid = null;
+
+	for (const each of tidy_frames_of(objects))
+	{
+		const	probe = {frame: each};
+		const	stand = objects.map(
+			function(object)
+			{
+				return (Object.assign({object: object}, tidy_box(probe, object)));
+			}
+		);
+
+		tidy_tol = each.turn || each.bounds ? TIDY.turned_tolerance : TIDY.tolerance;
+		grid = (
+			tidy_uniform(stand, parent) ||
+			tidy_lines(stand, parent, "row", false) ||
+			tidy_lines(stand, parent, "column", false) ||
+			tidy_lines(stand, parent, "row", true) ||
+			tidy_lines(stand, parent, "column", true)
+		);
+		tidy_tol = TIDY.tolerance;
+
+		if (grid)
+		{
+			frame = each;
+			break ;
+		}
+	}
+
+	if (!grid)
+		return (null);
+
+	const	real = function(list){return (list.map(function(item){return (item.object);}));};
+
+	/*
+	**	Turned back and forth, positions pick up specks of rounding; the
+	**	spacings are kept to a hundredth, or to whole pixels in a turned
+	**	frame, where the rounding is coarser.
+	*/
+
+	const	fine = function(value)
+	{
+		return (
+			frame.turn || frame.bounds
+			? Math.round(value)
+			: Math.round(value * 100) / 100
+		);
+	};
+
+	grid.frame = frame;
+	grid.gap_x = fine(grid.gap_x);
+	grid.gap_y = fine(grid.gap_y);
+	grid.order = real(grid.order);
+
+	if (grid.lines)
+		grid.lines = grid.lines.map(real);
+
+	return (grid);
+}
+
+/*
+**	Rotated objects. An arrangement is measured in a frame of its own:
+**
+**	  when every object is turned by the same angle, give or take quarter
+**	  turns, the frame is turned by that angle, and each object is its own
+**	  size there, sideways if it is a quarter turn off. So a tidy row that
+**	  is rotated as a whole is still a tidy row, at any angle;
+**
+**	  otherwise the frame is the parent's, and each object counts as the
+**	  upright box around it.
+**
+**	frame: {turn (degrees), cos, sin, bounds (true for the second case)}.
+*/
+
+const	TIDY_TURN_TOLERANCE = 0.05;
+
+function
+	tidy_quarter(degrees)
+{
+	let		rest = (((degrees || 0) % 90) + 90) % 90;
+
+	if (rest > 90 - TIDY_TURN_TOLERANCE)
+		rest -= 90;
+
+	return (rest);
+}
+
+function
+	tidy_frame(angle, bounds)
+{
+	const	radians = angle * Math.PI / 180;
+	const	quarter = Math.abs(angle / 90 - Math.round(angle / 90)) < 1e-9;
+
+	return (
+		{
+			turn: angle,
+			cos: quarter ? Math.round(Math.cos(radians)) : Math.cos(radians),
+			sin: quarter ? Math.round(Math.sin(radians)) : Math.sin(radians),
+			bounds: bounds
+		}
+	);
+}
+
+/*
+**	The frames to read a selection in, best first: turned by the angle all
+**	share (so a group turned upside down still reads in its own order),
+**	then by the angle they share give or take quarter turns, then upright
+**	boxes.
+*/
+
+function
+	tidy_frames_of(objects)
+{
+	const	out = [];
+	const	whole = function(degrees)
+	{
+		const	rest = (((degrees || 0) % 360) + 360) % 360;
+
+		return (rest > 360 - TIDY_TURN_TOLERANCE ? rest - 360 : rest);
+	};
+	const	full = whole(objects[0].rotation);
+	const	quarter = tidy_quarter(objects[0].rotation);
+	let		same_full = true;
+	let		same_quarter = true;
+
+	for (const object of objects)
+	{
+		if (Math.abs(whole((object.rotation || 0) - full)) > TIDY_TURN_TOLERANCE)
+			same_full = false;
+
+		if (Math.abs(tidy_quarter((object.rotation || 0) - quarter)) > TIDY_TURN_TOLERANCE)
+			same_quarter = false;
+	}
+
+	const	clean = function(angle){return (Math.abs(angle) <= TIDY_TURN_TOLERANCE ? 0 : angle);};
+
+	if (same_full)
+		out.push(tidy_frame(clean(full), false));
+
+	if (same_quarter && (!same_full || clean(quarter) !== clean(full)))
+		out.push(tidy_frame(clean(quarter), false));
+
+	if (!same_quarter || clean(quarter) !== 0)
+		out.push(tidy_frame(0, true));
+
+	return (out);
+}
+
+/*
+**	An object's box in the arrangement's frame: {x, y, width, height}.
+*/
+
+function
+	tidy_box(grid, object)
+{
+	const	frame = grid.frame;
+	const	w = object.width;
+	const	h = object.height;
+	const	cx = object.x + w / 2;
+	const	cy = object.y + h / 2;
+	const	x = cx * frame.cos + cy * frame.sin;
+	const	y = -cx * frame.sin + cy * frame.cos;
+	let		width = w;
+	let		height = h;
+
+	if (frame.bounds)
+	{
+		const	radians = (object.rotation || 0) * Math.PI / 180;
+		const	c = Math.abs(Math.cos(radians));
+		const	s = Math.abs(Math.sin(radians));
+
+		width = w * c + h * s;
+		height = w * s + h * c;
+	}
+	else if (Math.abs(Math.round(((object.rotation || 0) - frame.turn) / 90)) % 2 === 1)
+	{
+		width = h;
+		height = w;
+	}
+
+	return ({x: x - width / 2, y: y - height / 2, width: width, height: height});
+}
+
+/*
+**	Moves an object so that its box in the frame starts at x, y.
+*/
+
+function
+	tidy_put(grid, object, x, y)
+{
+	const	frame = grid.frame;
+	const	box = tidy_box(grid, object);
+	const	fx = x + box.width / 2;
+	const	fy = y + box.height / 2;
+
+	object.x = fx * frame.cos - fy * frame.sin - object.width / 2;
+	object.y = fx * frame.sin + fy * frame.cos - object.height / 2;
+	layout_commit(object);
+}
+
+function
+	tidy_centre(grid, object)
+{
+	const	box = tidy_box(grid, object);
+
+	return (tidy_fscreen(grid, box.x + box.width / 2, box.y + box.height / 2));
+}
+
+/*
+**	Same size, evenly spaced: {mode "uniform", rows, cols, w, h, x0, y0, ...}
+**	with order row by row.
+*/
+
+function
+	tidy_uniform(objects, parent)
+{
+	const	w = objects[0].width;
+	const	h = objects[0].height;
+
+	for (const object of objects)
+	{
 		if (
 			Math.abs(object.width - w) > TIDY.tolerance ||
 			Math.abs(object.height - h) > TIDY.tolerance
@@ -150,6 +514,7 @@ function
 
 	return (
 		{
+			mode: "uniform",
 			parent: parent,
 			order: cells.slice(0, objects.length),
 			rows: rows,
@@ -159,9 +524,239 @@ function
 			x0: lefts[0],
 			y0: tops[0],
 			gap_x: gap_x,
-			gap_y: gap_y
+			gap_y: gap_y,
+			has_x: cols > 1,
+			has_y: rows > 1
 		}
 	);
+}
+
+/*
+**	Any sizes, in lines: major "column" for columns (lines side by side,
+**	each a stack), "row" for rows (lines one under another, each running
+**	across). Along a line is "minor". {mode "lines", major, lines (each in
+**	order), a0 / b0 (where the first line starts, across / along)}.
+**
+**	Spacing may be negative (the lines, or the objects in a line, overlap)
+**	as long as each still starts and ends after the one before it. Such a
+**	reading is only tried (overlap true) when none without it fits, so a
+**	layout that reads both ways reads the plain way.
+*/
+
+function
+	tidy_lines(objects, parent, major, overlap)
+{
+	const	tol = tidy_tol;
+	const	across = major === "column";
+	const	at_a = function(o){return (across ? o.x : o.y);};
+	const	size_a = function(o){return (across ? o.width : o.height);};
+	const	at_b = function(o){return (across ? o.y : o.x);};
+	const	size_b = function(o){return (across ? o.height : o.width);};
+	const	sorted = objects.slice().sort(function(p, q){return (at_a(p) - at_a(q));});
+	const	lines = [];
+	let		end = -Infinity;
+
+	/*
+	**	Objects overlapping across belong to one line; when lines may
+	**	overlap, objects starting at the same place do.
+	*/
+
+	for (const object of sorted)
+	{
+		const	same = lines.length && (
+			overlap
+			? Math.abs(at_a(object) - at_a(lines[lines.length - 1][0])) <= tol
+			: at_a(object) < end - tol
+		);
+
+		if (same)
+		{
+			lines[lines.length - 1].push(object);
+			end = Math.max(end, at_a(object) + size_a(object));
+		}
+		else
+		{
+			lines.push([object]);
+			end = at_a(object) + size_a(object);
+		}
+	}
+
+	let		minor = null;
+	let		b0 = null;
+	const	starts = [];
+	const	ends = [];
+
+	for (const line of lines)
+	{
+		const	start = at_a(line[0]);
+		let		thick = 0;
+
+		for (const object of line)
+		{
+			if (Math.abs(at_a(object) - start) > tol)
+				return (null);
+
+			thick = Math.max(thick, size_a(object));
+		}
+
+		line.sort(function(p, q){return (at_b(p) - at_b(q));});
+
+		if (b0 === null)
+			b0 = at_b(line[0]);
+		else if (Math.abs(at_b(line[0]) - b0) > tol)
+			return (null);
+
+		for (let i = 1; i < line.length; i++)
+		{
+			const	gap = at_b(line[i]) - (at_b(line[i - 1]) + size_b(line[i - 1]));
+			const	least = overlap ? -Math.min(size_b(line[i - 1]), size_b(line[i])) : 0;
+
+			if (gap < least + (overlap ? tol : -tol))
+				return (null);
+
+			if (minor === null)
+				minor = gap;
+			else if (Math.abs(gap - minor) > tol)
+				return (null);
+		}
+
+		starts.push(start);
+		ends.push(start + thick);
+	}
+
+	let		gap_major = null;
+
+	for (let k = 1; k < lines.length; k++)
+	{
+		const	gap = starts[k] - ends[k - 1];
+		const	least = overlap ? -Math.min(ends[k - 1] - starts[k - 1], ends[k] - starts[k]) : 0;
+
+		if (gap < least + (overlap ? tol : -tol))
+			return (null);
+
+		if (gap_major === null)
+			gap_major = gap;
+		else if (Math.abs(gap - gap_major) > tol)
+			return (null);
+	}
+
+	const	clean = function(value)
+	{
+		return (value === null || Math.abs(value) <= tol ? 0 : value);
+	};
+
+	return (
+		{
+			mode: "lines",
+			parent: parent,
+			major: major,
+			lines: lines,
+			order: [].concat.apply([], lines),
+			a0: starts[0],
+			b0: b0,
+			gap_x: clean(across ? gap_major : minor),
+			gap_y: clean(across ? minor : gap_major),
+			has_x: across ? lines.length > 1 : minor !== null,
+			has_y: across ? minor !== null : lines.length > 1
+		}
+	);
+}
+
+/*
+**	How far a lines arrangement's spacing may go below 0 in one direction:
+**	to just short of a line (or an object in a line) no longer ending after
+**	the one before it.
+*/
+
+function
+	tidy_lines_least(grid, axis)
+{
+	const	across = grid.major === "column";
+	const	is_major = (axis === "column") === across;
+	let		least = Infinity;
+
+	if (is_major)
+	{
+		if (grid.lines.length < 2)
+			return (0);
+
+		for (const line of grid.lines)
+		{
+			let		thick = 0;
+
+			for (const object of line)
+			{
+				const	box = tidy_box(grid, object);
+
+				thick = Math.max(thick, across ? box.width : box.height);
+			}
+
+			least = Math.min(least, thick);
+		}
+	}
+	else
+	{
+		for (const line of grid.lines)
+		{
+			if (line.length < 2)
+				continue ;
+
+			for (const object of line)
+			{
+				const	box = tidy_box(grid, object);
+
+				least = Math.min(least, across ? box.height : box.width);
+			}
+		}
+	}
+
+	return (least === Infinity ? 0 : -(least - 1));
+}
+
+/*
+**	Where every object of a lines arrangement goes with its spacing: each
+**	line as thick as its thickest object, one after another.
+*/
+
+function
+	tidy_lines_places(grid)
+{
+	const	across = grid.major === "column";
+	const	places = new Map();
+	let		a = grid.a0;
+
+	for (const line of grid.lines)
+	{
+		let		b = grid.b0;
+		let		thick = 0;
+
+		for (const object of line)
+		{
+			const	box = tidy_box(grid, object);
+
+			places.set(object, across ? {x: a, y: b} : {x: b, y: a});
+			b += (across ? box.height : box.width) + (across ? grid.gap_y : grid.gap_x);
+			thick = Math.max(thick, across ? box.width : box.height);
+		}
+
+		a += thick + (across ? grid.gap_x : grid.gap_y);
+	}
+
+	return (places);
+}
+
+function
+	tidy_lines_layout(grid, skip)
+{
+	const	places = tidy_lines_places(grid);
+
+	for (const entry of places)
+	{
+		if (entry[0] === skip)
+			continue ;
+
+		tidy_put(grid, entry[0], entry[1].x, entry[1].y);
+	}
 }
 
 function
@@ -254,12 +849,30 @@ function
 	return (parent ? editor_world_angle(parent) : 0);
 }
 
+/*
+**	The same in an arrangement's frame (turned within its parent).
+*/
+
 function
-	tidy_rect(parent, x, y, width, height)
+	tidy_fscreen(grid, x, y)
 {
-	const	a = tidy_screen(parent, x, y);
-	const	b = tidy_screen(parent, x + width, y);
-	const	d = tidy_screen(parent, x, y + height);
+	const	frame = grid.frame;
+
+	return (tidy_screen(grid.parent, x * frame.cos - y * frame.sin, x * frame.sin + y * frame.cos));
+}
+
+function
+	tidy_fangle(grid)
+{
+	return (tidy_angle(grid.parent) + grid.frame.turn);
+}
+
+function
+	tidy_frect(grid, x, y, width, height)
+{
+	const	a = tidy_fscreen(grid, x, y);
+	const	b = tidy_fscreen(grid, x + width, y);
+	const	d = tidy_fscreen(grid, x, y + height);
 
 	return (
 		{
@@ -267,7 +880,21 @@ function
 			y: a.y,
 			width: Math.hypot(b.x - a.x, b.y - a.y),
 			height: Math.hypot(d.x - a.x, d.y - a.y),
-			angle: tidy_angle(parent)
+			angle: tidy_fangle(grid)
+		}
+	);
+}
+
+function
+	tidy_flocal(grid, client_x, client_y)
+{
+	const	frame = grid.frame;
+	const	point = tidy_local(grid.parent, client_x, client_y);
+
+	return (
+		{
+			x: point.x * frame.cos + point.y * frame.sin,
+			y: -point.x * frame.sin + point.y * frame.cos
 		}
 	);
 }
@@ -284,6 +911,14 @@ function
 	const	out = {pills: [], bands: [], dots: []};
 
 	if (!context)
+		return (out);
+
+	/*
+	**	Zoomed out until the selection is small on the screen, the handles
+	**	hide like the spacing buttons do (not while one is being dragged).
+	*/
+
+	if (!editor.tidy && !editor_space_roomy(editor_frame()))
 		return (out);
 
 	const	unit = SETTINGS.space_unit;
@@ -303,12 +938,29 @@ function
 			out.dots.push({name: "tidy:dot:" + i, kind: "dot", index: i, cx: screen.x, cy: screen.y});
 		}
 
+		if (typeof(pivot_clear_dots) === "function")
+			pivot_clear_dots(out.dots);
+
 		return (out);
 	}
 
 	const	grid = context.grid;
+
+	if (grid.mode === "lines")
+	{
+		tidy_lines_zones(grid, out, thick, long);
+
+		if (typeof(pivot_clear) === "function")
+		{
+			pivot_clear(out.pills);
+			pivot_clear_dots(out.dots);
+		}
+
+		return (out);
+	}
+
 	const	parent = grid.parent;
-	const	turn = tidy_angle(parent);
+	const	turn = tidy_fangle(grid);
 	const	n = grid.order.length;
 	const	span_x = grid.cols * grid.w + (grid.cols - 1) * grid.gap_x;
 
@@ -321,9 +973,9 @@ function
 		if (c + 1 < grid.cols && i + 1 < n)
 		{
 			const	x = slot.x + grid.w;
-			const	middle = tidy_screen(parent, x + grid.gap_x / 2, slot.y + grid.h / 2);
-			const	band = tidy_rect(
-				parent, x + Math.min(0, grid.gap_x), slot.y, Math.abs(grid.gap_x), grid.h
+			const	middle = tidy_fscreen(grid, x + grid.gap_x / 2, slot.y + grid.h / 2);
+			const	band = tidy_frect(
+				grid, x + Math.min(0, grid.gap_x), slot.y, Math.abs(grid.gap_x), grid.h
 			);
 
 			band.axis = "column";
@@ -348,9 +1000,9 @@ function
 		if (c === 0 && r + 1 < grid.rows)
 		{
 			const	y = slot.y + grid.h;
-			const	middle = tidy_screen(parent, grid.x0 + span_x / 2, y + grid.gap_y / 2);
-			const	band = tidy_rect(
-				parent, grid.x0, y + Math.min(0, grid.gap_y), span_x, Math.abs(grid.gap_y)
+			const	middle = tidy_fscreen(grid, grid.x0 + span_x / 2, y + grid.gap_y / 2);
+			const	band = tidy_frect(
+				grid, grid.x0, y + Math.min(0, grid.gap_y), span_x, Math.abs(grid.gap_y)
 			);
 			const	zoom = workspace.camera.zoom || 1;
 
@@ -373,12 +1025,131 @@ function
 			);
 		}
 
-		const	centre = tidy_screen(parent, slot.x + grid.w / 2, slot.y + grid.h / 2);
+		const	centre = tidy_fscreen(grid, slot.x + grid.w / 2, slot.y + grid.h / 2);
 
 		out.dots.push({name: "tidy:dot:" + i, kind: "dot", index: i, cx: centre.x, cy: centre.y});
 	}
 
+	if (typeof(pivot_clear) === "function")
+	{
+		pivot_clear(out.pills);
+		pivot_clear_dots(out.dots);
+	}
+
 	return (out);
+}
+
+/*
+**	The handles of a lines arrangement: a long pill between neighbouring
+**	lines (running their whole length), a short one between neighbours
+**	inside a line, and a circle on every object.
+*/
+
+function
+	tidy_lines_zones(grid, out, thick, long)
+{
+	const	parent = grid.parent;
+	const	turn = tidy_fangle(grid);
+	const	zoom = workspace.camera.zoom || 1;
+	const	across = grid.major === "column";
+	const	gap_major = across ? grid.gap_x : grid.gap_y;
+	const	gap_minor = across ? grid.gap_y : grid.gap_x;
+	const	axis_major = across ? "column" : "row";
+	const	axis_minor = across ? "row" : "column";
+	const	rect = function(a, b, size_a, size_b)
+	{
+		return (across ? tidy_frect(grid, a, b, size_a, size_b) : tidy_frect(grid, b, a, size_b, size_a));
+	};
+	const	point = function(a, b)
+	{
+		return (across ? tidy_fscreen(grid, a, b) : tidy_fscreen(grid, b, a));
+	};
+	const	info = grid.lines.map(
+		function(line)
+		{
+			let		width = 0;
+			let		reach = -Infinity;
+
+			for (const object of line)
+			{
+				const	box = tidy_box(grid, object);
+
+				width = Math.max(width, across ? box.width : box.height);
+				reach = Math.max(reach, across ? box.y + box.height : box.x + box.width);
+			}
+
+			const	first = tidy_box(grid, line[0]);
+
+			return ({start: across ? first.x : first.y, thick: width, reach: reach});
+		}
+	);
+	const	span = Math.max.apply(null, info.map(function(line){return (line.reach);})) - grid.b0;
+
+	for (let k = 0; k + 1 < info.length; k++)
+	{
+		const	a = info[k].start + info[k].thick;
+		const	band = rect(a + Math.min(0, gap_major), grid.b0, Math.abs(gap_major), span);
+		const	middle = point(a + gap_major / 2, grid.b0 + span / 2);
+
+		band.axis = axis_major;
+		band.at = "M" + k;
+		out.bands.push(band);
+		out.pills.push(
+			{
+				name: "tidy:" + axis_major + ":M" + k,
+				kind: "gap",
+				axis: axis_major,
+				at: band.at,
+				value: gap_major,
+				cx: middle.x,
+				cy: middle.y,
+				width: thick,
+				height: Math.max(long, span * zoom * TIDY.row_reach),
+				angle: turn + (across ? 0 : 90)
+			}
+		);
+	}
+
+	for (let k = 0; k < grid.lines.length; k++)
+	{
+		const	line = grid.lines[k];
+
+		for (let i = 1; i < line.length; i++)
+		{
+			const	prev = tidy_box(grid, line[i - 1]);
+			const	b = across ? prev.y + prev.height : prev.x + prev.width;
+			const	band = rect(info[k].start, b + Math.min(0, gap_minor), info[k].thick, Math.abs(gap_minor));
+			const	middle = point(info[k].start + info[k].thick / 2, b + gap_minor / 2);
+
+			band.axis = axis_minor;
+			band.at = "m" + k + ":" + i;
+			out.bands.push(band);
+			out.pills.push(
+				{
+					name: "tidy:" + axis_minor + ":" + band.at,
+					kind: "gap",
+					axis: axis_minor,
+					at: band.at,
+					value: gap_minor,
+					cx: middle.x,
+					cy: middle.y,
+					width: thick,
+					height: long,
+					angle: turn + (across ? 90 : 0)
+				}
+			);
+		}
+	}
+
+	for (let i = 0; i < grid.order.length; i++)
+	{
+		const	object = grid.order[i];
+		const	centre = tidy_centre(grid, object);
+
+		out.dots.push(
+			{name: "tidy:dot:" + i, kind: "dot", index: i, object: object, cx: centre.x, cy: centre.y}
+		);
+	}
 }
 
 /*
@@ -486,6 +1257,10 @@ function
 	if (context.kind === "grid")
 	{
 		const	grid = Object.assign({}, context.grid, {order: context.grid.order.slice()});
+
+		if (grid.lines)
+			grid.lines = grid.lines.map(function(line){return (line.slice());});
+
 		const	state = {
 			context: {kind: "grid", grid: grid},
 			kind: zone.kind === "gap" ? "gap" : "swap",
@@ -495,7 +1270,11 @@ function
 
 		if (state.kind === "gap")
 		{
-			const	axes = editor_frame_axes(editor_frame());
+			const	turn = tidy_fangle(grid) * Math.PI / 180;
+			const	axes = {
+				ux: {x: Math.cos(turn), y: Math.sin(turn)},
+				uy: {x: -Math.sin(turn), y: Math.cos(turn)}
+			};
 
 			state.axis = zone.axis;
 			state.at = zone.at;
@@ -507,13 +1286,14 @@ function
 		}
 		else
 		{
-			const	object = grid.order[zone.index];
-			const	point = tidy_local(grid.parent, event.clientX, event.clientY);
+			const	object = zone.object || grid.order[zone.index];
+			const	point = tidy_flocal(grid, event.clientX, event.clientY);
+			const	box = tidy_box(grid, object);
 
 			state.object = object;
 			state.from = zone.index;
 			state.index = zone.index;
-			state.grab = {x: point.x - object.x, y: point.y - object.y};
+			state.grab = {x: point.x - box.x, y: point.y - box.y};
 		}
 
 		editor.tidy = state;
@@ -552,14 +1332,17 @@ function
 	else
 		grid.gap_y = value;
 
+	if (grid.mode === "lines")
+	{
+		tidy_lines_layout(grid, null);
+		return ;
+	}
+
 	for (let i = 0; i < grid.order.length; i++)
 	{
-		const	object = grid.order[i];
 		const	slot = tidy_slot(grid, i);
 
-		object.x = slot.x;
-		object.y = slot.y;
-		layout_commit(object);
+		tidy_put(grid, grid.order[i], slot.x, slot.y);
 	}
 }
 
@@ -610,17 +1393,26 @@ function
 		const	dx = (event.clientX - rect.left) - state.origin.x;
 		const	dy = (event.clientY - rect.top) - state.origin.y;
 		const	grid = state.context.grid;
-		const	both = (event.ctrlKey || event.metaKey) && grid.rows > 1 && grid.cols > 1;
-		const	size = both ? Math.min(grid.w, grid.h) : (state.axis === "column" ? grid.w : grid.h);
+		const	both = (event.ctrlKey || event.metaKey) && grid.has_x && grid.has_y;
 
 		/*
-		**	On the canvas a spacing may be negative (the objects overlap),
+		**	On the canvas spacing may be negative (the objects overlap),
 		**	down to just short of them landing on one another, where the
-		**	arrangement would no longer have an order.
+		**	arrangement would no longer have an order (for lines of mixed
+		**	sizes, the smallest one sets how far).
 		*/
 
+		const	least = (
+			grid.mode === "lines"
+			? (
+				both
+				? Math.max(tidy_lines_least(grid, "column"), tidy_lines_least(grid, "row"))
+				: tidy_lines_least(grid, state.axis)
+			)
+			: -((both ? Math.min(grid.w, grid.h) : (state.axis === "column" ? grid.w : grid.h)) - 1)
+		);
 		let		next = Math.max(
-			-(size - 1), state.start + (dx * state.out.x + dy * state.out.y) / zoom
+			least, state.start + (dx * state.out.x + dy * state.out.y) / zoom
 		);
 
 		if (event.shiftKey)
@@ -647,6 +1439,12 @@ function
 		return ;
 	}
 
+	if (state.kind === "swap" && state.context.grid.mode === "lines")
+	{
+		tidy_lines_swap(state, event);
+		return ;
+	}
+
 	if (state.kind === "swap")
 	{
 		/*
@@ -656,7 +1454,7 @@ function
 
 		const	grid = state.context.grid;
 		const	object = state.object;
-		const	point = tidy_local(grid.parent, event.clientX, event.clientY);
+		const	point = tidy_flocal(grid, event.clientX, event.clientY);
 		const	x = point.x - state.grab.x;
 		const	y = point.y - state.grab.y;
 		let		best = state.index;
@@ -674,11 +1472,18 @@ function
 			}
 		}
 
+		let		before = null;
+
 		if (best !== state.index)
 		{
 			grid.order.splice(grid.order.indexOf(object), 1);
 			grid.order.splice(best, 0, object);
 			state.index = best;
+			before = tidy_rects(
+				grid.order
+				.filter(function(other){return (other !== object);})
+				.map(function(other){return (other.dom);})
+			);
 		}
 
 		for (let i = 0; i < grid.order.length; i++)
@@ -690,15 +1495,15 @@ function
 
 			const	slot = tidy_slot(grid, i);
 
-			other.x = slot.x;
-			other.y = slot.y;
-			layout_commit(other);
+			tidy_put(grid, other, slot.x, slot.y);
 		}
 
-		object.x = x;
-		object.y = y;
-		layout_commit(object);
+		tidy_put(grid, object, x, y);
 		workspace_bake_objects(grid.order);
+
+		if (before)
+			tidy_glide(before);
+
 		editor_notify();
 		return ;
 	}
@@ -712,6 +1517,22 @@ function
 	const	box = state.context.box;
 	const	kid = state.object;
 	const	point = tidy_local(box, event.clientX, event.clientY);
+
+	/*
+	**	Dragged out past the container's edge, the child leaves the layout
+	**	and moves freely like any object (and may be dropped elsewhere).
+	*/
+
+	const	slack = TIDY.leave / (workspace.camera.zoom || 1);
+
+	if (
+		point.x < -slack || point.y < -slack ||
+		point.x > box.width + slack || point.y > box.height + slack
+	)
+	{
+		tidy_flow_leave(state, event);
+		return ;
+	}
 
 	kid.dom.style.translate = "";
 
@@ -735,7 +1556,26 @@ function
 	}
 
 	if (best && best !== kid)
+	{
+		const	before = tidy_rects(
+			kids
+			.filter(function(other){return (other !== kid);})
+			.map(function(other){return (other.dom);})
+		);
+
 		tidy_flow_move(box, kid, box.children.indexOf(best));
+		tidy_glide(
+			before,
+			function()
+			{
+				if (editor.tidy === state)
+					return ;
+
+				workspace_bake_objects([box]);
+				editor_notify();
+			}
+		);
+	}
 
 	const	place = el_child_local(box.dom, kid.dom);
 
@@ -746,6 +1586,119 @@ function
 	kid.dom.style.translate = state.shift.x + "px " + state.shift.y + "px";
 
 	workspace_bake_objects([box]);
+	editor_notify();
+}
+
+/*
+**	A container's child dragged out of it: back to its place in the order
+**	(the others gliding back), then an ordinary move takes over, which
+**	lifts it out of the layout where it stood and carries it with the
+**	pointer from the press on. One step in the history, as any move.
+*/
+
+function
+	tidy_flow_leave(state, event)
+{
+	const	box = state.context.box;
+	const	kid = state.object;
+	const	kids = tidy_flow_children(box);
+	const	before = tidy_rects(
+		kids.filter(function(other){return (other !== kid);}).map(function(other){return (other.dom);})
+	);
+
+	kid.dom.style.translate = "";
+
+	if (kid.dom.__tidy_glide)
+		kid.dom.__tidy_glide.cancel();
+
+	if (box.children.indexOf(kid) !== state.from)
+		tidy_flow_move(box, kid, state.from);
+
+	editor.tidy = null;
+	editor.tidy_hover = null;
+	editor.selection = [kid];
+	editor_move_begin(event);
+	workspace_bake_objects([box]);
+	tidy_glide(before);
+	workspace.viewport.style.cursor = "";
+	editor_notify();
+}
+
+/*
+**	Reordering lines of mixed sizes: the object follows the pointer, and
+**	when its middle comes over another object the two trade places, the
+**	lines being laid out again (the dragged one excepted) with the spacing
+**	kept. The one just traded with is left alone until the pointer has been
+**	off it, so the two do not flip back and forth.
+*/
+
+function
+	tidy_lines_swap(state, event)
+{
+	const	grid = state.context.grid;
+	const	object = state.object;
+	const	point = tidy_flocal(grid, event.clientX, event.clientY);
+
+	tidy_put(grid, object, point.x - state.grab.x, point.y - state.grab.y);
+
+	const	held = tidy_box(grid, object);
+	const	cx = held.x + held.width / 2;
+	const	cy = held.y + held.height / 2;
+	let		target = null;
+
+	for (const other of grid.order)
+	{
+		const	box = other === object ? null : tidy_box(grid, other);
+
+		if (
+			box &&
+			cx >= box.x && cx <= box.x + box.width &&
+			cy >= box.y && cy <= box.y + box.height
+		)
+		{
+			target = other;
+			break ;
+		}
+	}
+
+	if (!target)
+		state.last = null;
+	else if (target === state.last)
+		target = null;
+
+	if (target)
+	{
+		const	find = function(item)
+		{
+			for (let k = 0; k < grid.lines.length; k++)
+			{
+				const	i = grid.lines[k].indexOf(item);
+
+				if (i >= 0)
+					return ([k, i]);
+			}
+
+			return (null);
+		};
+		const	a = find(object);
+		const	b = find(target);
+		const	before = tidy_rects(
+			grid.order
+			.filter(function(other){return (other !== object);})
+			.map(function(other){return (other.dom);})
+		);
+
+		grid.lines[a[0]][a[1]] = target;
+		grid.lines[b[0]][b[1]] = object;
+		grid.order = [].concat.apply([], grid.lines);
+		state.last = target;
+		tidy_lines_layout(grid, object);
+		workspace_bake_objects(grid.order);
+		tidy_glide(before);
+	}
+	else
+		workspace_bake_objects(grid.order);
+
 	editor_notify();
 }
 
@@ -772,8 +1725,17 @@ function
 		const	kid = state.object;
 		const	from = state.from;
 		const	to = box.children.indexOf(kid);
+		const	before = tidy_rects([kid.dom]);
 
 		kid.dom.style.translate = "";
+		tidy_glide(
+			before,
+			function()
+			{
+				workspace_bake_objects([box]);
+				editor_notify();
+			}
+		);
 		workspace_bake_objects([box]);
 
 		if (from !== to)
@@ -792,16 +1754,25 @@ function
 
 	const	grid = state.context.grid;
 
-	if (state.kind === "swap")
+	let		landing = null;
+
+	if (state.kind === "swap" && grid.mode === "lines")
+	{
+		landing = tidy_rects([state.object.dom]);
+		tidy_lines_layout(grid, null);
+	}
+	else if (state.kind === "swap")
 	{
 		const	slot = tidy_slot(grid, state.index);
 
-		state.object.x = slot.x;
-		state.object.y = slot.y;
-		layout_commit(state.object);
+		landing = tidy_rects([state.object.dom]);
+		tidy_put(grid, state.object, slot.x, slot.y);
 	}
 
 	workspace_bake_objects(grid.order);
+
+	if (landing)
+		tidy_glide(landing);
 
 	/*
 	**	owners and before are in the arrangement's order at the press, so
@@ -1026,11 +1997,7 @@ function
 	}
 	else
 	{
-		centre = tidy_screen(
-			context.grid.parent,
-			object.x + context.grid.w / 2,
-			object.y + context.grid.h / 2
-		);
+		centre = tidy_centre(context.grid, object);
 	}
 
 	out.dots.push({name: "tidy:dot:held", kind: "dot", cx: centre.x, cy: centre.y, hot: true});
