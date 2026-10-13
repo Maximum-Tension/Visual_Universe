@@ -87,12 +87,35 @@ function
 
 		const	now = node.getBoundingClientRect();
 		const	size = node.offsetWidth || (node.getBBox ? node.getBBox().width : 0);
-		const	turned = node.style && /rotate|scale/.test(node.style.transform || "");
+		/*
+		**	translate moves it in its parent's frame: inside a turned parent
+		**	the screen offset is turned back into that frame, or the glide
+		**	would come in sideways (rolling round instead of sliding).
+		*/
+
+		const	parent = node.parentNode;
+		const	turn = (
+			parent && parent.nodeType === 1 && typeof(editor_world_angle) === "function"
+			? editor_world_angle(parent)
+			: 0
+		);
+		const	turned = turn || (node.style && /rotate|scale/.test(node.style.transform || ""));
 		const	scale = (
 			(!turned && size ? now.width / size : 0) || (workspace.content_scale || 1)
 		);
-		const	dx = (old.left - now.left) / scale;
-		const	dy = (old.top - now.top) / scale;
+		let		dx = (old.left - now.left) / scale;
+		let		dy = (old.top - now.top) / scale;
+
+		if (turn)
+		{
+			const	r = -turn * Math.PI / 180;
+			const	c = Math.cos(r);
+			const	s = Math.sin(r);
+			const	x = dx * c - dy * s;
+
+			dy = dx * s + dy * c;
+			dx = x;
+		}
 
 		if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)
 			continue ;
@@ -149,6 +172,8 @@ function
 		kind: "flow",
 		object: kid,
 		from: box.children.indexOf(kid),
+		snapshot: tidy_flow_snapshot(box),
+		cells: !!tidy_grid_cell_of(kid),
 		grab: {x: press.x - place.x, y: press.y - place.y}
 	};
 	editor.mode = "tidy";
@@ -1347,6 +1372,170 @@ function
 }
 
 /*
+**	Grids whose children sit in cells of their own (grid-column / grid-row
+**	set on each, the loose grid Shift + A makes): their tracks, in the box's
+**	own frame, the cell a point is in, and who is in a cell. Reordering such
+**	a grid trades cells; the order in the document does not move anything.
+*/
+
+function
+	tidy_grid_tracks(box)
+{
+	const	view = box.dom.ownerDocument.defaultView;
+	const	style = view ? view.getComputedStyle(box.dom) : null;
+
+	if (!style || !/grid/.test(style.display))
+		return (null);
+
+	const	px = function(value){return (parseFloat(value) || 0);};
+	const	run = function(list, from, gap)
+	{
+		const	out = [];
+		let		at = from;
+
+		for (const size of (list && list !== "none" ? list.trim().split(/\s+/) : []))
+		{
+			out.push({start: at, size: px(size)});
+			at += px(size) + gap;
+		}
+
+		return (out);
+	};
+
+	return (
+		{
+			columns: run(
+				style.gridTemplateColumns,
+				px(style.borderLeftWidth) + px(style.paddingLeft),
+				px(style.columnGap)
+			),
+			rows: run(
+				style.gridTemplateRows,
+				px(style.borderTopWidth) + px(style.paddingTop),
+				px(style.rowGap)
+			)
+		}
+	);
+}
+
+function
+	tidy_grid_cell_at(box, point)
+{
+	const	tracks = tidy_grid_tracks(box);
+
+	if (!tracks || !tracks.columns.length || !tracks.rows.length)
+		return (null);
+
+	const	pick = function(list, value)
+	{
+		let		best = 0;
+		let		near = Infinity;
+
+		for (let i = 0; i < list.length; i++)
+		{
+			const	middle = list[i].start + list[i].size / 2;
+
+			if (Math.abs(middle - value) < near)
+			{
+				near = Math.abs(middle - value);
+				best = i;
+			}
+		}
+
+		return (best + 1);
+	};
+
+	return ({column: pick(tracks.columns, point.x), row: pick(tracks.rows, point.y)});
+}
+
+function
+	tidy_grid_cell_rect(box, cell)
+{
+	const	tracks = tidy_grid_tracks(box);
+	const	column = tracks ? tracks.columns[cell.column - 1] : null;
+	const	row = tracks ? tracks.rows[cell.row - 1] : null;
+
+	if (!column || !row)
+		return (null);
+
+	return ({x: column.start, y: row.start, width: column.size, height: row.size});
+}
+
+function
+	tidy_grid_cell_of(object)
+{
+	const	style = object && object.dom ? object.dom.style : null;
+	const	column = style ? parseInt(style.gridColumnStart, 10) : NaN;
+	const	row = style ? parseInt(style.gridRowStart, 10) : NaN;
+
+	return (column > 0 && row > 0 ? {column: column, row: row} : null);
+}
+
+function
+	tidy_grid_occupant(box, cell, except)
+{
+	for (const child of box.children)
+	{
+		const	at = child !== except && child.flow ? tidy_grid_cell_of(child) : null;
+
+		if (at && at.column === cell.column && at.row === cell.row)
+			return (child);
+	}
+
+	return (null);
+}
+
+function
+	tidy_grid_put(object, cell)
+{
+	if (cell)
+	{
+		object.dom.style.gridColumn = String(cell.column);
+		object.dom.style.gridRow = String(cell.row);
+	}
+	else
+	{
+		object.dom.style.removeProperty("grid-column");
+		object.dom.style.removeProperty("grid-row");
+	}
+}
+
+/*
+**	Where every laid-out child of a box stands (order and cell), to put
+**	back as it was (undo, cancel).
+*/
+
+function
+	tidy_flow_snapshot(box)
+{
+	return (
+		box.children.map(
+			function(child)
+			{
+				return ({object: child, cell: tidy_grid_cell_of(child)});
+			}
+		)
+	);
+}
+
+function
+	tidy_flow_restore(box, snapshot)
+{
+	for (let i = 0; i < snapshot.length; i++)
+	{
+		const	entry = snapshot[i];
+
+		tidy_flow_move(box, entry.object, i);
+
+		if (entry.object.flow)
+			tidy_grid_put(entry.object, entry.cell);
+	}
+
+	workspace_bake_objects([box]);
+	editor_notify();
+}
+
+/*
 **	A child of a flex or grid container to another place among its
 **	siblings, in the model and in the document alike.
 */
@@ -1536,6 +1725,51 @@ function
 
 	kid.dom.style.translate = "";
 
+	/*
+	**	A grid of cells: the dragged child takes the cell under the pointer,
+	**	the one there (if any) taking the cell it left.
+	*/
+
+	if (state.cells)
+	{
+		const	cell = tidy_grid_cell_at(box, point);
+		const	from = tidy_grid_cell_of(kid);
+
+		if (cell && from && (cell.column !== from.column || cell.row !== from.row))
+		{
+			const	other = tidy_grid_occupant(box, cell, kid);
+			const	before = tidy_rects(other ? [other.dom] : []);
+
+			tidy_grid_put(kid, cell);
+
+			if (other)
+				tidy_grid_put(other, from);
+
+			tidy_glide(
+				before,
+				function()
+				{
+					if (editor.tidy === state)
+						return ;
+
+					workspace_bake_objects([box]);
+					editor_notify();
+				}
+			);
+		}
+
+		const	spot = el_child_local(box.dom, kid.dom);
+
+		state.shift = {
+			x: point.x - state.grab.x - spot.x,
+			y: point.y - state.grab.y - spot.y
+		};
+		kid.dom.style.translate = state.shift.x + "px " + state.shift.y + "px";
+		workspace_bake_objects([box]);
+		editor_notify();
+		return ;
+	}
+
 	const	kids = tidy_flow_children(box);
 	let		best = null;
 	let		near = Infinity;
@@ -1611,7 +1845,9 @@ function
 	if (kid.dom.__tidy_glide)
 		kid.dom.__tidy_glide.cancel();
 
-	if (box.children.indexOf(kid) !== state.from)
+	if (state.snapshot)
+		tidy_flow_restore(box, state.snapshot);
+	else if (box.children.indexOf(kid) !== state.from)
 		tidy_flow_move(box, kid, state.from);
 
 	editor.tidy = null;
@@ -1738,12 +1974,32 @@ function
 		);
 		workspace_bake_objects([box]);
 
-		if (from !== to)
+		const	after = tidy_flow_snapshot(box);
+		const	moved = (
+			from !== to ||
+			after.some(
+				function(entry, i)
+				{
+					const	was = state.snapshot[i] ? state.snapshot[i].cell : null;
+					const	now = entry.cell;
+
+					return (
+						state.snapshot[i] === undefined || state.snapshot[i].object !== entry.object ||
+						(!!was !== !!now) ||
+						(was && now && (was.column !== now.column || was.row !== now.row))
+					);
+				}
+			)
+		);
+
+		if (moved)
 		{
+			const	snapshot = state.snapshot;
+
 			editor_history_push(
 				{
-					undo: function(){tidy_flow_move(box, kid, from);},
-					redo: function(){tidy_flow_move(box, kid, to);}
+					undo: function(){tidy_flow_restore(box, snapshot);},
+					redo: function(){tidy_flow_restore(box, after);}
 				}
 			);
 		}
@@ -1830,8 +2086,14 @@ function
 	if (state.kind === "flow")
 	{
 		state.object.dom.style.translate = "";
-		tidy_flow_move(state.context.box, state.object, state.from);
-		workspace_bake_objects([state.context.box]);
+
+		if (state.snapshot)
+			tidy_flow_restore(state.context.box, state.snapshot);
+		else
+		{
+			tidy_flow_move(state.context.box, state.object, state.from);
+			workspace_bake_objects([state.context.box]);
+		}
 	}
 	else
 	{

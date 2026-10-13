@@ -273,7 +273,7 @@ function
 		moved: false
 	};
 	editor.mode = "pivot";
-	workspace.viewport.style.cursor = "move";
+	workspace.viewport.style.cursor = "grabbing";
 	editor_notify();
 	return (true);
 }

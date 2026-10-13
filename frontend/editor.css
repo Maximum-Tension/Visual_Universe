@@ -79,6 +79,7 @@
 
 .ov_radius
 {
+	     z-index: 24;
 	     position: absolute;
 	   background: #ffffff;
 	       border: 2px solid var(--vu_blue);

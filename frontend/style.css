@@ -136,6 +136,7 @@ body
 #workspace h6.is_editing
 {
 	             cursor: text;
+	             cursor: var(--vu_text_cursor, text);
 	            outline: none;
 	        caret-color: #089BF7;
 	        user-select: text;

@@ -22,6 +22,9 @@ const	editor = {
 	pivot_group: null,
 	rotate_pivot: null,
 	pin_laid: null,
+	text_drag: null,
+	rotate_facing: null,
+	text_sweep: null,
 	space: null,
 	space_point: null,
 	space_ease: null,
@@ -3092,14 +3095,18 @@ function
 					workspace_object_attach(record.object, record.parent, record.index);
 					record.object.x = record.x;
 					record.object.y = record.y;
+					layout_commit(record.object);
 				}
 
 				workspace_object_detach(group);
+				workspace_bake();
 			},
 			redo: function()
 			{
 				workspace_object_attach(group, parent, undefined);
 				apply();
+				layout_commit_tree(group);
+				workspace_bake();
 			}
 		}
 	);
@@ -3375,6 +3382,73 @@ function
 		return (null);
 
 	return (doc.elementFromPoint(point.x, point.y));
+}
+
+function
+	editor_text_range_at(object, client_x, client_y)
+{
+	const	doc = object.dom.ownerDocument;
+	const	point = editor_text_point(object, client_x, client_y);
+
+	if (!point)
+		return (null);
+
+	const	x = point.x;
+	const	y = point.y;
+	let		range = null;
+
+	if (doc.caretRangeFromPoint)
+		range = doc.caretRangeFromPoint(x, y);
+	else if (doc.caretPositionFromPoint)
+	{
+		const	position = doc.caretPositionFromPoint(x, y);
+
+		if (position)
+		{
+			range = doc.createRange();
+			range.setStart(position.offsetNode, position.offset);
+			range.collapse(true);
+		}
+	}
+
+	if (
+		range && !object.dom.contains(
+		range.startContainer.nodeType === 1
+		? range.startContainer
+		: range.startContainer.parentNode)
+	)
+		range = null;
+
+	return (range);
+}
+
+/*
+**	A press on another text while one is edited starts editing that one
+**	(its own press never reached it), so dragging on from there is done
+**	here: the selection runs from where it was pressed to the pointer.
+*/
+
+function
+	editor_text_sweep(event)
+{
+	const	sweep = editor.text_sweep;
+
+	if (!sweep || !editor.editing_text || editor.editing_text.object !== sweep.object)
+		return (false);
+
+	if (!(event.buttons & 1))
+	{
+		editor.text_sweep = null;
+		return (false);
+	}
+
+	const	range = editor_text_range_at(sweep.object, event.clientX, event.clientY);
+	const	selection = sweep.object.dom.ownerDocument.getSelection();
+
+	if (range && selection && selection.setBaseAndExtent)
+		selection.setBaseAndExtent(sweep.node, sweep.offset, range.startContainer, range.startOffset);
+
+	return (true);
 }
 
 function
@@ -3840,6 +3914,14 @@ function
 function
 	editor_media_end()
 {
+	/*
+	**	The drawn cursor comes back (it gives way to the system one over
+	**	the media object while it is in use, cursors.js).
+	*/
+
+	if (typeof(cursor_suspend) === "function")
+		cursor_suspend(false);
+
 	if (!editor.media)
 		return ;
 
@@ -3895,7 +3977,19 @@ function
 		changed = true;
 	}
 
-	if (width > object.width)
+	/*
+	**	One that hugs its text (editor_text_hug) follows it both ways.
+	*/
+
+	const	hugging = !!object.css && typeof(object.css.width) === "string" && /content/.test(object.css.width);
+	const	hugged = node.offsetWidth / scale;
+
+	if (hugging && hugged > 0 && Math.abs(hugged - object.width) > 0.5)
+	{
+		object.width = hugged;
+		changed = true;
+	}
+	else if (!hugging && width > object.width)
 	{
 		object.width = width;
 		changed = true;
@@ -4300,11 +4394,65 @@ function
 		editor_text_follow(false);
 	};
 
+	/*
+	**	Selected text dragged out of the edit is dropped as a copy of this
+	**	text object (its styles kept), holding what was dragged, formatting
+	**	and all (see editor_drop).
+	*/
+
+	editor.editing_text.on_drag = function()
+	{
+		const	selection = doc.getSelection ? doc.getSelection() : null;
+		let		html = "";
+
+		if (selection && selection.rangeCount && !selection.isCollapsed)
+		{
+			const	holder = doc.createElement("div");
+
+			holder.appendChild(selection.getRangeAt(0).cloneContents());
+			html = holder.innerHTML;
+		}
+
+		editor.text_drag = html ? {object: object, html: html, text: selection.toString()} : null;
+	};
+	editor.editing_text.on_drag_end = function()
+	{
+		setTimeout(function(){editor.text_drag = null;}, 0);
+	};
+
+	object.dom.addEventListener("dragstart", editor.editing_text.on_drag);
+	object.dom.addEventListener("dragend", editor.editing_text.on_drag_end);
 	object.dom.addEventListener("input", editor.editing_text.on_input);
 	doc.addEventListener("selectionchange", editor.editing_text.on_caret);
 
 	for (const page of editor_page_chain(object))
 		page.dom.style.pointerEvents = "auto";
+
+	/*
+	**	The I-beam over the text being edited stands with it (style.css
+	**	reads it from --vu_text_cursor).
+	*/
+
+	if (typeof(cursor_css) === "function")
+		workspace.viewport.style.setProperty("--vu_text_cursor", cursor_css("text", editor_world_angle(object) + 90, "text"));
+
+	/*
+	**	Inside a page the editor's own rules for the text being edited (no
+	**	focus ring, the blue caret) are not there: they are added once.
+	*/
+
+	if (doc !== document && doc.head && !doc.getElementById("vu_edit_style"))
+	{
+		const	style = doc.createElement("style");
+
+		style.id = "vu_edit_style";
+		style.textContent = (
+			".is_editing{outline:none !important;caret-color:#089BF7;cursor:text;" +
+			"user-select:text;-webkit-user-select:text;pointer-events:auto}" +
+			".is_editing::selection,.is_editing ::selection{background:#089BF747}"
+		);
+		doc.head.appendChild(style);
+	}
 
 	object.dom.contentEditable = "true";
 	object.dom.classList.add("is_editing");
@@ -4353,6 +4501,12 @@ function
 	if (info.on_input)
 		object.dom.removeEventListener("input", info.on_input);
 
+	if (info.on_drag)
+	{
+		object.dom.removeEventListener("dragstart", info.on_drag);
+		object.dom.removeEventListener("dragend", info.on_drag_end);
+	}
+
 	if (info.on_caret)
 		info.doc.removeEventListener("selectionchange", info.on_caret);
 
@@ -4361,6 +4515,7 @@ function
 
 	object.dom.contentEditable = "false";
 	object.dom.classList.remove("is_editing");
+	workspace.viewport.style.removeProperty("--vu_text_cursor");
 	editor_text_fit(object);
 
 	if (info.doc.getSelection())
@@ -4656,6 +4811,46 @@ function
 				label_dy: axes.ux.y * flip_x - axes.uy.y
 			}
 		);
+	}
+
+	/*
+	**	A dot that would sit on the pivot point moves off it, inwards (from
+	**	the pivot towards the middle of the frame, away from the corner the
+	**	pivot was taken to); the pivot is pressed first, so a dot under it
+	**	would be out of reach.
+	*/
+
+	if (typeof(pivot_shown) === "function" && pivot_shown())
+	{
+		const	pivot = pivot_screen();
+		const	reach = (pivot ? PIVOT.size / 2 + SETTINGS.radius_size + 3 : 0);
+
+		for (const zone of out)
+		{
+			if (!pivot || Math.hypot(zone.cx - pivot.x, zone.cy - pivot.y) >= reach)
+				continue ;
+
+			const	mx = axes.origin.x + axes.ux.x * axes.width / 2 + axes.uy.x * axes.height / 2;
+			const	my = axes.origin.y + axes.ux.y * axes.width / 2 + axes.uy.y * axes.height / 2;
+			let		dx = mx - pivot.x;
+			let		dy = my - pivot.y;
+
+			/*
+			**	A pivot in the very middle: out of the way from the dot's
+			**	side instead.
+			*/
+
+			if (Math.hypot(dx, dy) < 0.5)
+			{
+				dx = zone.cx - pivot.x;
+				dy = zone.cy - pivot.y;
+			}
+
+			const	length = Math.hypot(dx, dy) || 1;
+
+			zone.cx = pivot.x + dx / length * reach;
+			zone.cy = pivot.y + dy / length * reach;
+		}
 	}
 
 	return (out);
@@ -6573,7 +6768,25 @@ function
 	**	the pointer), the spacing bands stay quiet.
 	*/
 
-	if (editor.tidy || (editor.tidy_hover && editor.tidy_hover.kind === "dot"))
+	/*
+	**	So do they while the pivot point or a corner radius dot is moved, or
+	**	is under the pointer.
+	*/
+
+	const	on_pivot = (
+		!!editor.pivot_drag || (
+			editor.mode === "idle" && editor.space_point && typeof(pivot_at) === "function" &&
+			pivot_at(
+				workspace_viewport_rect().left + editor.space_point.x,
+				workspace_viewport_rect().top + editor.space_point.y
+			)
+		)
+	);
+
+	if (
+		on_pivot || editor.radius_hover || editor.mode === "radius" ||
+		editor.tidy || (editor.tidy_hover && editor.tidy_hover.kind === "dot")
+	)
 	{
 		for (const band of margins)
 			band.hot = false;
@@ -7762,7 +7975,12 @@ function
 		const	editing = editor.editing_text.object;
 		const	point = workspace_screen_to_world(event.clientX, event.clientY);
 
-		if (editor_inside(editing, point.x, point.y))
+		/*
+		**	Turned with the text (not its upright box), so a click anywhere
+		**	on a turned text moves the caret there.
+		*/
+
+		if (editor_inside_object(editing, point.x, point.y))
 			return ;
 
 		const	next = editor_hit(point.x, point.y);
@@ -7774,6 +7992,21 @@ function
 			event.preventDefault();
 			editor_select([next], false);
 			editor_text_edit_start(next, event.clientX, event.clientY);
+
+			const	selection = next.dom.ownerDocument.getSelection();
+
+			if (selection && selection.anchorNode)
+			{
+				editor.text_sweep = {object: next, node: selection.anchorNode, offset: selection.anchorOffset};
+
+				try
+				{
+					workspace.viewport.setPointerCapture(event.pointerId);
+				}
+				catch (error)
+				{}
+			}
+
 			return ;
 		}
 	}
@@ -7782,7 +8015,7 @@ function
 	{
 		const	point = workspace_screen_to_world(event.clientX, event.clientY);
 
-		if (editor_inside(editor.media, point.x, point.y))
+		if (editor_inside_object(editor.media, point.x, point.y))
 			return ;
 
 		editor_media_end();
@@ -7919,6 +8152,7 @@ function
 		const	rect = workspace_viewport_rect();
 
 		editor.rotate_pivot = {x: pivot.x, y: pivot.y};
+		editor.rotate_facing = cursor_facing_safe(frame, rotate);
 		editor.mode = "rotate";
 		editor.origin_frame = frame;
 		editor_capture_origin();
@@ -9185,6 +9419,80 @@ function
 	return (true);
 }
 
+/*
+**	The cursor for what the pointer rests on while nothing is pressed, the
+**	turning ones (resize, turn, corner radius, spacing) facing the way the
+**	selection frame is turned (cursors.js).
+*/
+
+/*
+**	Which way the turning cursor faces: out of its corner, turned with the
+**	frame (the same while hovering and turning, so it does not jump on the
+**	press; while turning it goes round by as much as the selection does).
+*/
+
+function
+	cursor_facing_safe(frame, corner)
+{
+	return (typeof(cursor_facing) === "function" ? cursor_facing(frame, corner) : 0);
+}
+
+function
+	editor_hover_cursor(on)
+{
+	const	art = typeof(cursor_css) === "function";
+	const	frame = (on.handle || on.corner || on.rotate || on.space || on.tidy) ? editor_frame() : null;
+	const	turn = frame && frame.angle ? frame.angle : 0;
+
+	if (on.tidy)
+	{
+		if (on.tidy === "grab" || !art)
+			return (on.tidy);
+
+		return (cursor_css("gap", turn + (on.tidy === "ew-resize" ? 0 : 90), on.tidy));
+	}
+
+	if (on.pivot)
+		return ("grab");
+
+	if (on.handle)
+		return (art ? cursor_css("resize", cursor_facing(frame, on.handle), HANDLE_CURSOR[on.handle]) : HANDLE_CURSOR[on.handle]);
+
+	/*
+	**	Padding: the arrow points in, from the side towards the middle;
+	**	margin: out, away from it. Gaps (between columns or rows) get the
+	**	double one.
+	*/
+
+	if (on.space)
+	{
+		const	side = on.space.side;
+		const	across = side === "left" || side === "right" || side === "column";
+		const	keyword = across ? "ew-resize" : "ns-resize";
+
+		if (!art)
+			return (keyword);
+
+		if (side === "column" || side === "row")
+			return (cursor_css("gap", turn + (across ? 0 : 90), keyword));
+
+		const	inward = {left: 0, right: 180, top: 90, bottom: -90}[side] || 0;
+
+		return (cursor_css("spacer", turn + inward + (on.space.kind === "margin" ? 180 : 0), keyword));
+	}
+
+	if (on.corner)
+		return (art ? cursor_css("border_radius", cursor_facing(frame, on.corner.name), "pointer") : "pointer");
+
+	if (on.rotate)
+		return (art ? cursor_css("rotate", cursor_facing(frame, on.rotate), "crosshair") : "crosshair");
+
+	if (on.copy)
+		return ("copy");
+
+	return ("default");
+}
+
 function
 	editor_pointer_move(event)
 {
@@ -9208,14 +9516,26 @@ function
 
 		if (editor.editing_text)
 		{
+			if (editor_text_sweep(event))
+				return ;
+
 			const	point = workspace_screen_to_world(event.clientX, event.clientY);
 			const	over = editor_hit(point.x, point.y);
 			const	on_text = (
-				editor_inside(editor.editing_text.object, point.x, point.y) ||
+				editor_inside_object(editor.editing_text.object, point.x, point.y) ||
 				(over && over.type === "text")
 			);
 
-			workspace.viewport.style.cursor = on_text ? "text" : "default";
+			/*
+			**	The I-beam stands with the text it is over.
+			*/
+
+			const	under = editor_inside_object(editor.editing_text.object, point.x, point.y) ? editor.editing_text.object : over;
+
+			workspace.viewport.style.cursor = (
+				!on_text ? "default"
+				: (typeof(cursor_css) === "function" && under ? cursor_css("text", editor_world_angle(under) + 90, "text") : "text")
+			);
 			return ;
 		}
 
@@ -9274,15 +9594,17 @@ function
 		else if (space)
 			editor.space_hover = space;
 
-		workspace.viewport.style.cursor = tidy || (pivot ? "move" : null) || (
-			handle ? HANDLE_CURSOR[handle]
-			: (space ? (space.side === "left" || space.side === "right" || space.side === "column"
-			? "ew-resize" : "ns-resize") : (corner ? "pointer" : (rotate ? "crosshair" : "default")))
-		);
-
 		const	world = workspace_screen_to_world(event.clientX, event.clientY);
 		const	hit = editor_hit(world.x, world.y);
 		const	target = editor_resolve(hit, deep);
+
+		workspace.viewport.style.cursor = editor_hover_cursor(
+			{
+				tidy: tidy, pivot: pivot, handle: handle, space: space,
+				corner: corner, rotate: rotate, ctrl: ctrl,
+				copy: event.altKey && !!target && editor.selection.indexOf(target) >= 0
+			}
+		);
 		let		probe = null;
 
 		if (
@@ -9428,6 +9750,17 @@ function
 		let		delta = now - editor.origin_angle;
 		const	step = event.shiftKey ? ((event.ctrlKey || event.metaKey) ? 10 : 15) : (workspace.space_held ? 0 : 1);
 
+		/*
+		**	The turning cursor goes round with the pointer.
+		*/
+
+		if (typeof(cursor_css) === "function")
+		{
+			const	facing = (editor.rotate_facing === null ? now : editor.rotate_facing + (now - editor.origin_angle));
+
+			workspace.viewport.style.cursor = cursor_css("rotate", facing, "crosshair");
+		}
+
 		delta = step ? Math.round(delta / step) * step : delta;
 		editor.rotate_value = delta;
 
@@ -9504,6 +9837,21 @@ function
 		dx = editor_round(dx);
 		dy = editor_round(dy);
 
+		/*
+		**	Copying (Alt) shows the duplicate cursor; held to one axis
+		**	(Shift), the arrow for that axis.
+		*/
+
+		if (typeof(cursor_css) === "function")
+		{
+			const	locked = event.shiftKey && (dx === 0) !== (dy === 0);
+
+			workspace.viewport.style.cursor = (
+				editor.move_alt ? "copy"
+				: (locked ? cursor_css(dx === 0 ? "move_vertical" : "move_horizontal", null, "default") : "default")
+			);
+		}
+
 		const	exclude = editor.clone_sources ? editor.selection.concat(editor.clone_sources) : editor.selection;
 		let		container = editor_container_at(world.x, world.y, exclude);
 
@@ -9516,7 +9864,7 @@ function
 
 		if (typeof(autolayout_drop_target) === "function")
 		{
-			const	box = autolayout_drop_target(container);
+			const	box = autolayout_drop_target(container, world.x, world.y);
 			const	pages = editor.selection.some(function(object){return (object.type === "page");});
 
 			if (box && !pages)
@@ -9814,6 +10162,8 @@ function
 function
 	editor_pointer_up(event)
 {
+	editor.text_sweep = null;
+
 	if (editor.pointer_id === null || event.pointerId !== editor.pointer_id)
 		return ;
 
@@ -9821,6 +10171,14 @@ function
 
 	if (editor.pointer_id === null)
 		return ;
+
+	/*
+	**	Once the release is through, the cursor is set for what the pointer
+	**	now rests on, without waiting for it to move.
+	*/
+
+	if (typeof(requestAnimationFrame) === "function")
+		requestAnimationFrame(editor_hover_replay);
 
 	const	spaced = editor.mode === "space" ? editor.selection[0] : null;
 	const	spacing = spaced ? editor.space : null;
@@ -9916,7 +10274,8 @@ function
 		autolayout_join(
 			drop.box,
 			editor.selection.filter(function(object){return (object.parent === drop.box);}),
-			slot.index
+			slot.index,
+			slot.cell
 		);
 	}
 
@@ -10069,6 +10428,24 @@ function
 function
 	editor_double_click(event)
 {
+	/*
+	**	Inside the text being edited a double click is the browser's own
+	**	(selecting a word): editing is not started over, which would put the
+	**	caret back where the click was and drop the selection.
+	*/
+
+	if (editor.editing_text)
+	{
+		const	editing = editor.editing_text.object;
+		const	world = workspace_screen_to_world(event.clientX, event.clientY);
+
+		if (
+			(editing.dom && editing.dom.contains(event.target)) ||
+			editor_inside_object(editing, world.x, world.y)
+		)
+			return ;
+	}
+
 	if (typeof(pivot_at) === "function" && pivot_at(event.clientX, event.clientY))
 	{
 		pivot_reset();
@@ -10379,6 +10756,56 @@ function
 	return (best);
 }
 
+/*
+**	A child placed in a grid cell of its own (grid-column / grid-row set,
+**	as a loose grid from Shift + A does): where it sits, by cell.
+*/
+
+function
+	editor_grid_cell(object)
+{
+	const	style = object.dom ? object.dom.style : null;
+	const	column = style ? parseInt(style.gridColumnStart, 10) : NaN;
+	const	row = style ? parseInt(style.gridRowStart, 10) : NaN;
+
+	if (!(column > 0) || !(row > 0))
+		return (null);
+
+	return ({column: column, row: row});
+}
+
+function
+	editor_grid_size(box)
+{
+	const	view = box.dom.ownerDocument.defaultView;
+	const	style = view ? view.getComputedStyle(box.dom) : null;
+	const	count = function(tracks)
+	{
+		return (tracks && tracks !== "none" ? tracks.trim().split(/\s+/).length : 0);
+	};
+
+	return ({
+		columns: style ? count(style.gridTemplateColumns) : 0,
+		rows: style ? count(style.gridTemplateRows) : 0
+	});
+}
+
+/*
+**	Cancels the glides still running on a layout's children (a key held
+**	down steps again before the last one ends), so that they are measured
+**	where the layout puts them, not where the animation has them.
+*/
+
+function
+	editor_flow_settle_glides(box)
+{
+	for (const child of box.children)
+	{
+		if (child.dom && child.dom.__tidy_glide)
+			child.dom.__tidy_glide.cancel();
+	}
+}
+
 function
 	editor_flow_step(vector)
 {
@@ -10387,31 +10814,204 @@ function
 
 	const	kid = editor.selection[0];
 	const	box = kid.parent;
-	const	other = editor_flow_neighbour(kid, vector);
 
-	if (!box || !other)
+	if (!box || !kid.dom)
 		return ;
 
 	/*
+	**	The keys go the way they look on the screen: in a turned layout
+	**	the arrow is turned back into its frame, to the nearest axis (past
+	**	45 degrees, Right becomes Down, and so on).
+	*/
+
+	const	turn = editor_world_angle(box);
+
+	if (turn)
+	{
+		const	r = -turn * Math.PI / 180;
+		const	x = vector[0] * Math.cos(r) - vector[1] * Math.sin(r);
+		const	y = vector[0] * Math.sin(r) + vector[1] * Math.cos(r);
+
+		vector = Math.abs(x) >= Math.abs(y) ? [Math.sign(x), 0] : [0, Math.sign(y)];
+	}
+
+	const	cell = editor_grid_cell(kid);
+	let		other = null;
+	let		target = null;
+
+	if (cell)
+	{
+		/*
+		**	By cell: the one in the next cell trades cells with it, or it
+		**	moves into that cell if it is empty (inside the grid).
+		*/
+
+		target = {column: cell.column + vector[0], row: cell.row + vector[1]};
+
+		const	size = editor_grid_size(box);
+
+		if (
+			target.column < 1 || target.row < 1 ||
+			(size.columns && target.column > size.columns) ||
+			(size.rows && target.row > size.rows)
+		)
+			return ;
+
+		for (const child of box.children)
+		{
+			const	at = child !== kid && child.flow ? editor_grid_cell(child) : null;
+
+			if (at && at.column === target.column && at.row === target.row)
+				other = child;
+		}
+	}
+	else
+		other = editor_flow_neighbour(kid, vector);
+
+	/*
+	**	Rows (or columns) of their own (the nested lines Shift + A makes):
+	**	past the end of its line it trades places with the nearest child of
+	**	the next line over.
+	*/
+
+	if (!other && !cell && box.flow && box.parent)
+	{
+		const	line = editor_flow_neighbour(box, vector);
+
+		if (line)
+		{
+			const	ax = vector[0] ? "y" : "x";
+			const	size = vector[0] ? "height" : "width";
+			const	mid = box[ax] + kid[ax] + kid[size] / 2;
+			let		near = Infinity;
+
+			for (const child of line.children)
+			{
+				if (!child.flow || child.locked)
+					continue ;
+
+				const	gap = Math.abs(line[ax] + child[ax] + child[size] / 2 - mid);
+
+				if (gap < near)
+				{
+					near = gap;
+					other = child;
+				}
+			}
+
+			if (other)
+				return (editor_flow_trade(kid, other));
+		}
+	}
+
+	if (!other && !cell)
+		return ;
+
+	const	place = function(object, at)
+	{
+		object.dom.style.gridColumn = String(at.column);
+		object.dom.style.gridRow = String(at.row);
+	};
+
+	/*
 	**	The two trade places; the rest stay where they are (in a grid, one
-	**	row down does not shift the row in between).
+	**	row down does not shift the row in between). Run again, it undoes
+	**	itself.
 	*/
 
 	const	swap = function()
 	{
-		const	a = box.children.indexOf(kid);
-		const	b = box.children.indexOf(other);
+		if (other)
+		{
+			const	a = box.children.indexOf(kid);
+			const	b = box.children.indexOf(other);
+			const	kid_at = editor_grid_cell(kid);
+			const	other_at = editor_grid_cell(other);
 
-		tidy_flow_move(box, kid, b);
-		tidy_flow_move(box, other, a);
+			tidy_flow_move(box, kid, b);
+			tidy_flow_move(box, other, a);
+
+			if (kid_at && other_at)
+			{
+				place(kid, other_at);
+				place(other, kid_at);
+			}
+		}
+
 		workspace_bake_objects([box]);
 		editor_notify();
 	};
-	const	before = tidy_rects([kid.dom, other.dom]);
+	const	before = tidy_rects([kid.dom].concat(other ? [other.dom] : []));
 
-	swap();
+	editor_flow_settle_glides(box);
+
+	if (other)
+	{
+		swap();
+		editor_history_push({undo: swap, redo: swap});
+	}
+	else
+	{
+		const	from = cell;
+		const	to = target;
+		const	go = function(at)
+		{
+			return (
+				function()
+				{
+					place(kid, at);
+					workspace_bake_objects([box]);
+					editor_notify();
+				}
+			);
+		};
+
+		go(to)();
+		editor_history_push({undo: go(from), redo: go(to)});
+	}
+
 	tidy_glide(before);
-	editor_history_push({undo: swap, redo: swap});
+}
+
+/*
+**	Two laid-out children in different layouts trade places (parent and
+**	spot among siblings alike).
+*/
+
+function
+	editor_flow_trade(a, b)
+{
+	const	pa = a.parent;
+	const	pb = b.parent;
+	const	trade = function()
+	{
+		const	at_a = {parent: a.parent, index: a.parent.children.indexOf(a)};
+		const	at_b = {parent: b.parent, index: b.parent.children.indexOf(b)};
+
+		workspace_object_detach(a);
+		workspace_object_detach(b);
+
+		if (at_a.parent === at_b.parent && at_a.index < at_b.index)
+		{
+			workspace_object_attach(b, at_a.parent, at_a.index);
+			workspace_object_attach(a, at_b.parent, at_b.index);
+		}
+		else
+		{
+			workspace_object_attach(a, at_b.parent, at_b.index);
+			workspace_object_attach(b, at_a.parent, at_a.index);
+		}
+
+		workspace_bake_objects([pa, pb]);
+		editor_notify();
+	};
+	const	before = tidy_rects([a.dom, b.dom]);
+
+	editor_flow_settle_glides(pa);
+	editor_flow_settle_glides(pb);
+	trade();
+	editor_history_push({undo: trade, redo: trade});
+	tidy_glide(before);
 }
 
 function
@@ -11372,6 +11972,10 @@ function
 	*/
 
 	const	plain = data.getData("text/plain") || "";
+
+	if (editor_drop_text_copy(plain, parent, world))
+		return ;
+
 	const	picture = editor_html_image(data.getData("text/html"));
 	const	url = editor_url_of(data.getData("text/uri-list")) || editor_url_of(plain);
 	const	media = picture ? "image" : (url ? editor_media_url_kind(url) : null);
@@ -11405,9 +12009,97 @@ function
 			parent, world
 		);
 
-		editor_text_fit(object);
+		const	middle = object.x + object.width / 2;
+
+		editor_text_hug(object);
+		object.x = Math.round(middle - object.width / 2);
+		layout_commit(object);
+		workspace_bake_objects([object]);
 		editor_select([object], false);
 	}
+}
+
+/*
+**	A text object as wide as its text (max-content), growing and shrinking
+**	with it while it is typed in, until it is resized by hand (which gives
+**	it a width in pixels, layout_commit_axis).
+*/
+
+function
+	editor_text_hug(object)
+{
+	if (!object || object.type !== "text" || !object.dom)
+		return ;
+
+	object.css = object.css || {};
+	object.css.width = "max-content";
+	workspace_bake_objects([object]);
+
+	const	scale = workspace.baked_zoom || 1;
+	const	width = object.dom.offsetWidth / scale;
+
+	if (width > 0)
+		object.width = width;
+
+	editor_text_fit(object);
+	layout_commit(object);
+	workspace_bake_objects([object]);
+}
+
+/*
+**	Text dragged out of a text object being edited: a copy of that object
+**	(font, colour, every style) holding the dragged part, its middle where it
+**	was dropped. False when the drop did not come from there.
+*/
+
+function
+	editor_drop_text_copy(plain, parent, world)
+{
+	const	drag = editor.text_drag;
+
+	editor.text_drag = null;
+
+	if (!drag || !drag.object || !drag.object.dom || drag.object.flow)
+		return (false);
+
+	if (plain && drag.text && plain.replace(/\s+/g, "") !== drag.text.replace(/\s+/g, ""))
+		return (false);
+
+	const	source = drag.object;
+	const	copy = editor_clone(source, parent, undefined);
+
+	if (!copy)
+		return (false);
+
+	const	node = copy.dom;
+
+	node.removeAttribute("contenteditable");
+	node.classList.remove("is_editing");
+	node.innerHTML = drag.html;
+
+	const	local = editor_to_local(parent, world.x, world.y);
+
+	editor_text_hug(copy);
+	copy.x = Math.round(local.x - copy.width / 2);
+	copy.y = Math.round(local.y - copy.height / 2);
+	layout_commit(copy);
+	workspace_bake_objects([copy]);
+
+	const	list = copy.parent ? copy.parent.children : workspace.objects;
+	const	record = {object: copy, parent: copy.parent, index: list.indexOf(copy)};
+
+	editor_history_push(
+		{
+			undo: function(){workspace_object_detach(record.object);},
+			redo: function(){workspace_object_attach(record.object, record.parent, record.index);}
+		}
+	);
+
+	if (editor.editing_text)
+		editor_text_edit_end();
+
+	editor_select([copy], false);
+	return (true);
 }
 
 workspace.viewport.addEventListener("pointerdown", editor_pointer_down);
@@ -11448,13 +12140,56 @@ workspace.viewport.addEventListener("pointermove", editor_pointer_move_queue);
 workspace.viewport.addEventListener("pointerup", editor_pointer_up);
 workspace.viewport.addEventListener("pointercancel", editor_pointer_up);
 workspace.viewport.addEventListener("dblclick", editor_double_click);
-workspace.viewport.addEventListener("dragover", function(e){e.preventDefault();});
+workspace.viewport.addEventListener(
+	"dragover",
+	function(e)
+	{
+		e.preventDefault();
+
+		/*
+		**	Text dragged out of an edit is copied, never moved out of it.
+		*/
+
+		if (editor.text_drag && e.dataTransfer)
+			e.dataTransfer.dropEffect = "copy";
+	}
+);
 workspace.viewport.addEventListener("drop", editor_drop);
+
+/*
+**	The hover cursor worked out again where the pointer rests, for changes
+**	that come without a pointer move (a modifier key, a drag just ended).
+*/
+
+function
+	editor_hover_replay()
+{
+	if (editor.pointer_id !== null || !editor.space_point || editor.mode !== "idle")
+		return ;
+
+	const	rect = workspace_viewport_rect();
+
+	editor_pointer_move(
+		{
+			pointerId: -1,
+			clientX: rect.left + editor.space_point.x,
+			clientY: rect.top + editor.space_point.y,
+			altKey: editor.alt,
+			shiftKey: editor.shift,
+			ctrlKey: editor.ctrl,
+			metaKey: false,
+			preventDefault: function() {}
+		}
+	);
+}
 
 function
 	editor_alt_track(event)
 {
 	const	down = event.type === "keydown";
+
+	if (["Control", "Meta", "Shift", "Alt"].indexOf(event.key) >= 0 && typeof(requestAnimationFrame) === "function")
+		requestAnimationFrame(editor_hover_replay);
 
 	if (event.key === "Control" || event.key === "Meta")
 	{
@@ -11496,7 +12231,10 @@ function
 	editor.alt = down;
 
 	if (editor_move_toggle_alt(down))
+	{
+		editor_replay_pointer();
 		return ;
+	}
 
 	if (down && editor.mode === "radius")
 	{

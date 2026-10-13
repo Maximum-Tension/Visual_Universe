@@ -1250,7 +1250,7 @@ function
 		{x: object.width, y: object.height}, {x: 0, y: object.height}
 	];
 
-	for (let node = object; node && node.type !== "page"; node = node.parent)
+	for (let node = object; node; node = node.parent)
 	{
 		const	cx = node.width / 2;
 		const	cy = node.height / 2;
@@ -1369,6 +1369,18 @@ function
 
 	if (!object.flow && object.dom.style && object.dom.style.position !== "absolute")
 		object.dom.style.position = "absolute";
+
+	/*
+	**	A cell it had in a grid (it kept its style attribute when it left)
+	**	would make that cell, not the grid, the box it is placed in.
+	*/
+
+	if (!object.flow && object.dom.style && (object.dom.style.gridColumnStart || object.dom.style.gridRowStart || object.dom.style.gridArea))
+	{
+		object.dom.style.removeProperty("grid-area");
+		object.dom.style.removeProperty("grid-column");
+		object.dom.style.removeProperty("grid-row");
+	}
 
 	if (!object.flow && object.parent && object.parent.flow)
 		workspace_frame_children(object.parent);

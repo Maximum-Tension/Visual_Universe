@@ -61,6 +61,12 @@ PHASE 2 - SAVE / LOAD + WEB EXPORT (the current focus)
     [ ] Define: template + props + slots (+ variants / states)
     [ ] Instances with overrides; edit the main -> all instances update
     [ ] Detach instance
+    [ ] (!) Plan the full model before building: nesting (components in
+        components), slots that take other components, variant sets with
+        properties (size / state / theme), interactive states (hover,
+        pressed, focus), overridable text / images / styles, swap instance,
+        exposed nested props, responsive rules per variant, shared tokens,
+        libraries across projects, and how all of it maps to the exporter
 [ ] Exporter ("compile at export", no runtime framework)
     [ ] Components expanded to plain HTML at export time
     [ ] Same component available as a JS string / factory for dynamic use
@@ -81,6 +87,10 @@ PHASE 3 - UI SHELL
 [ ] Layers panel (tree, drag reorder, rename, lock / hide)
 [ ] Properties / inspector panel (all CSS, grouped, with mixed values)
 [ ] Toolbar + tool system (one active tool, shortcuts, tool options)
+[ ] Full pen / stylus support: pressure, tilt, azimuth, barrel rotation,
+    hover, eraser end, palm rejection (Pointer Events; Apple Pencil through
+    the WebView on iPad, Wacom / Windows Ink elsewhere), low-latency
+    predicted points
 [ ] Hide / show and flip menus
 [ ] Assets / components panel
 [ ] Command palette + rebindable shortcuts
@@ -91,6 +101,9 @@ PHASE 3 - UI SHELL
 PHASE 4 - WEBVIEW ENGINE INTEGRATION
 ------------------------------------
 [ ] Swap iframes for the custom <webview> tag
+[ ] Turn off the host's own zoom (Ctrl + wheel, Ctrl + +/-) in the WebView:
+    in a browser, a focused page from another site (or a PDF) takes the
+    keys and wheel for itself and can zoom the whole editor
 [ ] Sandboxing: remote pages become editable DOM - isolate scripts,
     cookies, storage and network per webview
 [ ] "Take from page": lift elements / styles / assets from live sites
@@ -123,7 +136,10 @@ PHASE 6 - RASTER IMAGE EDITOR (double-click an image)
 -----------------------------------------------------
 [ ] Layer stack (blend modes, opacity, masks, groups)
 [ ] Brush engine in C / GPU: pressure, tilt, smoothing, stamps, grain
-[ ] Procreate-style brush import (check the brushset format first)
+[ ] Brush editor / designer: shape + grain textures, spacing, jitter,
+    pressure / tilt / speed curves, wet mixing, live test pad
+[ ] Brush import AND export: Procreate (.brush / .brushset) and Photoshop
+    (.abr); see github.com/pmwoz/brushkit for the formats
 [ ] Selections (marquee, lasso, magic wand), transform, warp
 [ ] Adjustments + filters (non-destructive where possible)
 [ ] Large canvas tiling + memory limits
@@ -181,6 +197,8 @@ Goal: smooth editing on the timeline, not just fast exports.
 PHASE 9 - TEXT / CODE EDITOR
 ----------------------------
 [ ] Sublime-like editor: syntax highlighting (HTML, CSS, JS, JSON, SVG...)
+[ ] Text settings: auto highlight - pick a highlighter (language) for a
+    text object and its content is syntax-coloured live, also on canvas
 [ ] Multi-cursor, find / replace, minimap
 [ ] Two-way sync: code edit <-> canvas edit on the same element
 [ ] Same editor for on-canvas text: multi-cursor on canvas text, Sublime

@@ -952,14 +952,22 @@ function
 
 /*
 **	Dropping into a layout. An object dragged over a flex or grid container
-**	(or over a child of one that holds nothing itself) joins its layout on
-**	release, at the place the pointer points to; a blue line shows that place
-**	meanwhile. An object that came out of a layout gets back exactly the
-**	style it had there (flex: 1 and all); any other is laid out at its size.
+**	joins its layout on release, at the place the pointer points to; a blue
+**	line shows that place meanwhile. An object that came out of a layout
+**	gets back exactly the style it had there (flex: 1 and all); any other is
+**	laid out at its size.
+**
+**	Over a child of the layout, it goes into that child; only near the
+**	child's edges along the layout (AUTOLAYOUT_DROP_EDGE of its size, at
+**	most AUTOLAYOUT_DROP_REACH screen pixels) does it join the layout beside
+**	it, so that tight layouts can still be dropped into between children.
 */
 
+const	AUTOLAYOUT_DROP_EDGE = 0.25;
+const	AUTOLAYOUT_DROP_REACH = 16;
+
 function
-	autolayout_drop_target(container)
+	autolayout_drop_target(container, wx, wy)
 {
 	if (!container || container.type === "page")
 		return (null);
@@ -967,11 +975,34 @@ function
 	if (autolayout_is_flex(container))
 		return (container);
 
+	const	parent = container.parent;
+
 	if (
-		container.flow && container.parent && container.parent.type !== "page" &&
-		!container.children.length && autolayout_is_flex(container.parent)
+		!container.flow || !parent || parent.type === "page" ||
+		container.children.length || !autolayout_is_flex(parent)
 	)
-		return (container.parent);
+		return (null);
+
+	if (typeof(wx) !== "number" || typeof(wy) !== "number")
+		return (parent);
+
+	const	view = parent.dom.ownerDocument.defaultView;
+	const	style = view ? view.getComputedStyle(parent.dom) : null;
+	const	grid = !!style && /grid/.test(style.display);
+	const	column = !!style && /column/.test(style.flexDirection);
+	const	local = editor_to_local(container, wx, wy);
+	const	zoom = workspace.camera.zoom || 1;
+	const	near = function(at, size)
+	{
+		const	band = Math.min(size * AUTOLAYOUT_DROP_EDGE, AUTOLAYOUT_DROP_REACH / zoom);
+
+		return (at < band || at > size - band);
+	};
+	const	along_x = grid || !column;
+	const	along_y = grid || column;
+
+	if ((along_x && near(local.x, container.width)) || (along_y && near(local.y, container.height)))
+		return (parent);
 
 	return (null);
 }
@@ -1001,6 +1032,28 @@ function
 
 	wx = local.x;
 	wy = local.y;
+
+	/*
+	**	A grid of cells: the drop goes into the cell under the pointer (the
+	**	line runs along its start).
+	*/
+
+	if (
+		typeof(tidy_grid_cell_at) === "function" &&
+		kids.some(function(kid){return (!!tidy_grid_cell_of(kid));})
+	)
+	{
+		const	cell = tidy_grid_cell_at(box, local);
+		const	rect = cell ? tidy_grid_cell_rect(box, cell) : null;
+
+		if (rect)
+		{
+			const	a = editor_to_world(box, rect.x - 2, rect.y);
+			const	b = editor_to_world(box, rect.x - 2, rect.y + rect.height);
+
+			return ({index: kids.length, cell: cell, line: {x1: a.x, y1: a.y, x2: b.x, y2: b.y}});
+		}
+	}
 
 	let		index = 0;
 
@@ -1086,7 +1139,7 @@ function
 */
 
 function
-	autolayout_join(box, objects, index)
+	autolayout_join(box, objects, index, cell)
 {
 	const	kids = (typeof(tidy_flow_children) === "function" ? tidy_flow_children(box) : []).filter(
 		function(kid){return (objects.indexOf(kid) < 0);}
@@ -1140,6 +1193,26 @@ function
 		);
 	}
 
+	/*
+	**	Into a cell of a grid of cells: the first object takes it; one that
+	**	was there moves to the nearest empty cell (or wherever the grid puts
+	**	it, when there is none).
+	*/
+
+	if (cell && objects.length && typeof(tidy_grid_put) === "function")
+	{
+		const	first = objects[0];
+		const	other = tidy_grid_occupant(box, cell, first);
+
+		tidy_grid_put(first, cell);
+
+		for (let i = 1; i < objects.length; i++)
+			tidy_grid_put(objects[i], null);
+
+		if (other)
+			tidy_grid_put(other, autolayout_free_cell(box, cell));
+	}
+
 	workspace_tree_changed();
 	workspace_bake_objects([box]);
 
@@ -1147,6 +1220,38 @@ function
 		editor_settle(box);
 
 	workspace_update();
+}
+
+/*
+**	The empty cell of a grid of cells nearest a cell, or null.
+*/
+
+function
+	autolayout_free_cell(box, near)
+{
+	const	tracks = tidy_grid_tracks(box);
+	let		best = null;
+	let		gap = Infinity;
+
+	if (!tracks)
+		return (null);
+
+	for (let row = 1; row <= tracks.rows.length; row++)
+	{
+		for (let column = 1; column <= tracks.columns.length; column++)
+		{
+			const	cell = {column: column, row: row};
+			const	away = Math.hypot(column - near.column, row - near.row);
+
+			if (away < gap && !tidy_grid_occupant(box, cell, null))
+			{
+				gap = away;
+				best = cell;
+			}
+		}
+	}
+
+	return (best);
 }
 
 /*
