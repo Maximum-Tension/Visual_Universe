@@ -42,7 +42,7 @@ PHASE 1 - CORE CANVAS ENGINE (current)
     multi-file layout, media focus + exit
 [x] Zoom keys, smooth Ctrl+wheel, zoom to selection, on_resize UI hook
 [x] Pivot point (pivot.js): turn around it, transform-origin only when moved
-[ ] Drag INTO a flex / grid container (join the layout at the drop slot)
+[x] Drag INTO a flex / grid container (join the layout at the drop slot)
 [x] Shift + A add auto layout (autolayout.js): grid / nested lines / flex
 [ ] Tidy-up command (snap a loose selection into an even arrangement)
 [ ] Constraints / resizing rules for children (fixed, hug, fill, scale)
@@ -57,6 +57,8 @@ PHASE 2 - SAVE / LOAD + WEB EXPORT (the current focus)
 ------------------------------------------------------
 [ ] Save / load the project format (Phase 0)
 [ ] Autosave + crash recovery (one of the things users hate losing most)
+[ ] GitHub integration: auto-push the project, version history in the
+    cloud (commit on save / on a timer, browse and restore past versions)
 [ ] Components
     [ ] Define: template + props + slots (+ variants / states)
     [ ] Instances with overrides; edit the main -> all instances update
@@ -201,9 +203,25 @@ PHASE 9 - TEXT / CODE EDITOR
     text object and its content is syntax-coloured live, also on canvas
 [ ] Multi-cursor, find / replace, minimap
 [ ] Two-way sync: code edit <-> canvas edit on the same element
-[ ] Same editor for on-canvas text: multi-cursor on canvas text, Sublime
-    keyboard controls (column select, split selection into lines, swap
-    lines, expand selection, goto anything ...)
+[~] Same editor for on-canvas text (textedit.js): multi-cursor on canvas
+    text, Sublime keyboard controls
+    [x] Several carets / selections: Ctrl + click / drag, column select
+        (Alt + drag, Shift + right drag), Ctrl + D (+ Ctrl + K skip),
+        Alt + F3, Ctrl + Shift + L, Ctrl + Alt + Up / Down, Escape
+    [x] Typing, deleting, Enter, paste (a line per caret), cut / copy,
+        arrows / Home / End and IME / dead keys at every caret
+    [x] Own undo / redo inside an edit; Enter types a line break, never
+        the browser's <div>s (old ones flattened while editing)
+    [x] Delete to line start / end (Ctrl + Shift + Backspace / Delete),
+        delete line (Ctrl + Shift + K), upper / lower case (Ctrl + K, U / L)
+    [ ] Line commands: swap lines, duplicate, select line, join,
+        insert line before / after, indent / outdent
+    [ ] Expand selection (word, brackets, quotes, scope), soft undo
+    [x] Goal column for Up / Down past short lines
+    [x] Ctrl + arrows stop at line breaks; bold / italic / underline /
+        strike at every selection
+    [ ] Smart Home (first non-space character)
+    [ ] Goto anything, find / replace panel
 [x] Canvas text: camera follows the caret, zooms out to show 5 lines on
     edit start and to fit a selection (Ctrl + A from up close)
 [ ] Diagnostics (CSS / HTML validation)
@@ -227,6 +245,9 @@ PHASE 11 - BIG EXTRAS (much later)
 [ ] Plugin API for third parties (falls out of the Phase 0 contract)
 [ ] Collaboration / multiplayer (only if the file format allows it - CRDT
     friendly structure is easier to plan now than to retrofit)
+[ ] Remote link between two computers far apart: Tailscale, or a
+    Cloudflare anonymous (quick) tunnel + own short ID generator that
+    maps a readable ID to the tunnel address
 
 
 ALWAYS-ON

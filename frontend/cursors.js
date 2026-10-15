@@ -37,13 +37,13 @@ const	CURSOR_KEYWORDS = {
 	"cell": "point",
 	"zoom-in": "zoom_plus",
 	"zoom-out": "zoom_minus",
-	"pointer": "pointer",
-	"grab": "move_idle",
-	"grabbing": "move_grab",
-	"move": "move_idle",
-	"all-scroll": "move_idle",
-	"copy": "duplicate",
-	"alias": "duplicate",
+	"pointer": "hand_pointer",
+	"grab": "hand_move",
+	"grabbing": "hand_grab",
+	"move": "move",
+	"all-scroll": "move_omnidirectional",
+	"copy": "default_duplicate",
+	"alias": "default_duplicate",
 	"ns-resize": ["resize", 0],
 	"n-resize": ["resize", 0],
 	"s-resize": ["resize", 0],
@@ -62,7 +62,7 @@ const	CURSOR_KEYWORDS = {
 
 const	CURSOR_STILL = [
 	"text", "point", "zoom_plus", "zoom_minus", "resize", "rotate",
-	"border_radius", "gap", "spacer", "loading_extra"
+	"corner_radius", "gap", "spacer", "loading_extra"
 ];
 
 /*
@@ -72,7 +72,7 @@ const	CURSOR_STILL = [
 **	  text           the I-beam, upright (90 = along y)
 **	  resize         a double arrow, up and down (90 = along y)
 **	  rotate         turning, drawn for the top right corner (-45)
-**	  border_radius  corner radius, drawn for the top left corner (-135)
+**	  corner_radius  corner radius, drawn for the top left corner (-135)
 **	  gap            a double arrow across a bar, left and right (0)
 **	  spacer         padding / margin: an arrow off a bar, pointing left
 **	                 (shown pointing in, from the side to the middle)
@@ -82,7 +82,7 @@ const	CURSOR_FACING = {
 	text: 90,
 	resize: 90,
 	rotate: -45,
-	border_radius: -135,
+	corner_radius: -135,
 	gap: 0,
 	spacer: 180
 };
@@ -90,26 +90,55 @@ const	CURSOR_FACING = {
 const	CURSOR_FALLBACK = {
 	resize: "ns-resize",
 	rotate: "crosshair",
-	border_radius: "pointer",
+	corner_radius: "pointer",
 	gap: "ew-resize",
 	spacer: "ew-resize",
-	duplicate: "copy"
+	default_duplicate: "copy",
+	move_duplicate: "copy"
 };
+
+/*
+**	Thin art (the I-beam) gets a wider white edge, drawn under the fill, or
+**	it is lost over dark text and the selection frame.
+*/
+
+const	CURSOR_HALO = {text: 2.5};
 
 function
 	cursor_art(name)
 {
-	return (
+	const	art = (
 		typeof(VU_CURSOR_ART) !== "undefined" && VU_CURSOR_ART && VU_CURSOR_ART[name]
 		? VU_CURSOR_ART[name]
 		: null
 	);
+
+	if (!art || !CURSOR_HALO[name] || art.edged)
+		return (art);
+
+	art.svg = art.svg.replace(
+		/stroke-width="[^"]*"/g,
+		'paint-order="stroke" stroke-width="' + CURSOR_HALO[name] + '"'
+	);
+	art.edged = true;
+	return (art);
 }
 
 function
 	cursor_has_art()
 {
 	return (typeof(VU_CURSOR_ART) !== "undefined" && !!VU_CURSOR_ART && !!VU_CURSOR_ART["default"]);
+}
+
+/*
+**	Art that must not swing is marked inside its SVG: cursor_watch sees only
+**	the url() on the viewport, and the move arrows come as url()s too.
+*/
+
+function
+	cursor_mark(svg, swing)
+{
+	return (swing === false ? svg.replace(/^<svg\b/i, "<svg data-vu-still=\"\"") : svg);
 }
 
 function
@@ -130,7 +159,7 @@ function
 	let		out = null;
 
 	if (!turn)
-		out = {src: art.svg, x: art.x, y: art.y, w: art.w, h: art.h, swing: swing};
+		out = {src: cursor_mark(art.svg, swing), x: art.x, y: art.y, w: art.w, h: art.h, swing: swing};
 	else
 	{
 		const	pad = CURSOR.pad;
@@ -139,10 +168,11 @@ function
 		const	inner = art.svg.replace(/^[\s\S]*?<svg[^>]*>/i, "").replace(/<\/svg>\s*$/i, "");
 
 		out = {
-			src: (
+			src: cursor_mark(
 				"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" + w + "\" height=\"" + h +
 				"\" viewBox=\"" + (-pad) + " " + (-pad) + " " + w + " " + h + "\" fill=\"none\">" +
-				"<g transform=\"rotate(" + turn + " " + art.x + " " + art.y + ")\">" + inner + "</g></svg>"
+				"<g transform=\"rotate(" + turn + " " + art.x + " " + art.y + ")\">" + inner + "</g></svg>",
+				swing
 			),
 			x: art.x + pad,
 			y: art.y + pad,
@@ -200,7 +230,7 @@ function
 	let		shown = node.style.cursor;
 	const	sync = function()
 	{
-		const	still = /^url\(/.test(node.style.cursor || "");
+		const	still = /^url\(/.test(node.style.cursor || "") && node.style.cursor.indexOf("data-vu-still") >= 0;
 
 		if (node.style.cursor !== shown)
 		{

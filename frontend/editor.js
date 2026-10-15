@@ -3953,6 +3953,8 @@ function
 	const	node = object.dom;
 	const	scale = workspace.baked_zoom || 1;
 	const	held = node.style.height;
+	const	was_width = object.width;
+	const	was_height = object.height;
 
 	workspace.painting = true;
 	node.style.height = "auto";
@@ -3998,10 +4000,42 @@ function
 	if (!changed)
 		return (false);
 
+	if (!object.flow && (object.rotation || object.flip_x || object.flip_y))
+		editor_keep_corner(object, was_width, was_height);
+
 	layout_commit(object);
 	workspace_bake_subtree(object);
 	workspace_update();
 	return (true);
+}
+
+/*
+**	An object turned (or flipped) that grows on its own (a text taking more
+**	lines) keeps its own top left corner where it was. Objects turn about
+**	their middle, which moves as they grow, so without this a turned text
+**	slid along with every new line.
+*/
+
+function
+	editor_keep_corner(object, width, height)
+{
+	const	radians = (object.rotation || 0) * Math.PI / 180;
+	const	c = Math.cos(radians);
+	const	s = Math.sin(radians);
+	const	fx = object.flip_x ? -1 : 1;
+	const	fy = object.flip_y ? -1 : 1;
+	const	corner = function(w, h)
+	{
+		const	vx = -w / 2 * fx;
+		const	vy = -h / 2 * fy;
+
+		return ({x: w / 2 + vx * c - vy * s, y: h / 2 + vx * s + vy * c});
+	};
+	const	before = corner(width, height);
+	const	after = corner(object.width, object.height);
+
+	object.x += before.x - after.x;
+	object.y += before.y - after.y;
 }
 
 /*
@@ -4282,10 +4316,16 @@ function
 		**	view itself; a selection too big for the screen starts one.
 		*/
 
-		if (workspace.zoom_goal || editor_text_fit_selection())
+		if (
+			workspace.zoom_goal || editor_text_fit_selection() ||
+			(typeof(textedit_fit_carets) === "function" && textedit_fit_carets())
+		)
 			return ;
 
-		const	caret = editor_text_caret_screen();
+		const	caret = (
+			(typeof(textedit_follow_box) === "function" && textedit_follow_box()) ||
+			editor_text_caret_screen()
+		);
 
 		if (!caret)
 			return ;
@@ -4449,10 +4489,14 @@ function
 		style.textContent = (
 			".is_editing{outline:none !important;caret-color:#089BF7;cursor:text;" +
 			"user-select:text;-webkit-user-select:text;pointer-events:auto}" +
-			".is_editing::selection,.is_editing ::selection{background:#089BF747}"
+			".is_editing::selection,.is_editing ::selection{background:#089BF747}" +
+			"[data-vu-carets]{caret-color:transparent !important}::highlight(vu_multi){background-color:#089BF747}"
 		);
 		doc.head.appendChild(style);
 	}
+
+	if (typeof(textedit_start) === "function")
+		textedit_start(editor.editing_text);
 
 	object.dom.contentEditable = "true";
 	object.dom.classList.add("is_editing");
@@ -4496,6 +4540,10 @@ function
 
 	const	info = editor.editing_text;
 	const	object = info.object;
+
+	if (typeof(textedit_end) === "function")
+		textedit_end(info);
+
 	const	after = object.dom.innerHTML;
 
 	if (info.on_input)
@@ -4545,6 +4593,9 @@ function
 			}
 		);
 	}
+
+	if (typeof(tools_text_done) === "function")
+		tools_text_done(object);
 
 	editor_notify();
 }
@@ -7658,6 +7709,7 @@ function
 	);
 	editor.move_laid = laid.some(function(state){return (!!state);}) ? laid : null;
 	editor.move_alt = event.altKey;
+	editor.move_axis = null;
 
 	const	fast_ok = editor_fast_eligible(editor.selection);
 	const	fast_box = fast_ok ? editor_model_aabb(editor.selection) : null;
@@ -7965,7 +8017,13 @@ function
 		}
 	}
 
+	if (workspace.is_panning || workspace.space)
+		editor.panned_at = Date.now();
+
 	if (event.button !== 0 || workspace.is_panning || workspace.space)
+		return ;
+
+	if (typeof(tools_press) === "function" && tools_press(event))
 		return ;
 
 	editor.rect_cache = new Map();
@@ -8484,6 +8542,9 @@ function
 **	Puts lifted nodes back where they were. Each one goes back in front of
 **	the node that followed it; walking them from last to first (after the
 **	ones that were last in line) means that node is always back already.
+**	Nodes that followed each other go back together, in order, as one
+**	fragment: putting thousands back one by one, each in front of the one
+**	just put back, takes Chrome time growing with the square of the count.
 */
 
 function
@@ -8505,15 +8566,36 @@ function
 			host.insertBefore(object.dom, fast.layer);
 	}
 
-	for (let i = entries.length - 1; i >= 0; i--)
+	const	runs = [];
+	let		run = [];
+
+	for (let i = 0; i < entries.length; i++)
 	{
-		const	object = entries[i];
-		const	next = fast.lifted.get(object);
+		const	next = fast.lifted.get(entries[i]);
 
 		if (next === null)
 			continue ;
 
-		host.insertBefore(object.dom, next.parentNode === host ? next : fast.layer);
+		run.push(entries[i].dom);
+
+		const	after = entries[i + 1];
+
+		if (!after || next !== after.dom || fast.lifted.get(after) === null)
+		{
+			runs.push({nodes: run, next: next});
+			run = [];
+		}
+	}
+
+	for (let i = runs.length - 1; i >= 0; i--)
+	{
+		const	next = runs[i].next;
+		const	batch = document.createDocumentFragment();
+
+		for (const node of runs[i].nodes)
+			batch.appendChild(node);
+
+		host.insertBefore(batch, next.parentNode === host ? next : fast.layer);
 	}
 
 	for (const object of entries)
@@ -8767,6 +8849,7 @@ function
 
 	dx = editor_round(dx);
 	dy = editor_round(dy);
+	editor_move_cursor(event, dx, dy);
 
 	const	exclude = editor.clone_sources ? editor.selection.concat(editor.clone_sources) : editor.selection;
 	const	container = editor_container_at(world.x, world.y, exclude);
@@ -9258,6 +9341,28 @@ function
 	return (list.indexOf(object) !== place.index);
 }
 
+/*
+**	Moving shows the move arrow: with the duplicate mark while copying
+**	(Alt), otherwise the one for the axis the move is held to (Shift).
+**	Without an event (Alt pressed or let go) the last axis is kept.
+*/
+
+function
+	editor_move_cursor(event, dx, dy)
+{
+	if (event)
+		editor.move_axis = event.shiftKey && (dx === 0) !== (dy === 0) ? (dx === 0 ? "y" : "x") : null;
+
+	if (typeof(cursor_css) !== "function")
+		return ;
+
+	workspace.viewport.style.cursor = (
+		editor.move_alt ? cursor_css("move_duplicate", null, "copy")
+		: editor.move_axis ? cursor_css(editor.move_axis === "y" ? "move_vertical" : "move_horizontal", null, "move")
+		: "move"
+	);
+}
+
 function
 	editor_move_toggle_alt(alt_key)
 {
@@ -9366,6 +9471,7 @@ function
 	}
 
 	editor.move_alt = alt_key;
+	editor_move_cursor();
 
 	if (fast)
 	{
@@ -9482,7 +9588,7 @@ function
 	}
 
 	if (on.corner)
-		return (art ? cursor_css("border_radius", cursor_facing(frame, on.corner.name), "pointer") : "pointer");
+		return (art ? cursor_css("corner_radius", cursor_facing(frame, on.corner.name), "pointer") : "pointer");
 
 	if (on.rotate)
 		return (art ? cursor_css("rotate", cursor_facing(frame, on.rotate), "crosshair") : "crosshair");
@@ -9538,6 +9644,9 @@ function
 			);
 			return ;
 		}
+
+		if (typeof(tools_hover) === "function" && tools_hover(event))
+			return ;
 
 		if (editor.mode !== "idle")
 			return ;
@@ -9837,20 +9946,7 @@ function
 		dx = editor_round(dx);
 		dy = editor_round(dy);
 
-		/*
-		**	Copying (Alt) shows the duplicate cursor; held to one axis
-		**	(Shift), the arrow for that axis.
-		*/
-
-		if (typeof(cursor_css) === "function")
-		{
-			const	locked = event.shiftKey && (dx === 0) !== (dy === 0);
-
-			workspace.viewport.style.cursor = (
-				editor.move_alt ? "copy"
-				: (locked ? cursor_css(dx === 0 ? "move_vertical" : "move_horizontal", null, "default") : "default")
-			);
-		}
+		editor_move_cursor(event, dx, dy);
 
 		const	exclude = editor.clone_sources ? editor.selection.concat(editor.clone_sources) : editor.selection;
 		let		container = editor_container_at(world.x, world.y, exclude);
@@ -10429,6 +10525,17 @@ function
 	editor_double_click(event)
 {
 	/*
+	**	Clicks that moved the view (Space held, a pan) only move the view: no
+	**	text editing or media focus from them.
+	*/
+
+	if (
+		workspace.space || workspace.space_held || workspace.is_panning ||
+		Date.now() - (editor.panned_at || 0) < 700
+	)
+		return ;
+
+	/*
 	**	Inside the text being edited a double click is the browser's own
 	**	(selecting a word): editing is not started over, which would put the
 	**	caret back where the click was and drop the selection.
@@ -10483,6 +10590,9 @@ function
 
 	if (editor.editing_text)
 	{
+		if (typeof(textedit_key) === "function" && textedit_key(event))
+			return ;
+
 		if (event.key === "Escape")
 		{
 			event.preventDefault();

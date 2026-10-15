@@ -14,6 +14,11 @@
 **	  them. A tall object beside two rows of small ones is a column of its
 **	  own.
 **
+**	  spread: any sizes and spacings, one after another in a row or a
+**	  column (none overlapping that way), standing anywhere across, as
+**	  Figma offers for any such selection. Dragging a pill spaces them all
+**	  evenly by it.
+**
 **	Either way:
 **
 **	  a spacing pill sits in every gap between neighbours (a long one between
@@ -44,7 +49,8 @@ const	TIDY = {
 	dot_grab: 10,
 	row_reach: 0.8,
 	glide: 180,
-	leave: 8
+	leave: 8,
+	most: 400			// largest selection the circles and spacing pills are offered for
 };
 
 /*
@@ -159,28 +165,40 @@ function
 	if (!box || kids.indexOf(kid) < 0 || kids.length < 2)
 		return (false);
 
-	const	rect = workspace_viewport_rect();
-	const	press = tidy_local(
-		box,
-		rect.left + (editor.start_client_x - rect.left),
-		rect.top + (editor.start_client_y - rect.top)
+	editor.tidy = tidy_flow_state(
+		{kind: "flow", box: box, kids: kids}, kid, editor.start_client_x, editor.start_client_y
 	);
-	const	place = el_child_local(box.dom, kid.dom);
-
-	editor.tidy = {
-		context: {kind: "flow", box: box, kids: kids},
-		kind: "flow",
-		object: kid,
-		from: box.children.indexOf(kid),
-		snapshot: tidy_flow_snapshot(box),
-		cells: !!tidy_grid_cell_of(kid),
-		grab: {x: press.x - place.x, y: press.y - place.y}
-	};
 	editor.mode = "tidy";
 	editor.tidy_hover = null;
 	workspace.viewport.style.cursor = "grabbing";
 	tidy_drag(event);
 	return (true);
+}
+
+/*
+**	The drag of a laid-out child, by the child or by its circle alike: where
+**	every child stood (for undo and cancel) and whether the grid places them
+**	in cells (then the child swaps cells; reordering alone would move none).
+*/
+
+function
+	tidy_flow_state(context, kid, client_x, client_y)
+{
+	const	box = context.box;
+	const	press = tidy_local(box, client_x, client_y);
+	const	place = el_child_local(box.dom, kid.dom);
+
+	return (
+		{
+			context: context,
+			kind: "flow",
+			object: kid,
+			from: box.children.indexOf(kid),
+			snapshot: tidy_flow_snapshot(box),
+			cells: !!tidy_grid_cell_of(kid),
+			grab: {x: press.x - place.x, y: press.y - place.y}
+		}
+	);
 }
 
 /*
@@ -293,7 +311,9 @@ function
 			tidy_lines(stand, parent, "row", false) ||
 			tidy_lines(stand, parent, "column", false) ||
 			tidy_lines(stand, parent, "row", true) ||
-			tidy_lines(stand, parent, "column", true)
+			tidy_lines(stand, parent, "column", true) ||
+			tidy_spread(stand, parent, "row") ||
+			tidy_spread(stand, parent, "column")
 		);
 		tidy_tol = TIDY.tolerance;
 
@@ -688,6 +708,55 @@ function
 }
 
 /*
+**	Any sizes, one after another along a row ("row") or a column
+**	("column"), each starting where the one before it ends or later, and
+**	anywhere across: a lines arrangement of one line, loose (each object
+**	keeps its own place across, and the spacings may differ until a pill
+**	is dragged; gap is then their average, used when objects trade places).
+*/
+
+function
+	tidy_spread(objects, parent, major)
+{
+	const	tol = tidy_tol;
+	const	row = major === "row";
+	const	at = function(o){return (row ? o.x : o.y);};
+	const	size = function(o){return (row ? o.width : o.height);};
+	const	line = objects.slice().sort(function(p, q){return (at(p) - at(q));});
+	let		total = 0;
+
+	for (let i = 1; i < line.length; i++)
+	{
+		const	gap = at(line[i]) - (at(line[i - 1]) + size(line[i - 1]));
+
+		if (gap < -tol)
+			return (null);
+
+		total += gap;
+	}
+
+	const	gap = total / (line.length - 1);
+	const	clean = Math.abs(gap) <= tol ? 0 : gap;
+
+	return (
+		{
+			mode: "lines",
+			loose: true,
+			parent: parent,
+			major: row ? "row" : "column",
+			lines: [line],
+			order: line.slice(),
+			a0: Math.min.apply(null, line.map(function(o){return (row ? o.y : o.x);})),
+			b0: at(line[0]),
+			gap_x: row ? clean : 0,
+			gap_y: row ? 0 : clean,
+			has_x: row,
+			has_y: !row
+		}
+	);
+}
+
+/*
 **	How far a lines arrangement's spacing may go below 0 in one direction:
 **	to just short of a line (or an object in a line) no longer ending after
 **	the one before it.
@@ -759,7 +828,9 @@ function
 		{
 			const	box = tidy_box(grid, object);
 
-			places.set(object, across ? {x: a, y: b} : {x: b, y: a});
+			const	own = grid.loose ? (across ? box.x : box.y) : a;
+
+			places.set(object, across ? {x: own, y: b} : {x: b, y: own});
 			b += (across ? box.height : box.width) + (across ? grid.gap_y : grid.gap_x);
 			thick = Math.max(thick, across ? box.width : box.height);
 		}
@@ -838,7 +909,7 @@ function
 	if (editor.fast || editor.mode !== "idle")
 		return (null);
 
-	if (editor.selection.length >= 2)
+	if (editor.selection.length >= 2 && editor.selection.length <= TIDY.most)
 	{
 		const	grid = tidy_grid(editor.selection);
 
@@ -1078,7 +1149,7 @@ function
 	const	zoom = workspace.camera.zoom || 1;
 	const	across = grid.major === "column";
 	const	gap_major = across ? grid.gap_x : grid.gap_y;
-	const	gap_minor = across ? grid.gap_y : grid.gap_x;
+	const	gap_minor_all = across ? grid.gap_y : grid.gap_x;
 	const	axis_major = across ? "column" : "row";
 	const	axis_minor = across ? "row" : "column";
 	const	rect = function(a, b, size_a, size_b)
@@ -1143,8 +1214,38 @@ function
 		{
 			const	prev = tidy_box(grid, line[i - 1]);
 			const	b = across ? prev.y + prev.height : prev.x + prev.width;
-			const	band = rect(info[k].start, b + Math.min(0, gap_minor), info[k].thick, Math.abs(gap_minor));
-			const	middle = point(info[k].start + info[k].thick / 2, b + gap_minor / 2);
+			let		start = info[k].start;
+			let		thick = info[k].thick;
+			let		gap_minor = gap_minor_all;
+
+			/*
+			**	Loose: each gap its own, across where the two neighbours
+			**	face each other (between their middles when they do not).
+			*/
+
+			if (grid.loose)
+			{
+				const	next = tidy_box(grid, line[i]);
+				const	p0 = across ? prev.x : prev.y;
+				const	p1 = p0 + (across ? prev.width : prev.height);
+				const	n0 = across ? next.x : next.y;
+				const	n1 = n0 + (across ? next.width : next.height);
+				let		lo = Math.max(p0, n0);
+				let		hi = Math.min(p1, n1);
+
+				if (hi < lo)
+				{
+					lo = Math.min((p0 + p1) / 2, (n0 + n1) / 2);
+					hi = Math.max((p0 + p1) / 2, (n0 + n1) / 2);
+				}
+
+				start = lo;
+				thick = hi - lo;
+				gap_minor = (across ? next.y : next.x) - b;
+			}
+
+			const	band = rect(start, b + Math.min(0, gap_minor), thick, Math.abs(gap_minor));
+			const	middle = point(start + thick / 2, b + gap_minor / 2);
 
 			band.axis = axis_minor;
 			band.at = "m" + k + ":" + i;
@@ -1324,19 +1425,7 @@ function
 		editor.tidy = state;
 	}
 	else
-	{
-		const	kid = context.kids[zone.index];
-		const	point = tidy_local(context.box, event.clientX, event.clientY);
-		const	box = el_child_local(context.box.dom, kid.dom);
-
-		editor.tidy = {
-			context: context,
-			kind: "flow",
-			object: kid,
-			from: context.box.children.indexOf(kid),
-			grab: {x: point.x - box.x, y: point.y - box.y}
-		};
-	}
+		editor.tidy = tidy_flow_state(context, context.kids[zone.index], event.clientX, event.clientY);
 
 	editor.mode = "tidy";
 	editor.tidy_hover = null;
@@ -1726,24 +1815,46 @@ function
 	kid.dom.style.translate = "";
 
 	/*
-	**	A grid of cells: the dragged child takes the cell under the pointer,
-	**	the one there (if any) taking the cell it left.
+	**	A grid of cells: the dragged child takes the cell under the pointer
+	**	and the one that stood there takes the child's own cell. Cells passed
+	**	over on the way go back as they were, so it is a swap of two.
 	*/
 
 	if (state.cells)
 	{
 		const	cell = tidy_grid_cell_at(box, point);
 		const	from = tidy_grid_cell_of(kid);
+		const	home = state.snapshot.find(function(entry){return (entry.object === kid);}).cell;
 
-		if (cell && from && (cell.column !== from.column || cell.row !== from.row))
+		if (cell && from && home && (cell.column !== from.column || cell.row !== from.row))
 		{
-			const	other = tidy_grid_occupant(box, cell, kid);
-			const	before = tidy_rects(other ? [other.dom] : []);
+			const	place = new Map();
+
+			for (const entry of state.snapshot)
+			{
+				if (entry.object === kid || !entry.object.flow || !entry.cell)
+					continue ;
+
+				const	there = entry.cell.column === cell.column && entry.cell.row === cell.row;
+
+				place.set(entry.object, there ? home : entry.cell);
+			}
+
+			const	moving = Array.from(place.keys()).filter(
+				function(other)
+				{
+					const	now = tidy_grid_cell_of(other);
+					const	to = place.get(other);
+
+					return (!now || now.column !== to.column || now.row !== to.row);
+				}
+			);
+			const	before = tidy_rects(moving.map(function(other){return (other.dom);}));
 
 			tidy_grid_put(kid, cell);
 
-			if (other)
-				tidy_grid_put(other, from);
+			for (const other of moving)
+				tidy_grid_put(other, place.get(other));
 
 			tidy_glide(
 				before,

@@ -229,7 +229,7 @@ function
 	*/
 
 	const	hugging = has_size && typeof(css[axis.size]) === "string" && /content/.test(css[axis.size]);
-	const	measured = element ? (axis.size === "width" ? element.offsetWidth : element.offsetHeight) : NaN;
+	const	measured = hugging && element ? (axis.size === "width" ? element.offsetWidth : element.offsetHeight) : NaN;
 	const	keeps = hugging && !(Math.abs(measured - size) > 0.5);
 
 	if (has_size && !keeps)

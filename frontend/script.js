@@ -65,6 +65,7 @@ const	workspace = {
 	dom: DOM.GET.ID("workspace"),
 	content: DOM.GET.ID("content"),
 	pixels: DOM.GET.ID("pixels"),
+	grid: DOM.GET.ID("grid"),
 	viewport: DOM.GET.ID("viewport"),
 	camera: {
 		x: 0,
@@ -1860,6 +1861,7 @@ function
 
 	node.__bake = {
 		key: el_bake_key(style),
+		trusted: !object.flow && /px$/.test(style.width) && /px$/.test(style.height),
 		lx: lx, ly: ly, bw: bw, bh: bh,
 		left: vx, top: vy, width: vw, height: vh
 	};
@@ -2652,6 +2654,31 @@ function
 
 workspace.viewport.addEventListener("wheel", workspace_wheel, {passive: false});
 
+/*
+**	A grid layer is one cell larger than the view and slid by less than a
+**	cell, so panning only moves a composited layer instead of repainting
+**	the tiles. The slide is kept to whole device pixels: a layer moved by a
+**	fraction is resampled, which blurs the dots (half a pixel off at most,
+**	and never adding up).
+*/
+
+function
+	workspace_grid_place(node, cell, tx, ty)
+{
+	if (node.grid_cell !== cell)
+	{
+		node.grid_cell = cell;
+		node.style.width = "calc(100% + " + cell + "px)";
+		node.style.height = "calc(100% + " + cell + "px)";
+	}
+
+	const	dpr = workspace.dpr || 1;
+	const	dx = Math.round((((tx % cell) + cell) % cell - cell) * dpr) / dpr;
+	const	dy = Math.round((((ty % cell) + cell) % cell - cell) * dpr) / dpr;
+
+	node.style.transform = "translate(" + dx + "px, " + dy + "px)";
+}
+
 function
 	workspace_pixels_update(zoom, tx, ty)
 {
@@ -2689,7 +2716,6 @@ function
 			"linear-gradient(to bottom, #000 0px, #000 " + line + "px, transparent " + line + "px)"
 		);
 		const	size = cell + "px " + cell + "px";
-		const	place = (tx % cell) + "px " + (ty % cell) + "px";
 		const	style = workspace.pixels.style;
 
 		if (mask !== workspace.pixels_image)
@@ -2705,8 +2731,7 @@ function
 		style.opacity = (SETTINGS.pixel_grid_adaptive_alpha * ramp).toFixed(3);
 		style.webkitMaskSize = size;
 		style.maskSize = size;
-		style.webkitMaskPosition = place;
-		style.maskPosition = place;
+		workspace_grid_place(workspace.pixels, cell, tx, ty);
 		return ;
 	}
 
@@ -2734,7 +2759,7 @@ function
 	}
 
 	workspace.pixels.style.backgroundSize = cell + "px " + cell + "px";
-	workspace.pixels.style.backgroundPosition = (tx % cell) + "px " + (ty % cell) + "px";
+	workspace_grid_place(workspace.pixels, cell, tx, ty);
 }
 
 function
@@ -3254,8 +3279,10 @@ function
 	const	tx = workspace_snap(-workspace.camera.x * zoom);
 	const	ty = workspace_snap(-workspace.camera.y * zoom);
 
-	workspace.dom.style.backgroundSize = grid_size + "px " + grid_size + "px";
-	workspace.dom.style.backgroundPosition = (tx % grid_size) + "px " + (ty % grid_size) + "px";
+	if (workspace.grid.grid_cell !== grid_size)
+		workspace.grid.style.backgroundSize = grid_size + "px " + grid_size + "px";
+
+	workspace_grid_place(workspace.grid, grid_size, tx, ty);
 	workspace.content.style.transform = "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
 	workspace.content_scale = scale;
 	workspace_pixels_update(zoom, tx, ty);
@@ -3338,7 +3365,7 @@ function
 function
 	workspace_space_sync()
 {
-	workspace_space_apply(workspace.space_held && !workspace_space_busy());
+	workspace_space_apply((workspace.space_held || workspace.hand) && !workspace_space_busy());
 }
 
 function
@@ -3365,7 +3392,7 @@ function
 		return ;
 
 	workspace.space_held = false;
-	workspace_space_apply(false);
+	workspace_space_sync();
 
 	if (typeof(editor_replay_pointer) === "function")
 		editor_replay_pointer();
@@ -3378,7 +3405,7 @@ window.addEventListener(
 	function()
 	{
 		workspace.space_held = false;
-		workspace_space_apply(false);
+		workspace_space_sync();
 	}
 );
 

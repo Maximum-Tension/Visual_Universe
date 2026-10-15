@@ -70,7 +70,14 @@ function
 */
 
 const	OVERLAY_VAST = 4096;
-const	OVERLAY_STRIPES = {tile: 0, reach: 32};
+const	OVERLAY_STRIPES = {tile: 0, reach: 32, view_w: 0, view_h: 0};
+
+function
+	overlay_var(node, name, value)
+{
+	if (node.style.getPropertyValue(name) !== value)
+		node.style.setProperty(name, value);
+}
 
 function
 	overlay_stripes(node, x, y, width, height, angle)
@@ -88,8 +95,8 @@ function
 	const	c = Math.cos(radians);
 	const	s = Math.sin(radians);
 	const	reach = OVERLAY_STRIPES.reach;
-	const	view_w = overlay.dom ? overlay.dom.clientWidth : window.innerWidth;
-	const	view_h = overlay.dom ? overlay.dom.clientHeight : window.innerHeight;
+	const	view_w = OVERLAY_STRIPES.view_w || window.innerWidth;
+	const	view_h = OVERLAY_STRIPES.view_h || window.innerHeight;
 	const	corners = [[-reach, -reach], [view_w + reach, -reach], [view_w + reach, view_h + reach], [-reach, view_h + reach]];
 	let		x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
 
@@ -113,7 +120,7 @@ function
 
 	if (x1 <= x0 || y1 <= y0)
 	{
-		node.style.setProperty("--stripes_side", "0px");
+		overlay_var(node, "--stripes_side", "0px");
 		return ;
 	}
 
@@ -133,10 +140,10 @@ function
 	const	sy = mx * s + my * c - side / 2;
 	const	wrap = function(value){return (((-value % tile) + tile) % tile);};
 
-	node.style.setProperty("--stripes_left", (mx - side / 2 - border_left) + "px");
-	node.style.setProperty("--stripes_top", (my - side / 2 - border_top) + "px");
-	node.style.setProperty("--stripes_side", side + "px");
-	node.style.setProperty("--stripes_shift", wrap(sx) + "px " + wrap(sy) + "px");
+	overlay_var(node, "--stripes_left", (mx - side / 2 - border_left) + "px");
+	overlay_var(node, "--stripes_top", (my - side / 2 - border_top) + "px");
+	overlay_var(node, "--stripes_side", side + "px");
+	overlay_var(node, "--stripes_shift", wrap(sx) + "px " + wrap(sy) + "px");
 }
 
 
@@ -385,6 +392,13 @@ function
 	overlay_render()
 {
 	const	data = editor_overlay();
+
+	// The overlay fills the viewport, whose size is kept (reading the
+	// overlay's own would lay out the page after every move).
+	const	view = workspace_viewport_rect();
+
+	OVERLAY_STRIPES.view_w = view.width;
+	OVERLAY_STRIPES.view_h = view.height;
 
 	overlay_reset();
 
@@ -811,6 +825,9 @@ function
 	}
 
 	overlay_trim();
+
+	if (typeof(textedit_render) === "function")
+		textedit_render();
 }
 
 

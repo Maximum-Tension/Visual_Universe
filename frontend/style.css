@@ -32,12 +32,28 @@ body
 
 #workspace
 {
+	   width: 100%;
+	  height: 100%;
+	position: relative;
+	overflow: hidden;
+}
+
+/*
+**	The dot grid is its own layer, a cell larger than the view and moved by
+**	a transform (see workspace_grid_place), so a pan does not repaint it.
+*/
+
+#grid
+{
+	        position: absolute;
+	            left: 0;
+	             top: 0;
 	           width: 100%;
 	          height: 100%;
-	        position: relative;
-	        overflow: hidden;
 	 background-size: 20px 20px;
 	background-image: radial-gradient(#474747 1px, transparent 1px);
+	     will-change: transform;
+	  pointer-events: none;
 }
 
 #content > *
@@ -46,28 +62,16 @@ body
 }
 
 /*
-**	Containment is only for the objects the editor places itself (at whole
-**	pixels). Chrome snaps the paint position of a contained box to a whole
-**	pixel but keeps its fractional size, so on children that their parent
-**	lays out (flex or grid items at widths like 109.33px) it opened 1px
-**	seams between neighbours. Those, and anything nested inside an object,
-**	are left uncontained, as they would be on a normal page.
+**	No CSS containment on objects: Chrome gives every contained box its own
+**	property nodes, and with thousands in view, merging them into layers
+**	cost ~15 ms on every frame of a pan. Objects are absolute (their own
+**	formatting context) with a z-index (their own stacking context)
+**	already. Leaves keep the clip to their box that containment gave them.
 */
 
-#content .obj_placed:not(.is_editing)
+#content .obj_placed:not(.obj_holds):not(.is_editing)
 {
-	contain: layout style paint;
-}
-
-/*
-**	Paint containment clips to the box, which a page in a browser does not:
-**	children turned past the edge or dragged across it would be cut. Boxes
-**	holding children are contained without it.
-*/
-
-#content .obj_placed.obj_holds:not(.is_editing)
-{
-	contain: layout style;
+	overflow: clip;
 }
 
 #content
@@ -89,6 +93,7 @@ body
 	         width: 100%;
 	        height: 100%;
 	       display: none;
+	   will-change: transform;
 	pointer-events: none;
 }
 
@@ -99,6 +104,19 @@ body
 	      overflow: hidden;
 	    background: #ffffff;
 	   will-change: transform;
+	pointer-events: none;
+}
+
+/*
+**	The editor finds objects itself (spatial index); none of them needs the
+**	browser's hit testing unless it is being used (text being edited, media
+**	in focus: their own rules or inline styles turn it back on). This keeps
+**	the element under the pointer the workspace itself, so the cursor is not
+**	looked up again for every object passing under it.
+*/
+
+#content *
+{
 	pointer-events: none;
 }
 

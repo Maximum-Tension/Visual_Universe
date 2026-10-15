@@ -31,6 +31,7 @@
 		const	MAX_FRAME_TIME = 0.05;
 		const	MUTATION_REFRESH_MS = 100;
 		const	HIDE_CLASS = "dynamic_cursor_hidden";
+		const	READ_ATTRIBUTE = "data-dynamic-cursor-read";
 		const	SWING_PRESETS =
 		{
 			smooth:
@@ -415,6 +416,14 @@
 		}
 
 		function
+			cursor_declarations(text)
+		{
+			const	found = (text || "").match(/(?:^|;)\s*(?:cursor|--[\w-]+)\s*:[^;]*/gi);
+
+			return (found ? found.join(";") : "");
+		}
+
+		function
 			has_scrollbar(element)
 		{
 			return (
@@ -512,6 +521,10 @@
 			let	pending_dy = 0;
 			let	pointer_inside = false;
 			let	scale = 1;
+			let	scrollbar_element = null;
+			let	mutation_restyle = false;
+			let	capture_target = null;
+			let	scrollbar_cached = false;
 			let	target = null;
 			let	target_styles = null;
 			let	styles_dirty = true;
@@ -533,10 +546,12 @@
 					return ;
 
 				hide_style = document.createElement("style");
+				const	shown = ":not([" + READ_ATTRIBUTE + "])";
+
 				hide_style.textContent = (
-					"html." + HIDE_CLASS + ", html." + HIDE_CLASS + " *," +
-					"html." + HIDE_CLASS + " *::before," +
-					"html." + HIDE_CLASS + " *::after" +
+					"html." + HIDE_CLASS + shown + ", html." + HIDE_CLASS + " " + shown + "," +
+					"html." + HIDE_CLASS + " " + shown + "::before," +
+					"html." + HIDE_CLASS + " " + shown + "::after" +
 					"{cursor: none !important;}"
 				);
 				document.head.appendChild(hide_style);
@@ -580,7 +595,7 @@
 					observer = new MutationObserver(on_mutation);
 					observer.observe(
 						document.documentElement,
-						{subtree: true, childList: true, attributes: true}
+						{subtree: true, childList: true, attributes: true, attributeOldValue: true}
 					);
 				}
 			}
@@ -629,7 +644,17 @@
 			function
 				read_styles(element)
 			{
-				hide_style.disabled = true;
+				// The sheet hiding the native cursor skips elements with this
+				// attribute. Lifting it from the element and its ancestors only
+				// (not disabling the sheet, which restyles every element on the
+				// page) is enough to read the cursor they give it.
+				const	chain = [];
+
+				for (let node = element; node && node.nodeType === 1; node = flat_parent(node))
+				{
+					node.setAttribute(READ_ATTRIBUTE, "");
+					chain.push(node);
+				}
 
 				const	computed = window.getComputedStyle(element);
 				const	result =
@@ -640,8 +665,22 @@
 					user_select: computed.userSelect || computed.webkitUserSelect
 				};
 
-				hide_style.disabled = false;
+				for (const node of chain)
+					node.removeAttribute(READ_ATTRIBUTE);
+
 				return (result);
+			}
+
+			function
+				flat_parent(node)
+			{
+				if (node.assignedSlot)
+					return (node.assignedSlot);
+
+				if (node.parentElement)
+					return (node.parentElement);
+
+				return (node.parentNode && node.parentNode.host ? node.parentNode.host : null);
 			}
 
 			function
@@ -665,10 +704,18 @@
 			function
 				resolve(element, styles)
 			{
-				depends_on_position = has_scrollbar(element) ||
+				// has_scrollbar forces a layout; it only changes with the
+				// element (or a scroll / resize, which clear the cache).
+				if (element !== scrollbar_element)
+				{
+					scrollbar_element = element;
+					scrollbar_cached = has_scrollbar(element);
+				}
+
+				depends_on_position = scrollbar_cached ||
 					element === document.documentElement;
 
-				if (is_over_scrollbar(element, pointer_x, pointer_y))
+				if (depends_on_position && is_over_scrollbar(element, pointer_x, pointer_y))
 					return ({mode: "native"});
 
 				for (const	part of split_cursor_list(styles.cursor))
@@ -828,7 +875,11 @@
 
 				if (needs_hit_test)
 				{
-					const	element = deep_element_from_point(pointer_x, pointer_y);
+					const	element = (
+						capture_target && capture_target.isConnected
+						? capture_target
+						: deep_element_from_point(pointer_x, pointer_y)
+					);
 
 					needs_hit_test = false;
 
@@ -918,6 +969,15 @@
 				pointer_x = event.clientX;
 				pointer_y = event.clientY;
 
+				// While an element holds the pointer capture (a drag), it is
+				// the target throughout, as the browser has it; hit tests
+				// would flip between it and what passes under the pointer.
+				capture_target = (
+					element && element.hasPointerCapture &&
+					event.pointerId !== undefined && element.hasPointerCapture(event.pointerId)
+					? element : null
+				);
+
 				if (element !== target)
 				{
 					target = element && element.nodeType === 1 ? element : null;
@@ -929,8 +989,11 @@
 			}
 
 			function
-				on_pointer_button()
+				on_pointer_button(event)
 			{
+				if (event && event.type === "pointerup")
+					capture_target = null;
+
 				styles_dirty = true;
 				needs_resolve = true;
 				wake();
@@ -946,6 +1009,7 @@
 			function
 				on_scroll()
 			{
+				scrollbar_element = null;
 				needs_hit_test = true;
 				wake();
 			}
@@ -962,7 +1026,52 @@
 					}
 				}
 
-				if (!pointer_inside || mutation_timer)
+				if (!pointer_inside)
+					return ;
+
+				// Only changes that can touch the cursor under the pointer: on
+				// the element itself or above it (re-read the cursor), or added
+				// / removed elements (a hit test, which re-reads only if the
+				// element under the pointer changed).
+				let	restyle = !target;
+				let	retest = false;
+
+				for (const record of records)
+				{
+					const	node = record.target;
+
+					if (record.attributeName === READ_ATTRIBUTE)
+						continue ;
+
+					if (record.type === "childList")
+					{
+						if (record.addedNodes.length || record.removedNodes.length)
+							retest = true;
+
+						continue ;
+					}
+
+					// A style change that leaves cursor and custom properties
+					// alone (a transform, a size) cannot change the cursor.
+					if (
+						record.attributeName === "style" &&
+						cursor_declarations(record.oldValue) === cursor_declarations(node.getAttribute("style"))
+					)
+						continue ;
+
+					if (node === target || (node && node.nodeType === 1 && target && node.contains(target)))
+					{
+						restyle = true;
+						break ;
+					}
+				}
+
+				if (!restyle && !retest)
+					return ;
+
+				mutation_restyle = mutation_restyle || restyle;
+
+				if (mutation_timer)
 					return ;
 
 				const	wait = Math.max(0, last_mutation_refresh + MUTATION_REFRESH_MS - Date.now());
@@ -972,7 +1081,11 @@
 					{
 						mutation_timer = 0;
 						last_mutation_refresh = Date.now();
-						styles_dirty = true;
+
+						if (mutation_restyle)
+							styles_dirty = true;
+
+						mutation_restyle = false;
 						needs_hit_test = true;
 						wake();
 					},
@@ -983,6 +1096,7 @@
 			function
 				refresh_everything()
 			{
+				scrollbar_element = null;
 				styles_dirty = true;
 				needs_hit_test = true;
 				current = null;

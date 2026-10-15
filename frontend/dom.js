@@ -193,7 +193,7 @@ function
 		x += box.left;
 		y += box.top;
 		node = (
-			typeof(node.offsetParent) !== "undefined" && node.offsetParent
+			!box.trusted && typeof(node.offsetParent) !== "undefined" && node.offsetParent
 			? node.offsetParent
 			: node.parentElement
 		);
@@ -259,11 +259,16 @@ function
 {
 	const	bake = element.__bake;
 
-	if (!bake || typeof(element.offsetWidth) !== "number" || !element.style)
+	if (!bake || !("offsetWidth" in element) || !element.style)
 		return (null);
 
 	if (el_bake_key(element.style) !== bake.key)
 		return (null);
+
+	// A placed box sized in pixels is where its bake put it; checking that
+	// against the layout would force a layout of the whole page.
+	if (bake.trusted)
+		return ({left: bake.left, top: bake.top, width: bake.width, height: bake.height, trusted: true});
 
 	if (!element.offsetParent || element.offsetParent !== element.parentElement)
 		return (null);
@@ -430,10 +435,31 @@ function
 
 	const	view = element.ownerDocument.defaultView;
 	const	computed = view ? view.getComputedStyle(element) : null;
-	const	width = computed ? parseFloat(computed.width) : NaN;
-	const	height = computed ? parseFloat(computed.height) : NaN;
-	const	left = computed ? parseFloat(computed.left) : NaN;
-	const	top = computed ? parseFloat(computed.top) : NaN;
+	let		width = computed ? parseFloat(computed.width) : NaN;
+	let		height = computed ? parseFloat(computed.height) : NaN;
+	let		left = computed ? parseFloat(computed.left) : NaN;
+	let		top = computed ? parseFloat(computed.top) : NaN;
+
+	/*
+	**	No offset sizes (an <svg>): the computed size is the content box and
+	**	the computed left / top are before the margin, while every other
+	**	element gives its border box, past the margin. Padding, borders and
+	**	margins are added, or each one written moves or shrinks it again.
+	*/
+
+	if (computed && computed.position !== "static")
+	{
+		left += parseFloat(computed.marginLeft) || 0;
+		top += parseFloat(computed.marginTop) || 0;
+	}
+
+	if (computed && computed.boxSizing !== "border-box")
+	{
+		const	px = function(name){return (parseFloat(computed[name]) || 0);};
+
+		width += px("paddingLeft") + px("paddingRight") + px("borderLeftWidth") + px("borderRightWidth");
+		height += px("paddingTop") + px("paddingBottom") + px("borderTopWidth") + px("borderBottomWidth");
+	}
 
 	if (!isNaN(width) && !isNaN(height) && !isNaN(left) && !isNaN(top))
 		return ({left: left, top: top, width: width, height: height});
@@ -477,6 +503,37 @@ function
 	);
 }
 
+const	EL_MARGIN_SIDES = ["margin-top", "margin-right", "margin-bottom", "margin-left"];
+
+/*
+**	Margins set in lengths, from the typed computed values: getComputedStyle
+**	gives used margins, and for some sides of a box that means laying out the
+**	whole page first (every frame of a drag, with thousands of objects).
+**	Null when a side is a percentage or auto, which do need the layout.
+*/
+
+function
+	el_typed_margins(element)
+{
+	if (typeof(element.computedStyleMap) !== "function")
+		return (null);
+
+	const	map = element.computedStyleMap();
+	const	out = [];
+
+	for (const name of EL_MARGIN_SIDES)
+	{
+		const	value = map.get(name);
+
+		if (!value || value.unit !== "px")
+			return (null);
+
+		out.push(value.value);
+	}
+
+	return (out);
+}
+
 function
 	el_margins(element)
 {
@@ -487,8 +544,13 @@ function
 	if (!view)
 		return ({top: 0, right: 0, bottom: 0, left: 0});
 
-	const	style = view.getComputedStyle(element);
 	const	scale = el_scale(element);
+	const	typed = el_typed_margins(element);
+
+	if (typed)
+		return ({top: typed[0] / scale, right: typed[1] / scale, bottom: typed[2] / scale, left: typed[3] / scale});
+
+	const	style = view.getComputedStyle(element);
 
 	return (
 		{
