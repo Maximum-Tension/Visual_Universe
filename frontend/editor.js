@@ -5013,7 +5013,7 @@ const	SPACE_JOIN = false;
 
 const	SUBPIXEL = {
 	enabled: true,
-	min_zoom: 8,
+	min_zoom: 40,
 	step: 0.5,
 	magnet: 2.5,
 	magnet_max: 0.3
@@ -10078,205 +10078,242 @@ function
 
 	if (editor.mode === "resize")
 	{
-		if (editor.selection.length === 1)
+		editor_resize_move(world, event);
+		editor_resize_cursor();
+	}
+}
+
+function
+	editor_resize_move(world, event)
+{
+	if (editor.selection.length === 1)
+	{
+		editor_resize_single(
+			editor.selection[0], editor.origin_geometry[0],
+			world, editor.handle, event
+		);
+
+		const	object = editor.selection[0];
+
+		if (!event.shiftKey && editor_world_angle(object) === 0)
 		{
-			editor_resize_single(
-				editor.selection[0], editor.origin_geometry[0],
-				world, editor.handle, event
+			const	edges = {
+				x: editor.handle.indexOf("w") >= 0 ? "min" : (editor.handle.indexOf("e") >= 0 ? "max" : null),
+				y: editor.handle.indexOf("n") >= 0 ? "min" : (editor.handle.indexOf("s") >= 0 ? "max" : null)
+			};
+			const	box = editor_model_aabb(editor.selection);
+			const	snap = editor_snap_rect(
+				box, editor.selection,
+				edges.x === null, edges.y === null, true, edges
 			);
 
-			const	object = editor.selection[0];
-
-			if (!event.shiftKey && editor_world_angle(object) === 0)
+			if (snap.dx)
 			{
-				const	edges = {
-					x: editor.handle.indexOf("w") >= 0 ? "min" : (editor.handle.indexOf("e") >= 0 ? "max" : null),
-					y: editor.handle.indexOf("n") >= 0 ? "min" : (editor.handle.indexOf("s") >= 0 ? "max" : null)
-				};
-				const	box = editor_model_aabb(editor.selection);
-				const	snap = editor_snap_rect(
-					box, editor.selection,
+				if (edges.x === "max")
+				{
+					object.width += event.altKey ? snap.dx * 2 : snap.dx;
+
+					if (event.altKey)
+						object.x -= snap.dx;
+				}
+				else if (edges.x === "min")
+				{
+					object.x += snap.dx;
+					object.width -= event.altKey ? snap.dx * 2 : snap.dx;
+				}
+			}
+
+			if (snap.dy)
+			{
+				if (edges.y === "max")
+				{
+					object.height += event.altKey ? snap.dy * 2 : snap.dy;
+
+					if (event.altKey)
+						object.y -= snap.dy;
+				}
+				else if (edges.y === "min")
+				{
+					object.y += snap.dy;
+					object.height -= event.altKey ? snap.dy * 2 : snap.dy;
+				}
+			}
+
+			object.width = Math.max(1, object.width);
+			object.height = Math.max(1, object.height);
+
+			if (snap.dx || snap.dy)
+			{
+				const	settled = editor_model_aabb(editor.selection);
+
+				editor_snap_rect(
+					settled, editor.selection,
 					edges.x === null, edges.y === null, true, edges
 				);
-
-				if (snap.dx)
-				{
-					if (edges.x === "max")
-					{
-						object.width += event.altKey ? snap.dx * 2 : snap.dx;
-
-						if (event.altKey)
-							object.x -= snap.dx;
-					}
-					else if (edges.x === "min")
-					{
-						object.x += snap.dx;
-						object.width -= event.altKey ? snap.dx * 2 : snap.dx;
-					}
-				}
-
-				if (snap.dy)
-				{
-					if (edges.y === "max")
-					{
-						object.height += event.altKey ? snap.dy * 2 : snap.dy;
-
-						if (event.altKey)
-							object.y -= snap.dy;
-					}
-					else if (edges.y === "min")
-					{
-						object.y += snap.dy;
-						object.height -= event.altKey ? snap.dy * 2 : snap.dy;
-					}
-				}
-
-				object.width = Math.max(1, object.width);
-				object.height = Math.max(1, object.height);
-
-				if (snap.dx || snap.dy)
-				{
-					const	settled = editor_model_aabb(editor.selection);
-
-					editor_snap_rect(
-						settled, editor.selection,
-						edges.x === null, edges.y === null, true, edges
-					);
-				}
 			}
-			else
-			{
-				editor.guides = [];
-			editor.gap_marks = [];
-			}
-
-			editor_commit_selection();
-			workspace_bake_objects(editor.selection);
-			return ;
 		}
-
-		const	frame = editor.origin_frame;
-		const	handle = editor.handle;
-
-		if (frame.angle)
+		else
 		{
-			editor_resize_turned(frame, handle, world, event);
-			return ;
-		}
-
-		const	box = {
-			base_left: frame.corners[0].x,
-			base_top: frame.corners[0].y,
-			base_right: frame.corners[2].x,
-			base_bottom: frame.corners[2].y,
-			left: frame.corners[0].x,
-			top: frame.corners[0].y,
-			right: frame.corners[2].x,
-			bottom: frame.corners[2].y
-		};
-		const	cx = box.base_left + frame.width / 2;
-		const	cy = box.base_top + frame.height / 2;
-
-		if (handle.indexOf("w") >= 0)
-			box.left = world.x;
-
-		if (handle.indexOf("e") >= 0)
-			box.right = world.x;
-
-		if (handle.indexOf("n") >= 0)
-			box.top = world.y;
-
-		if (handle.indexOf("s") >= 0)
-			box.bottom = world.y;
-
-		if (event.altKey)
-		{
-			if (handle.indexOf("w") >= 0)
-				box.right = cx + (cx - box.left);
-
-			if (handle.indexOf("e") >= 0)
-				box.left = cx - (box.right - cx);
-
-			if (handle.indexOf("n") >= 0)
-				box.bottom = cy + (cy - box.top);
-
-			if (handle.indexOf("s") >= 0)
-				box.top = cy - (box.bottom - cy);
-		}
-
-		if (event.shiftKey && frame.width > 0 && frame.height > 0)
-		{
-			const	fit = editor_resize_aspect(
-				box, handle, frame.width, frame.height, event.altKey
-			);
-
-			box.left = fit.left;
-			box.right = fit.right;
-			box.top = fit.top;
-			box.bottom = fit.bottom;
-		}
-
-		const	sx = frame.width  > 0 ? (box.right - box.left) / frame.width  : 1;
-		const	sy = frame.height > 0 ? (box.bottom - box.top) / frame.height : 1;
-		const	anchor_x = (
-			event.altKey
-			? cx
-			: (handle.indexOf("w") >= 0
-				? box.base_right
-				: (handle.indexOf("e") >= 0 ? box.base_left : cx))
-		);
-		const	anchor_y = (
-			event.altKey
-			? cy
-			: (handle.indexOf("n") >= 0
-				? box.base_bottom
-				: (handle.indexOf("s") >= 0 ? box.base_top : cy))
-		);
-
-		for (let i = 0; i < editor.selection.length; i++)
-		{
-			const	object = editor.selection[i];
-			const	base = editor.origin_geometry[i];
-			const	origin = editor_to_world(object.parent, 0, 0);
-			const	w0 = origin.x + base.x;
-			const	w1 = origin.x + base.x + base.width;
-			const	h0 = origin.y + base.y;
-			const	h1 = origin.y + base.y + base.height;
-			const	nx0 = anchor_x + (w0 - anchor_x) * sx;
-			const	nx1 = anchor_x + (w1 - anchor_x) * sx;
-			const	ny0 = anchor_y + (h0 - anchor_y) * sy;
-			const	ny1 = anchor_y + (h1 - anchor_y) * sy;
-			const	fit_x = editor_scale_span(
-				nx0 - origin.x, nx1 - origin.x, base.x, base.x + base.width
-			);
-			const	fit_y = editor_scale_span(
-				ny0 - origin.y, ny1 - origin.y, base.y, base.y + base.height
-			);
-
-			object.x = fit_x.low;
-			object.y = fit_y.low;
-			object.width = fit_x.high - fit_x.low;
-			object.height = fit_y.high - fit_y.low;
-
-			/*
-			**	The selection turned over on an axis turns each object over
-			**	too; mirroring a turned object also reverses its turn.
-			*/
-
-			object.flip_x = (sx < 0) !== !!base.flip_x;
-			object.flip_y = (sy < 0) !== !!base.flip_y;
-			object.rotation = ((sx < 0) !== (sy < 0)) ? -(base.rotation || 0) : (base.rotation || 0);
-
-			if (event.ctrlKey)
-				editor_resize_children(object, base, Math.abs(sx), Math.abs(sy));
-			else
-				for (let c = 0; c < object.children.length; c++)
-					editor_restore(object.children[c], base.children[c]);
+			editor.guides = [];
+		editor.gap_marks = [];
 		}
 
 		editor_commit_selection();
 		workspace_bake_objects(editor.selection);
 		return ;
+	}
+
+	const	frame = editor.origin_frame;
+	const	handle = editor.handle;
+
+	if (frame.angle)
+	{
+		editor_resize_turned(frame, handle, world, event);
+		return ;
+	}
+
+	const	box = {
+		base_left: frame.corners[0].x,
+		base_top: frame.corners[0].y,
+		base_right: frame.corners[2].x,
+		base_bottom: frame.corners[2].y,
+		left: frame.corners[0].x,
+		top: frame.corners[0].y,
+		right: frame.corners[2].x,
+		bottom: frame.corners[2].y
+	};
+	const	cx = box.base_left + frame.width / 2;
+	const	cy = box.base_top + frame.height / 2;
+
+	if (handle.indexOf("w") >= 0)
+		box.left = world.x;
+
+	if (handle.indexOf("e") >= 0)
+		box.right = world.x;
+
+	if (handle.indexOf("n") >= 0)
+		box.top = world.y;
+
+	if (handle.indexOf("s") >= 0)
+		box.bottom = world.y;
+
+	if (event.altKey)
+	{
+		if (handle.indexOf("w") >= 0)
+			box.right = cx + (cx - box.left);
+
+		if (handle.indexOf("e") >= 0)
+			box.left = cx - (box.right - cx);
+
+		if (handle.indexOf("n") >= 0)
+			box.bottom = cy + (cy - box.top);
+
+		if (handle.indexOf("s") >= 0)
+			box.top = cy - (box.bottom - cy);
+	}
+
+	if (event.shiftKey && frame.width > 0 && frame.height > 0)
+	{
+		const	fit = editor_resize_aspect(
+			box, handle, frame.width, frame.height, event.altKey
+		);
+
+		box.left = fit.left;
+		box.right = fit.right;
+		box.top = fit.top;
+		box.bottom = fit.bottom;
+	}
+
+	const	sx = frame.width  > 0 ? (box.right - box.left) / frame.width  : 1;
+	const	sy = frame.height > 0 ? (box.bottom - box.top) / frame.height : 1;
+	const	anchor_x = (
+		event.altKey
+		? cx
+		: (handle.indexOf("w") >= 0
+			? box.base_right
+			: (handle.indexOf("e") >= 0 ? box.base_left : cx))
+	);
+	const	anchor_y = (
+		event.altKey
+		? cy
+		: (handle.indexOf("n") >= 0
+			? box.base_bottom
+			: (handle.indexOf("s") >= 0 ? box.base_top : cy))
+	);
+
+	for (let i = 0; i < editor.selection.length; i++)
+	{
+		const	object = editor.selection[i];
+		const	base = editor.origin_geometry[i];
+		const	origin = editor_to_world(object.parent, 0, 0);
+		const	w0 = origin.x + base.x;
+		const	w1 = origin.x + base.x + base.width;
+		const	h0 = origin.y + base.y;
+		const	h1 = origin.y + base.y + base.height;
+		const	nx0 = anchor_x + (w0 - anchor_x) * sx;
+		const	nx1 = anchor_x + (w1 - anchor_x) * sx;
+		const	ny0 = anchor_y + (h0 - anchor_y) * sy;
+		const	ny1 = anchor_y + (h1 - anchor_y) * sy;
+		const	fit_x = editor_scale_span(
+			nx0 - origin.x, nx1 - origin.x, base.x, base.x + base.width
+		);
+		const	fit_y = editor_scale_span(
+			ny0 - origin.y, ny1 - origin.y, base.y, base.y + base.height
+		);
+
+		object.x = fit_x.low;
+		object.y = fit_y.low;
+		object.width = fit_x.high - fit_x.low;
+		object.height = fit_y.high - fit_y.low;
+
+		/*
+		**	The selection turned over on an axis turns each object over
+		**	too; mirroring a turned object also reverses its turn.
+		*/
+
+		object.flip_x = (sx < 0) !== !!base.flip_x;
+		object.flip_y = (sy < 0) !== !!base.flip_y;
+		object.rotation = ((sx < 0) !== (sy < 0)) ? -(base.rotation || 0) : (base.rotation || 0);
+
+		if (event.ctrlKey)
+			editor_resize_children(object, base, Math.abs(sx), Math.abs(sy));
+		else
+			for (let c = 0; c < object.children.length; c++)
+				editor_restore(object.children[c], base.children[c]);
+	}
+
+	editor_commit_selection();
+	workspace_bake_objects(editor.selection);
+	return ;
+}
+
+/*
+**	Dragged past the opposite side, the object turns over and the handle
+**	being dragged is now the mirrored one: the cursor follows.
+*/
+
+function
+	editor_resize_cursor()
+{
+	const	object = editor.selection[0];
+	const	base = editor.origin_geometry ? editor.origin_geometry[0] : null;
+	let		handle = editor.handle;
+
+	if (!object || !base || !handle || typeof(cursor_css) !== "function")
+		return ;
+
+	if (!!object.flip_x !== !!base.flip_x)
+		handle = handle.replace(/[ew]/, function(side){return (side === "e" ? "w" : "e");});
+
+	if (!!object.flip_y !== !!base.flip_y)
+		handle = handle.replace(/[ns]/, function(side){return (side === "n" ? "s" : "n");});
+
+	const	cursor = cursor_css("resize", cursor_facing(editor_frame(), handle), HANDLE_CURSOR[handle]);
+
+	if (cursor !== editor.resize_cursor)
+	{
+		editor.resize_cursor = cursor;
+		workspace.viewport.style.cursor = cursor;
 	}
 }
 

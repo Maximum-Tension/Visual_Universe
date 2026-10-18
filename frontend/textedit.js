@@ -36,6 +36,7 @@ const	TEXTEDIT = {
 	word: /[\p{L}\p{N}_]/u,
 	highlight: "vu_multi",
 	soft: "#089BF7",	// soft_selection's colour (its layer's opacity is in editor.css)
+	multi_click: 500,	// ms between clicks that make a Ctrl + double / triple click
 	settle: 120,		// ms after the camera stops before the selection is measured again
 	soft_scale: 2.5,	// ...unless only zoomed in up to this much and moved little: left as it is
 	soft_line: 60,		// px: the selection is drawn no bigger than lines this tall, then scaled
@@ -57,6 +58,19 @@ function
 	const	segs = [];
 	let		text = "";
 	let		pending = false;
+	let		tail_nl = false;
+	const	keep = !!root.__vu_keep;
+
+	/*
+	**	Where line breaks are kept, a "\n" ending the text just before a
+	**	block starts or ends is not drawn as a line of its own (the block's
+	**	edge is the break): no virtual line there.
+	*/
+
+	const	edge = function()
+	{
+		pending = pending || (text.length > 0 && !(keep && tail_nl));
+	};
 	const	brk = function()
 	{
 		if (!pending)
@@ -65,6 +79,7 @@ function
 		segs.push({virtual: true, start: text.length, len: 1});
 		text += "\n";
 		pending = false;
+		tail_nl = false;
 	};
 	const	visit = function(node)
 	{
@@ -78,6 +93,7 @@ function
 				brk();
 				segs.push({node: child, start: text.length, len: child.data.length});
 				text += child.data;
+				tail_nl = child.data.charCodeAt(child.data.length - 1) === 10;
 			}
 			else if (child.nodeType !== 1)
 				continue ;
@@ -90,12 +106,14 @@ function
 
 				if (!tail)
 					text += "\n";
+
+				tail_nl = false;
 			}
 			else if (TEXTEDIT.blocks.test(child.nodeName))
 			{
-				pending = pending || text.length > 0;
+				edge();
 				visit(child);
-				pending = pending || text.length > 0;
+				edge();
 			}
 			else
 				visit(child);
@@ -506,7 +524,9 @@ function
 			return (c.from + shift + Math.max(0, Math.min(size, offset - c.from)));
 		};
 
-		if (c.keep)
+		if (c.select)
+			out.push({anchor: c.from + shift + c.select.anchor, head: c.from + shift + c.select.head, primary: plan.sel.primary});
+		else if (c.keep)
 			out.push({anchor: place(plan.sel.anchor), head: place(plan.sel.head), primary: plan.sel.primary});
 		else
 			out.push({anchor: caret, head: caret, primary: plan.sel.primary});
@@ -1245,11 +1265,25 @@ function
 
 	const	frame = textedit_frame(info.object);
 	const	out = sels.map(function(sel){return ({anchor: sel.anchor, head: sel.head, primary: false});});
+	const	te = info.te;
 	let		lead = null;
+
+	/*
+	**	Presses in a row keep each column's place along the line from the
+	**	caret it began from: a short line in between puts its caret at its
+	**	end, and the next line still lines up with the first (as in Sublime).
+	*/
+
+	const	goals = te.line_goals && te.line_goals_version === te.version ? te.line_goals : new Map();
 
 	for (const sel of sels)
 	{
 		const	spot = textedit_spot(info, model, frame, sel.head);
+
+		if (spot && !goals.has(sel.head))
+			goals.set(sel.head, spot.x);
+
+		const	goal = goals.has(sel.head) ? goals.get(sel.head) : (spot ? spot.x : null);
 		let		head = textedit_modify(
 			info, model, {anchor: sel.head, head: sel.head}, false, step < 0 ? "backward" : "forward", "line"
 		);
@@ -1267,12 +1301,15 @@ function
 		if (there && Math.abs(there.y - spot.y) < Math.max(1, spot.height / 3))
 			continue ;
 
-		if (spot)
+		if (goal !== null)
 		{
-			const	along = textedit_along(info, model, frame, head, spot.x);
+			const	along = textedit_along(info, model, frame, head, goal);
 
 			if (along !== null)
 				head = along;
+
+			if (!goals.has(head))
+				goals.set(head, goal);
 		}
 
 		out.push({anchor: head, head: head, primary: false});
@@ -1291,7 +1328,69 @@ function
 		sel.primary = sel.head === lead && sel.anchor === lead;
 
 	textedit_set(info, model, out);
+	te.line_goals = goals;
+	te.line_goals_version = te.version;
 	editor_text_follow(false);
+}
+
+/*
+**	Tab: a tab character in place of each selection, or, for a selection
+**	over several lines, a tab at the start of each of its lines. Shift +
+**	Tab takes one indent (a tab, or up to four spaces) off the start of
+**	the lines each selection touches. Selections stay on the text they
+**	were on.
+*/
+
+function
+	textedit_indent(info, out)
+{
+	textedit_edit(
+		info,
+		function(sel, text)
+		{
+			const	start = textedit_start_of(sel);
+			const	end = textedit_end_of(sel);
+			const	block = text.slice(start, end).indexOf("\n") >= 0;
+
+			if (!out && !block)
+				return ({from: start, to: end, insert: "\t"});
+
+			const	from = textedit_line_start(text, start);
+			let		last = end > start && text[end - 1] === "\n" ? end - 1 : end;
+			const	to = textedit_line_end(text, last);
+			const	lines = text.slice(from, to).split("\n");
+			const	cut = [];
+			let		at = from;
+
+			const	moved = lines.map(
+				function(line)
+				{
+					const	lead = out ? (line[0] === "\t" ? 1 : (/^ {1,4}/.exec(line) || [""])[0].length) : 0;
+
+					cut.push({at: at, lead: lead});
+					at += line.length + 1;
+					return (out ? line.slice(lead) : "\t" + line);
+				}
+			);
+			const	map = function(offset)
+			{
+				let		shift = 0;
+
+				for (const line of cut)
+				{
+					if (line.at >= offset && !(line.at === offset && out))
+						break ;
+
+					shift += out ? -Math.min(line.lead, offset - line.at) : 1;
+				}
+
+				return (offset - from + shift);
+			};
+
+			return ({from: from, to: to, insert: moved.join("\n"), select: {anchor: map(sel.anchor), head: map(sel.head)}});
+		},
+		"type"
+	);
 }
 
 /*
@@ -1523,6 +1622,13 @@ function
 	if (TEXTEDIT.nav.indexOf(key) >= 0)
 		te.moved = true;
 
+	if (key === "Tab" && !command && !event.altKey)
+	{
+		event.preventDefault();
+		textedit_indent(info, event.shiftKey);
+		return (true);
+	}
+
 	if (command && !event.altKey && (lower === "z" || lower === "y"))
 	{
 		event.preventDefault();
@@ -1635,6 +1741,19 @@ function
 	if (type === "insertCompositionText")
 		return ;
 
+	/*
+	**	Paste is always taken as plain text, one caret too: the browser's
+	**	own paste brings <div>s and styled copies of the text into it, and
+	**	its line moves then lose their way in them.
+	*/
+
+	if (type === "insertFromPaste" || type === "insertFromPasteAsQuotation")
+	{
+		event.preventDefault();
+		textedit_paste(info, event.dataTransfer ? event.dataTransfer.getData("text/plain") : "");
+		return ;
+	}
+
 	if (!several)
 	{
 		textedit_checkpoint(info, type === "insertText" ? "type" : /^delete/.test(type) ? "delete" : null);
@@ -1649,13 +1768,6 @@ function
 			event.data || (event.dataTransfer ? event.dataTransfer.getData("text/plain") : ""),
 			"type"
 		);
-		return ;
-	}
-
-	if (type === "insertFromPaste" || type === "insertFromPasteAsQuotation")
-	{
-		event.preventDefault();
-		textedit_paste(info, event.dataTransfer ? event.dataTransfer.getData("text/plain") : "");
 		return ;
 	}
 
@@ -1866,9 +1978,64 @@ function
 	const	range = editor_text_range_at(info.object, client_x, client_y);
 
 	if (!range)
-		return (null);
+		return (textedit_at_measured(info, model, client_x, client_y));
 
 	return (textedit_offset(model, info.object.dom, range.startContainer, range.startOffset));
+}
+
+/*
+**	The same found by measuring instead of the browser's point lookup,
+**	which fails where something else covers the text (the toolbox) or it is
+**	off the screen: the line level with the point, then the place along it.
+*/
+
+function
+	textedit_at_measured(info, model, client_x, client_y)
+{
+	const	text = model.text;
+	const	frame = textedit_frame(info.object);
+	const	at = frame.local(client_x, client_y);
+	let		best = null;
+	let		gap = Infinity;
+
+	for (let start = 0; start <= text.length;)
+	{
+		let		end = text.indexOf("\n", start);
+
+		if (end < 0)
+			end = text.length;
+
+		/*
+		**	Each visual line of this line (it may wrap): its first offset
+		**	and height, found where the drawn y changes.
+		*/
+
+		let		line = start;
+		let		spot = textedit_spot(info, model, frame, start);
+
+		for (let offset = start + 1; offset <= end + 1 && spot; offset++)
+		{
+			const	next = offset <= end ? textedit_spot(info, model, frame, offset) : null;
+
+			if (next && Math.abs(next.y - spot.y) < Math.max(1, spot.height / 3))
+				continue ;
+
+			const	far = Math.abs(at.y - spot.y);
+
+			if (far < gap)
+			{
+				gap = far;
+				best = line;
+			}
+
+			line = offset;
+			spot = next;
+		}
+
+		start = end + 1;
+	}
+
+	return (best === null ? null : textedit_along(info, model, frame, best, at.x));
 }
 
 function
@@ -1883,23 +2050,12 @@ function
 	const	command = event.ctrlKey || event.metaKey;
 	const	column = (event.button === 0 && event.altKey) || (event.button === 2 && event.shiftKey);
 	const	add = event.button === 0 && command && !event.altKey;
+	const	plain = event.button === 0 && !command && !event.altKey;
 
 	te.moved = true;
 
-	if (!column && !add)
-	{
-		if (event.button === 0 && !event.shiftKey && te.sels.length > 1)
-		{
-			te.sels = [];
-			te.version++;
-			editor_notify();
-		}
-
+	if (!column && !add && !plain)
 		return ;
-	}
-
-	event.preventDefault();
-	event.stopPropagation();
 
 	const	model = textedit_model(root);
 	const	point = textedit_top(info, event);
@@ -1908,14 +2064,73 @@ function
 	if (at === null && !column)
 		return ;
 
+	/*
+	**	Plain presses are this file's too (the browser's drag selection lost
+	**	its way off the text and fought any correction), except one on a
+	**	selected stretch, which the browser may drag and drop.
+	*/
+
+	if (plain && !event.shiftKey && te.sels.length < 2)
+	{
+		const	own = textedit_native_read(info, model);
+
+		if (own && own.anchor !== own.head && at > Math.min(own.anchor, own.head) && at < Math.max(own.anchor, own.head))
+			return ;
+	}
+
+	event.preventDefault();
+	event.stopPropagation();
+
+	/*
+	**	Ctrl + double click adds the word, Ctrl + triple click the line (as
+	**	in Sublime); the caret the first click added gives way to it.
+	*/
+
+	const	last = te.last_add;
+	const	now = Date.now();
+	const	again = (
+		!column && !event.shiftKey && last && last.add === add && now - last.time < TEXTEDIT.multi_click &&
+		Math.hypot(event.clientX - last.x, event.clientY - last.y) < 5
+	);
+	const	clicks = again ? Math.min(3, last.clicks + 1) : 1;
+	let		keep = command ? textedit_current(info, model).map(function(sel){return ({anchor: sel.anchor, head: sel.head, primary: false});}) : [];
+	let		start = again ? last.start : at;
+
+	/*
+	**	Shift + press: the selection runs on from where it was anchored.
+	*/
+
+	if (plain && event.shiftKey)
+	{
+		const	current = textedit_current(info, model);
+		const	main = current.find(function(sel){return (sel.primary);}) || current[0];
+
+		if (main)
+			start = main.anchor;
+	}
+
+	if (again)
+	{
+		const	made = last.made;
+		const	index = keep.findIndex(function(sel){return (made && sel.anchor === made.anchor && sel.head === made.head);});
+
+		if (index >= 0)
+			keep.splice(index, 1);
+	}
+
+	te.last_add = column ? null : {add: add, time: now, x: event.clientX, y: event.clientY, clicks: clicks, made: null};
 	te.drag = {
 		kind: column ? "column" : "add",
-		keep: command ? textedit_current(info, model).map(function(sel){return ({anchor: sel.anchor, head: sel.head, primary: false});}) : [],
-		start: at,
+		unit: clicks === 3 ? "line" : clicks === 2 ? "word" : "char",
+		keep: keep,
+		start: start,
 		x: point.x,
 		y: point.y,
 		id: event.pointerId
 	};
+
+	if (te.last_add)
+		te.last_add.start = te.drag.start;
 
 	try
 	{
@@ -1942,9 +2157,13 @@ function
 
 	if (drag.kind === "add")
 	{
-		const	at = textedit_at(info, model, point.x, point.y);
+		const	near = textedit_near(info, model, point.x, point.y);
+		const	at = near !== null ? near : textedit_at(info, model, point.x, point.y);
 
-		made = [{anchor: drag.start, head: at === null ? drag.start : at, primary: true}];
+		made = [textedit_unit(model.text, drag.unit, drag.start, at === null ? drag.start : at)];
+
+		if (te.last_add)
+			te.last_add.made = made[0];
 	}
 	else
 		made = textedit_column(info, model, drag.x, drag.y, point.x, point.y);
@@ -1953,6 +2172,79 @@ function
 		return ;
 
 	textedit_set(info, model, drag.keep.concat(made));
+}
+
+/*
+**	A selection from one offset to another by characters, whole words or
+**	whole lines (with their line break), as a drag after one, two or three
+**	clicks makes it.
+*/
+
+function
+	textedit_unit(text, unit, from, to)
+{
+	const	forward = to >= from;
+
+	if (unit === "word")
+	{
+		const	a = textedit_word_at(text, from);
+		const	b = textedit_word_at(text, to);
+
+		return (
+			forward
+			? {anchor: a.start, head: b.end, primary: true}
+			: {anchor: a.end, head: b.start, primary: true}
+		);
+	}
+
+	if (unit === "line")
+	{
+		const	end = function(offset)
+		{
+			const	line = textedit_line_end(text, offset);
+
+			return (line < text.length ? line + 1 : line);
+		};
+
+		return (
+			forward
+			? {anchor: textedit_line_start(text, from), head: end(to), primary: true}
+			: {anchor: end(from), head: textedit_line_start(text, to), primary: true}
+		);
+	}
+
+	return ({anchor: from, head: to, primary: true});
+}
+
+/*
+**	Where a drag off the text points: the place on the line level with the
+**	pointer (the browser alone finds only line ends there), or the start
+**	(end) of the text above (below) it. Null over the text.
+*/
+
+function
+	textedit_near(info, model, client_x, client_y)
+{
+	const	object = info.object;
+	const	frame = textedit_frame(object);
+	const	at = frame.local(client_x, client_y);
+	const	w = object.width;
+	const	h = object.height;
+
+	if (at.x >= 0 && at.x <= w && at.y >= 0 && at.y <= h)
+		return (null);
+
+	if (at.y < 0)
+		return (0);
+
+	if (at.y > h)
+		return (model.text.length);
+
+	const	inset = Math.min(2, w / 4);
+	const	point = frame.client(Math.max(inset, Math.min(w - inset, at.x)), at.y);
+	const	found = textedit_at(info, model, point.x, point.y);
+
+	return (found !== null ? found : textedit_at_measured(info, model, point.x, point.y));
 }
 
 function
@@ -2614,6 +2906,7 @@ function
 	};
 
 	info.te = te;
+	root.__vu_keep = te.keep;
 
 	if (te.keep)
 		textedit_normalize(info);

@@ -10,6 +10,7 @@ const	SETTINGS = {
 	watch_inspector: true,
 	pixel_grid: true,
 	pixel_grid_min_cell: 8,
+	pixel_grid_full_cell: 48,	// px a pixel is on screen when its grid reaches full strength
 	pixel_grid_color: "255, 255, 255",
 	pixel_grid_alpha: 0.16,
 	pixel_grid_adaptive: true,
@@ -2700,7 +2701,13 @@ function
 		return ;
 	}
 
-	const	ramp  = Math.min(1, (cell - min) / min);
+	/*
+	**	Faded in slowly (squared): small pixels get faint lines, not thick
+	**	looking ones.
+	*/
+
+	const	grow  = Math.min(1, (cell - min) / Math.max(1, SETTINGS.pixel_grid_full_cell - min));
+	const	ramp  = grow * grow;
 	const	line  = 1 / workspace.dpr;
 
 	/*
