@@ -25,7 +25,7 @@ const	TOOLS = {
 		{tools: ["rectangle", "ellipse", "media"], shown: "rectangle"},
 		{tools: ["text"], shown: "text"}
 	],
-	fill: {frame: "#ffffff", page: "#ffffff", rectangle: "#d9d9d9", ellipse: "#d9d9d9"},
+	fill: {frame: "#FFFFFF", page: "#FFFFFF", rectangle: "#D9D9D9", ellipse: "#D9D9D9"},
 	icons: {},
 	buttons: [],
 	panel: null,
@@ -676,7 +676,7 @@ function
 function
 	tools_text(parent, local, event)
 {
-	const	color = parent ? "#000000" : "#ffffff";
+	const	color = parent ? "#000000" : "#FFFFFF";
 	const	object = workspace_object_create(
 		"text",
 		{

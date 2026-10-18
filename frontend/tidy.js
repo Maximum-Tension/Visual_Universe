@@ -1215,7 +1215,7 @@ function
 			const	prev = tidy_box(grid, line[i - 1]);
 			const	b = across ? prev.y + prev.height : prev.x + prev.width;
 			let		start = info[k].start;
-			let		thick = info[k].thick;
+			let		depth = info[k].thick;
 			let		gap_minor = gap_minor_all;
 
 			/*
@@ -1240,12 +1240,12 @@ function
 				}
 
 				start = lo;
-				thick = hi - lo;
+				depth = hi - lo;
 				gap_minor = (across ? next.y : next.x) - b;
 			}
 
-			const	band = rect(start, b + Math.min(0, gap_minor), thick, Math.abs(gap_minor));
-			const	middle = point(start + thick / 2, b + gap_minor / 2);
+			const	band = rect(start, b + Math.min(0, gap_minor), depth, Math.abs(gap_minor));
+			const	middle = point(start + depth / 2, b + gap_minor / 2);
 
 			band.axis = axis_minor;
 			band.at = "m" + k + ":" + i;

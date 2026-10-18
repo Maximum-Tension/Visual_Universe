@@ -8828,6 +8828,31 @@ function
 		editor_fast_end(editor.fast.last || FAST_STILL);
 }
 
+/*
+**	Shift + drag holds a move to the nearest of across, down and (with
+**	SETTINGS.shift_diagonal) the diagonals. On a diagonal nothing snaps, or
+**	it would pull the move off it.
+*/
+
+function
+	editor_shift_hold(event, dx, dy)
+{
+	if (!event.shiftKey)
+		return ({x: dx, y: dy, diagonal: false});
+
+	const	ax = Math.abs(dx);
+	const	ay = Math.abs(dy);
+
+	if (SETTINGS.shift_diagonal && Math.min(ax, ay) > Math.max(ax, ay) * Math.tan(Math.PI / 8))
+	{
+		const	side = (ax + ay) / 2;
+
+		return ({x: Math.sign(dx) * side, y: Math.sign(dy) * side, diagonal: true});
+	}
+
+	return (ax > ay ? {x: dx, y: 0, diagonal: false} : {x: 0, y: dy, diagonal: false});
+}
+
 function
 	editor_fast_move(event, world)
 {
@@ -8839,13 +8864,10 @@ function
 	let	dx = world.x - editor.start_world.x;
 	let	dy = world.y - editor.start_world.y;
 
-	if (event.shiftKey)
-	{
-		if (Math.abs(dx) > Math.abs(dy))
-			dy = 0;
-		else
-			dx = 0;
-	}
+	const	held = editor_shift_hold(event, dx, dy);
+
+	dx = held.x;
+	dy = held.y;
 
 	dx = editor_round(dx);
 	dy = editor_round(dy);
@@ -8862,8 +8884,10 @@ function
 		return (false);
 	}
 
-	const	lock_x = event.shiftKey && dx === 0;
-	const	lock_y = event.shiftKey && dy === 0;
+	const	hold_x = event.shiftKey && dx === 0;
+	const	hold_y = event.shiftKey && dy === 0;
+	const	lock_x = hold_x || held.diagonal;
+	const	lock_y = hold_y || held.diagonal;
 	const	base = editor.fast.box;
 	const	moving = editor.selection;
 	const	box = {x: base.x + dx, y: base.y + dy, width: base.width, height: base.height};
@@ -8881,7 +8905,7 @@ function
 	editor.fast.last = {
 		dx: dx, dy: dy,
 		extra_x: snap.dx, extra_y: snap.dy,
-		lock_x: lock_x, lock_y: lock_y
+		lock_x: hold_x, lock_y: hold_y
 	};
 	editor_fast_apply(dx + snap.dx, dy + snap.dy);
 	editor_notify();
@@ -9347,18 +9371,30 @@ function
 **	Without an event (Alt pressed or let go) the last axis is kept.
 */
 
+const	EDITOR_MOVE_CURSOR = {
+	x: "move_horizontal", y: "move_vertical",
+	ltrb: "move_cross_ltrb", lbrt: "move_cross_lbrt"	// the \ and / diagonals
+};
+
 function
 	editor_move_cursor(event, dx, dy)
 {
 	if (event)
-		editor.move_axis = event.shiftKey && (dx === 0) !== (dy === 0) ? (dx === 0 ? "y" : "x") : null;
+	{
+		editor.move_axis = (
+			!event.shiftKey ? null
+			: (dx === 0) !== (dy === 0) ? (dx === 0 ? "y" : "x")
+			: dx && Math.abs(dx) === Math.abs(dy) ? (dx * dy > 0 ? "ltrb" : "lbrt")
+			: null
+		);
+	}
 
 	if (typeof(cursor_css) !== "function")
 		return ;
 
 	workspace.viewport.style.cursor = (
 		editor.move_alt ? cursor_css("move_duplicate", null, "copy")
-		: editor.move_axis ? cursor_css(editor.move_axis === "y" ? "move_vertical" : "move_horizontal", null, "move")
+		: editor.move_axis ? cursor_css(EDITOR_MOVE_CURSOR[editor.move_axis], null, "move")
 		: "move"
 	);
 }
@@ -9935,13 +9971,10 @@ function
 		let	dx = world.x - editor.start_world.x;
 		let	dy = world.y - editor.start_world.y;
 
-		if (event.shiftKey)
-		{
-			if (Math.abs(dx) > Math.abs(dy))
-				dy = 0;
-			else
-				dx = 0;
-		}
+		const	held = editor_shift_hold(event, dx, dy);
+
+		dx = held.x;
+		dy = held.y;
 
 		dx = editor_round(dx);
 		dy = editor_round(dy);
@@ -9971,6 +10004,8 @@ function
 		}
 		const	lock_x = event.shiftKey && dx === 0;
 		const	lock_y = event.shiftKey && dy === 0;
+		const	snap_x = lock_x || held.diagonal;
+		const	snap_y = lock_y || held.diagonal;
 		const	place = function(extra_x, extra_y)
 		{
 			for (let i = 0; i < editor.selection.length; i++)
@@ -10016,14 +10051,9 @@ function
 		}
 
 		const	box = editor_model_aabb(editor.selection);
-		const	even = editor_gap_snap(
-			box, editor.selection,
-			event.shiftKey && dx === 0, event.shiftKey && dy === 0
-		);
+		const	even = editor_gap_snap(box, editor.selection, snap_x, snap_y);
 		const	snap = editor_snap_rect(
-			box, editor.selection,
-			!!even.dx || (event.shiftKey && dx === 0),
-			!!even.dy || (event.shiftKey && dy === 0), false
+			box, editor.selection, !!even.dx || snap_x, !!even.dy || snap_y, false
 		);
 
 		snap.dx += even.dx;
@@ -10036,14 +10066,9 @@ function
 			const	settled = editor_model_aabb(editor.selection);
 
 			editor_snap_rect(
-				settled, editor.selection,
-				!!even.dx || (event.shiftKey && dx === 0),
-				!!even.dy || (event.shiftKey && dy === 0), false
+				settled, editor.selection, !!even.dx || snap_x, !!even.dy || snap_y, false
 			);
-			editor_gap_snap(
-				settled, editor.selection,
-				event.shiftKey && dx === 0, event.shiftKey && dy === 0
-			);
+			editor_gap_snap(settled, editor.selection, snap_x, snap_y);
 		}
 
 		editor_commit_selection();

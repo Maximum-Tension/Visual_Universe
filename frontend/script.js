@@ -6,6 +6,7 @@ const	SETTINGS = {
 	paste_html_as_page: false,
 	zoom_speed: 0.002,
 	history_limit: 200,
+	shift_diagonal: true,	// Shift + drag also holds a move to the diagonals, not only across / down
 	watch_inspector: true,
 	pixel_grid: true,
 	pixel_grid_min_cell: 8,
