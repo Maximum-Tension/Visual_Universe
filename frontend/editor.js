@@ -4507,9 +4507,16 @@ function
 		requestAnimationFrame(
 			function()
 			{
+				/*
+				**	Not after a press of its own in the meantime (the second
+				**	click of a double click), which this would undo.
+				*/
+
 				if (editor.editing_text && editor.editing_text.object === object)
 				{
-					editor_text_focus(object, client_x, client_y, false);
+					if (!(editor.editing_text.te && editor.editing_text.te.pressed))
+						editor_text_focus(object, client_x, client_y, false);
+
 					editor_text_fit_lines();
 				}
 			}
@@ -5189,7 +5196,8 @@ function
 	if (!held && !editor_space_roomy(frame))
 		return ([]);
 
-	const	zones = editor_space_place(frame).concat(editor_gap_zones(frame));
+	const	offered = editor_space_offered(frame.object);
+	const	zones = editor_space_place(frame).filter(function(zone){return (offered[zone.kind]);}).concat(editor_gap_zones(frame));
 	const	reach = function(zone)
 	{
 		return (point ? Math.hypot(point.x - zone.cx, point.y - zone.cy) : Infinity);
@@ -5273,6 +5281,44 @@ function
 /*
 **	Where the eight margin and padding buttons go.
 */
+
+/*
+**	Which spacing handles an object gets (the designer's rule): margins
+**	only inside a parent (on the canvas they move nothing), paddings only on
+**	what holds a child in its flow (not absolutely placed, which padding
+**	does not move) or lays children out (flex, grid). Either is still
+**	offered while it is not 0, so it can be taken back off.
+*/
+
+function
+	editor_in_flow(object)
+{
+	if (object.flow)
+		return (true);
+
+	const	node = object.dom;
+	const	view = node && node.nodeType === 1 && node.ownerDocument ? node.ownerDocument.defaultView : null;
+
+	return (!!view && !/^(absolute|fixed)$/.test(view.getComputedStyle(node).position));
+}
+
+function
+	editor_space_offered(object)
+{
+	const	values = editor_space_values(object);
+	const	set = function(sides){return (SPACE_SIDES.some(function(side){return ((sides[side] || 0) !== 0);}));};
+	let		layout = false;
+
+	if (object.dom && object.dom.ownerDocument && object.dom.ownerDocument.defaultView && object.dom.nodeType === 1)
+		layout = /flex|grid/.test(object.dom.ownerDocument.defaultView.getComputedStyle(object.dom).display);
+
+	return (
+		{
+			margin: !!object.parent || set(values.margin),
+			padding: layout || object.children.some(editor_in_flow) || set(values.padding)
+		}
+	);
+}
 
 function
 	editor_space_place(frame)
@@ -8048,6 +8094,13 @@ function
 		if (next && next !== editing && next.type === "text")
 		{
 			event.preventDefault();
+
+			/*
+			**	This press is the first click of the new edit: a second one
+			**	makes a double click there (textedit_down counts it).
+			*/
+
+			editor.text_press = {time: Date.now(), x: event.clientX, y: event.clientY};
 			editor_select([next], false);
 			editor_text_edit_start(next, event.clientX, event.clientY);
 

@@ -2066,20 +2066,58 @@ function
 
 	/*
 	**	Plain presses are this file's too (the browser's drag selection lost
-	**	its way off the text and fought any correction), except one on a
-	**	selected stretch, which the browser may drag and drop.
+	**	its way off the text and fought any correction). One on a selected
+	**	stretch drags it (textedit_move).
 	*/
-
-	if (plain && !event.shiftKey && te.sels.length < 2)
-	{
-		const	own = textedit_native_read(info, model);
-
-		if (own && own.anchor !== own.head && at > Math.min(own.anchor, own.head) && at < Math.max(own.anchor, own.head))
-			return ;
-	}
 
 	event.preventDefault();
 	event.stopPropagation();
+	te.pressed = true;
+
+	/*
+	**	A press on a selected stretch drags it (with Ctrl, a copy: Ctrl is
+	**	read again while dragging, so it can be let go of on the way). Not
+	**	the next click of a double / triple click, which grows the selection.
+	*/
+
+	const	clicking = (
+		te.last_add && Date.now() - te.last_add.time < TEXTEDIT.multi_click &&
+		Math.hypot(point.x - te.last_add.x, point.y - te.last_add.y) < 5
+	);
+
+	if ((plain || add) && !event.shiftKey && !clicking)
+	{
+		const	own = textedit_current(info, model).find(
+			function(sel)
+			{
+				return (sel.anchor !== sel.head && at > Math.min(sel.anchor, sel.head) && at < Math.max(sel.anchor, sel.head));
+			}
+		);
+
+		if (own)
+		{
+			te.drag = {
+				kind: "move",
+				add: add,
+				from: Math.min(own.anchor, own.head),
+				to: Math.max(own.anchor, own.head),
+				at: at,
+				x: event.clientX,
+				y: event.clientY,
+				id: event.pointerId,
+				moved: false
+			};
+
+			try
+			{
+				root.setPointerCapture(event.pointerId);
+			}
+			catch (error)
+			{}
+
+			return ;
+		}
+	}
 
 	/*
 	**	Ctrl + double click adds the word, Ctrl + triple click the line (as
@@ -2090,11 +2128,11 @@ function
 	const	now = Date.now();
 	const	again = (
 		!column && !event.shiftKey && last && last.add === add && now - last.time < TEXTEDIT.multi_click &&
-		Math.hypot(event.clientX - last.x, event.clientY - last.y) < 5
+		Math.hypot(point.x - last.x, point.y - last.y) < 5
 	);
 	const	clicks = again ? Math.min(3, last.clicks + 1) : 1;
 	let		keep = command ? textedit_current(info, model).map(function(sel){return ({anchor: sel.anchor, head: sel.head, primary: false});}) : [];
-	let		start = again ? last.start : at;
+	let		start = again && last.start !== undefined ? last.start : at;
 
 	/*
 	**	Shift + press: the selection runs on from where it was anchored.
@@ -2118,7 +2156,7 @@ function
 			keep.splice(index, 1);
 	}
 
-	te.last_add = column ? null : {add: add, time: now, x: event.clientX, y: event.clientY, clicks: clicks, made: null};
+	te.last_add = column ? null : {add: add, time: now, x: point.x, y: point.y, clicks: clicks, made: null};
 	te.drag = {
 		kind: column ? "column" : "add",
 		unit: clicks === 3 ? "line" : clicks === 2 ? "word" : "char",
@@ -2150,6 +2188,12 @@ function
 
 	if (!drag || event.pointerId !== drag.id)
 		return ;
+
+	if (drag.kind === "move")
+	{
+		textedit_move_drag(info, event);
+		return ;
+	}
 
 	const	model = textedit_model(info.object.dom);
 	const	point = textedit_top(info, event);
@@ -2255,9 +2299,399 @@ function
 	if (!te.drag || event.pointerId !== te.drag.id)
 		return ;
 
+	const	drag = te.drag;
+
 	te.drag = null;
 	te.menu = Date.now();
+
+	if (drag.kind === "move")
+		textedit_move_drop(info, drag, event);
+
 	editor_text_follow(false);
+}
+
+/*
+**	Dragging the selected stretch: a caret shows where it would land; let
+**	go, it moves there (Ctrl: a copy goes there), styles and all, as one
+**	step in the undo. A press that never moved puts the caret there.
+*/
+
+function
+	textedit_move_cursor(copy)
+{
+	const	name = copy ? "default_duplicate" : "default";
+	const	cursor = typeof(cursor_css) === "function" ? cursor_css(name, null, copy ? "copy" : "default") : (copy ? "copy" : "default");
+
+	workspace.viewport.style.setProperty("--vu_text_cursor", cursor);
+	workspace.viewport.style.cursor = cursor;
+}
+
+function
+	textedit_move_drag(info, event)
+{
+	const	te = info.te;
+	const	drag = te.drag;
+
+	if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < SETTINGS.drag_threshold)
+		return ;
+
+	const	point = textedit_top(info, event);
+
+	if (!drag.moved)
+	{
+		drag.moved = true;
+		drag.cursor = workspace.viewport.style.getPropertyValue("--vu_text_cursor");
+		textedit_ghost_start(info, drag);
+	}
+
+	drag.copy = event.ctrlKey || event.metaKey;
+	drag.point = point;
+	te.drop = textedit_drop_at(info, drag, point);
+	textedit_ghost_place(drag, point);
+	textedit_move_cursor(drag.copy);
+	editor_notify();
+}
+
+/*
+**	Another text, seen from the one edited: enough of an edit's info to
+**	read and measure it (its own white-space decides its line breaks).
+*/
+
+function
+	textedit_other(object)
+{
+	const	root = object.dom;
+	const	view = root.ownerDocument.defaultView;
+	const	style = view ? view.getComputedStyle(root) : null;
+
+	root.__vu_keep = !!style && /^(pre|pre-wrap|pre-line|break-spaces)$/.test(style.whiteSpace);
+	return ({object: object, doc: root.ownerDocument});
+}
+
+/*
+**	The text under a point of the canvas, however deep (top first), or
+**	null over anything else.
+*/
+
+function
+	textedit_text_at(wx, wy, skip)
+{
+	const	walk = function(list)
+	{
+		const	ordered = editor_spatial_ordered(list, wx, wy, 4);
+
+		for (let i = ordered.length - 1; i >= 0; i--)
+		{
+			const	object = ordered[i];
+
+			if (object === skip || object.locked || !editor_inside_object(object, wx, wy))
+				continue ;
+
+			if (object.type === "text")
+				return (object);
+
+			if (object.type === "page" && object.src)
+				return (null);
+
+			return (object.children.length ? walk(object.children) : null);
+		}
+
+		return (null);
+	};
+
+	return (walk(workspace.objects));
+}
+
+/*
+**	Where dragged text would go: {object, offset} into a text (the one
+**	edited, or another under the pointer), or {object: null, world} onto
+**	the canvas, where it becomes a text of its own.
+*/
+
+function
+	textedit_drop_at(info, drag, point)
+{
+	const	te = info.te;
+	const	world = workspace_screen_to_world(point.x, point.y);
+
+	if (editor_inside_object(info.object, world.x, world.y))
+	{
+		const	model = textedit_model(info.object.dom);
+		const	at = textedit_at(info, model, point.x, point.y);
+
+		if (at === null || (!drag.copy && at > drag.from && at < drag.to))
+			return (null);
+
+		return ({object: info.object, offset: at});
+	}
+
+	const	target = textedit_text_at(world.x, world.y, info.object);
+
+	if (target)
+	{
+		const	other = textedit_other(target);
+		const	model = textedit_model(target.dom);
+		const	at = textedit_at_measured(other, model, point.x, point.y);
+
+		return (at === null ? null : {object: target, offset: at});
+	}
+
+	return ({object: null, world: world});
+}
+
+/*
+**	A see-through copy of the dragged text rides with the pointer, held
+**	where it was picked up.
+*/
+
+function
+	textedit_ghost_start(info, drag)
+{
+	const	model = textedit_model(info.object.dom);
+	const	a = textedit_point(model, info.object.dom, drag.from);
+	const	b = textedit_point(model, info.object.dom, drag.to);
+	const	range = info.doc.createRange();
+
+	range.setStart(a.node, a.offset);
+	range.setEnd(b.node, b.offset);
+
+	const	view = info.doc.defaultView;
+	const	style = view.getComputedStyle(info.object.dom);
+	const	scale = workspace.camera.zoom || 1;
+	const	ghost = document.createElement("div");
+	const	box = textedit_caret_box(info, model, drag.from);
+	const	corner = box ? textedit_lift(info, box.left, box.top) : {x: drag.x, y: drag.y};
+	const	press = textedit_lift(info, drag.x, drag.y);
+
+	ghost.id = "vu_text_ghost";
+	ghost.style.cssText = (
+		"position:fixed;left:0;top:0;pointer-events:none;z-index:2000;opacity:0.5;margin:0;" +
+		"white-space:" + style.whiteSpace + ";" +
+		"font-family:" + style.fontFamily + ";font-weight:" + style.fontWeight + ";font-style:" + style.fontStyle + ";" +
+		"font-size:" + (parseFloat(style.fontSize) * scale) + "px;" +
+		"line-height:" + (style.lineHeight === "normal" ? "normal" : (parseFloat(style.lineHeight) * scale) + "px") + ";" +
+		"color:" + style.color + ";"
+	);
+	ghost.appendChild(range.cloneContents());
+	document.body.appendChild(ghost);
+	drag.ghost = ghost;
+	drag.grab = {x: press.x - corner.x, y: press.y - corner.y};
+}
+
+function
+	textedit_ghost_place(drag, point)
+{
+	if (drag.ghost)
+		drag.ghost.style.transform = "translate(" + (point.x - drag.grab.x) + "px, " + (point.y - drag.grab.y) + "px)";
+}
+
+function
+	textedit_move_drop(info, drag, event)
+{
+	const	te = info.te;
+	const	root = info.object.dom;
+	const	drop = te.drop;
+
+	te.drop = null;
+
+	if (drag.ghost)
+		drag.ghost.remove();
+
+	if (drag.moved)
+	{
+		if (drag.cursor)
+			workspace.viewport.style.setProperty("--vu_text_cursor", drag.cursor);
+		else
+			workspace.viewport.style.removeProperty("--vu_text_cursor");
+
+		workspace.viewport.style.cursor = "";
+	}
+
+	let		model = textedit_model(root);
+
+	if (!drag.moved)
+	{
+		if (!drag.add)
+			textedit_set(info, model, [{anchor: drag.at, head: drag.at, primary: true}]);
+
+		return ;
+	}
+
+	const	copy = event.ctrlKey || event.metaKey;
+
+	if (!drop || (drop.object === info.object && !copy && drop.offset >= drag.from && drop.offset <= drag.to))
+	{
+		editor_notify();
+		return ;
+	}
+
+	/*
+	**	The piece: taken out of this text (one step of its undo) or copied.
+	*/
+
+	if (!copy)
+		textedit_checkpoint(info, null);
+
+	const	a = textedit_point(model, root, drag.from);
+	const	b = textedit_point(model, root, drag.to);
+	const	range = info.doc.createRange();
+
+	range.setStart(a.node, a.offset);
+	range.setEnd(b.node, b.offset);
+
+	const	piece = copy ? range.cloneContents() : range.extractContents();
+	const	size = drag.to - drag.from;
+	const	mark = editor.history_index;
+
+	if (drop.object === info.object)
+	{
+		if (copy)
+			textedit_checkpoint(info, null);
+
+		const	place = !copy && drop.offset > drag.to ? drop.offset - size : drop.offset;
+
+		model = textedit_model(root);
+
+		const	at = textedit_point(model, root, place);
+		const	put = info.doc.createRange();
+
+		put.setStart(at.node, at.offset);
+		put.collapse(true);
+		put.insertNode(piece);
+		textedit_clean(info);
+		textedit_set(info, textedit_model(root), [{anchor: place, head: place + size, primary: true}]);
+	}
+	else
+	{
+		if (!copy)
+		{
+			textedit_clean(info);
+			textedit_set(info, textedit_model(root), [{anchor: drag.from, head: drag.from, primary: true}]);
+		}
+
+		if (drop.object)
+			textedit_drop_into(drop.object, drop.offset, piece);
+		else
+			textedit_drop_new(info, drag, piece);
+	}
+
+	if (info.on_input)
+		info.on_input();
+
+	/*
+	**	All of it moved out: the empty text left behind goes too.
+	*/
+
+	if (!copy && drop.object !== info.object && !root.textContent.length)
+	{
+		const	object = info.object;
+
+		editor_text_edit_end();
+		editor_delete([object]);
+
+		/*
+		**	The drop, the emptied text and its removal are one step back.
+		*/
+
+		const	steps = editor.history.splice(mark + 1, editor.history_index - mark);
+
+		editor.history_index = mark;
+		editor_history_push(
+			{
+				undo: function(){for (let i = steps.length - 1; i >= 0; i--) steps[i].undo();},
+				redo: function(){for (const step of steps) step.redo();},
+				discard: function(){for (const step of steps) if (step.discard) step.discard();}
+			}
+		);
+	}
+}
+
+/*
+**	Into another text (not being edited): one step of the editor's history.
+*/
+
+function
+	textedit_drop_into(object, offset, piece)
+{
+	const	root = object.dom;
+	const	before = root.innerHTML;
+	const	model = textedit_model(root);
+	const	at = textedit_point(model, root, offset);
+	const	put = root.ownerDocument.createRange();
+
+	put.setStart(at.node, at.offset);
+	put.collapse(true);
+	put.insertNode(root.ownerDocument.importNode(piece, true));
+	root.normalize();
+
+	const	after = root.innerHTML;
+	const	apply = function(html)
+	{
+		root.innerHTML = html;
+		editor_text_fit(object);
+		workspace_bake_objects([object]);
+	};
+
+	apply(after);
+	editor_history_push({undo: function(){apply(before);}, redo: function(){apply(after);}});
+}
+
+/*
+**	Onto the canvas: a new text where the piece was let go, in the same
+**	type as the text it came from.
+*/
+
+function
+	textedit_drop_new(info, drag, piece)
+{
+	const	source = info.object;
+	const	view = info.doc.defaultView;
+	const	style = view.getComputedStyle(source.dom);
+	const	corner = workspace_screen_to_world(drag.point.x - drag.grab.x, drag.point.y - drag.grab.y);
+	const	parent = editor_container_at(corner.x, corner.y, []) || editor.scope || null;
+	const	local = editor_to_local(parent, corner.x, corner.y);
+	const	object = workspace_object_create(
+		"text",
+		{
+			x: Math.round(local.x), y: Math.round(local.y), width: 1, height: 1, text: "",
+			font_size: source.font_size || parseFloat(style.fontSize) || 16,
+			style: {
+				color: style.color, whiteSpace: style.whiteSpace, fontFamily: style.fontFamily,
+				fontWeight: style.fontWeight, fontStyle: style.fontStyle
+			}
+		},
+		parent, undefined
+	);
+
+	object.dom.appendChild(object.dom.ownerDocument.importNode(piece, true));
+
+	/*
+	**	As wide as its longest line (made 1px wide, a wrapping text would
+	**	stand one letter per line).
+	*/
+
+	const	held = object.dom.style.width;
+
+	object.dom.style.width = "max-content";
+
+	const	natural = object.dom.getBoundingClientRect().width / (workspace.content_scale || 1);
+
+	object.dom.style.width = held;
+	object.width = Math.ceil(natural) + 1;
+	layout_commit(object);
+	workspace_bake_objects([object]);
+	editor_text_fit(object);
+	workspace_bake_objects([object]);
+
+	const	list = parent ? parent.children : workspace.objects;
+	const	index = list.indexOf(object);
+
+	editor_history_push(
+		{
+			undo: function(){workspace_object_detach(object);},
+			redo: function(){workspace_object_attach(object, parent, index);}
+		}
+	);
 }
 
 /*
@@ -2761,15 +3195,32 @@ function
 	if (!root.hasAttribute("data-vu-carets"))
 		root.setAttribute("data-vu-carets", "");
 
-	for (const sel of textedit_current(info, model))
+	const	marks = textedit_current(info, model).map(function(sel){return ({sel: sel, info: info, model: model, angle: angle});});
+
+	if (te.drop && te.drop.object)
 	{
-		const	box = textedit_caret_box(info, model, sel.head);
+		const	other = te.drop.object === info.object ? info : textedit_other(te.drop.object);
+
+		marks.push(
+			{
+				sel: {anchor: te.drop.offset, head: te.drop.offset, drop: true},
+				info: other,
+				model: other === info ? model : textedit_model(other.object.dom),
+				angle: editor_world_angle(other.object)
+			}
+		);
+	}
+
+	for (const mark of marks)
+	{
+		const	sel = mark.sel;
+		const	box = textedit_caret_box(mark.info, mark.model, sel.head);
 
 		if (!box)
 			continue ;
 
-		const	a = textedit_to_world(info, box.left, box.top);
-		const	b = textedit_to_world(info, Math.max(box.left, box.right), box.bottom);
+		const	a = textedit_to_world(mark.info, box.left, box.top);
+		const	b = textedit_to_world(mark.info, Math.max(box.left, box.right), box.bottom);
 		const	length = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y) * zoom);
 		const	width = Math.max(TEXTEDIT.caret[0], Math.min(TEXTEDIT.caret[1], length * TEXTEDIT.caret[2]));
 		const	middle = workspace_world_to_screen((a.x + b.x) / 2, (a.y + b.y) / 2);
@@ -2787,7 +3238,8 @@ function
 		node.style.top = (middle.y - length / 2) + "px";
 		node.style.width = width + "px";
 		node.style.height = length + "px";
-		node.style.transform = angle ? "rotate(" + angle + "deg)" : "";
+		node.style.transform = mark.angle ? "rotate(" + mark.angle + "deg)" : "";
+		node.classList.toggle("vu_caret_drop", !!sel.drop);
 		node.classList.toggle(
 			"vu_caret_lit",
 			sel.anchor !== sel.head || edges((a.x + b.x) / 2, (a.y + b.y) / 2, width / 2 + 2)
@@ -2907,6 +3359,11 @@ function
 
 	info.te = te;
 	root.__vu_keep = te.keep;
+
+	if (editor.text_press && Date.now() - editor.text_press.time < TEXTEDIT.multi_click)
+		te.last_add = {add: false, time: editor.text_press.time, x: editor.text_press.x, y: editor.text_press.y, clicks: 1, made: null};
+
+	editor.text_press = null;
 
 	if (te.keep)
 		textedit_normalize(info);

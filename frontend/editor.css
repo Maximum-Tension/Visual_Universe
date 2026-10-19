@@ -947,6 +947,17 @@
 	box-shadow: 0 0 0 1px #089BF7, 0 0 0 2px rgba(0, 0, 0, 0.45);
 }
 
+/*
+**	Where dragged text would land (textedit.js): steady, not blinking.
+*/
+
+#vu_carets .vu_caret.vu_caret_drop
+{
+	background: #FFFFFF;
+	 box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+	  animation: none;
+}
+
 #vu_carets[data-blink="b"] .vu_caret
 {
 	animation-name: vu_caret_blink_b;
