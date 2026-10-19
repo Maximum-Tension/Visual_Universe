@@ -2579,15 +2579,13 @@ function
 		info.on_input();
 
 	/*
-	**	All of it moved out: the empty text left behind goes too.
+	**	All of it moved out: the empty text left behind goes too (ending the
+	**	edit takes an empty text away).
 	*/
 
 	if (!copy && drop.object !== info.object && !root.textContent.length)
 	{
-		const	object = info.object;
-
 		editor_text_edit_end();
-		editor_delete([object]);
 
 		/*
 		**	The drop, the emptied text and its removal are one step back.

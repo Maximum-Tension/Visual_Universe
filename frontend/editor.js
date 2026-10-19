@@ -4547,6 +4547,7 @@ function
 
 	const	info = editor.editing_text;
 	const	object = info.object;
+	const	mark = editor.history_index;
 
 	if (typeof(textedit_end) === "function")
 		textedit_end(info);
@@ -4603,6 +4604,27 @@ function
 
 	if (typeof(tools_text_done) === "function")
 		tools_text_done(object);
+
+	/*
+	**	A text left with nothing in it is taken away, the emptying and the
+	**	removal one step back.
+	*/
+
+	if (!object.detached && editor_attached(object) && !object.dom.textContent.length)
+	{
+		editor_delete([object]);
+
+		const	steps = editor.history.splice(mark + 1, editor.history_index - mark);
+
+		editor.history_index = mark;
+		editor_history_push(
+			{
+				undo: function(){for (let i = steps.length - 1; i >= 0; i--) steps[i].undo();},
+				redo: function(){for (const step of steps) step.redo();},
+				discard: function(){for (const step of steps) if (step.discard) step.discard();}
+			}
+		);
+	}
 
 	editor_notify();
 }
