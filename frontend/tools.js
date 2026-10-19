@@ -523,6 +523,22 @@ function
 	if (name === "ellipse")
 		props.style = {borderRadius: "50%"};
 
+	/*
+	**	A text drawn as a box keeps that box (fixed_size): it wraps inside
+	**	it instead of growing with what is typed.
+	*/
+
+	if (name === "text")
+	{
+		Object.assign(
+			props,
+			{
+				text: "", font_size: 16, fixed_size: true,
+				style: {color: tools_text_color(TOOLS.drag ? TOOLS.drag.parent : null), whiteSpace: "pre-wrap"}
+			}
+		);
+	}
+
 	return (props);
 }
 
@@ -538,7 +554,7 @@ function
 
 	const	make = TOOLS.list[TOOLS.tool].make;
 
-	if (make === "text" || make === "media")
+	if (make === "media")
 		return ;
 
 	if (
@@ -632,7 +648,12 @@ function
 	if (make === "text")
 	{
 		tools_set("select");
-		tools_text(drag.parent, local, event);
+
+		if (object)
+			tools_text_start(object, drag.client_x, drag.client_y);
+		else
+			tools_text(drag.parent, local, event);
+
 		return ;
 	}
 
@@ -676,21 +697,32 @@ function
 function
 	tools_text(parent, local, event)
 {
-	const	color = parent ? "#000000" : "#FFFFFF";
 	const	object = workspace_object_create(
 		"text",
 		{
 			x: Math.round(local.x), y: Math.round(local.y), width: 1, height: 20,
-			text: "", font_size: 16, style: {color: color, whiteSpace: "pre"}
+			text: "", font_size: 16, style: {color: tools_text_color(parent), whiteSpace: "pre"}
 		},
 		parent, undefined
 	);
 
+	tools_text_start(object, event.clientX, event.clientY);
+}
+
+function
+	tools_text_color(parent)
+{
+	return (parent ? "#000000" : "#FFFFFF");
+}
+
+function
+	tools_text_start(object, client_x, client_y)
+{
 	tools_record(object);
 	TOOLS.fresh = {object: object, mark: editor.history_index};
 	workspace_bake();
 	editor_select([object], false);
-	editor_text_edit_start(object, event.clientX, event.clientY);
+	editor_text_edit_start(object, client_x, client_y);
 }
 
 function

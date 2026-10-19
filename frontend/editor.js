@@ -2665,6 +2665,7 @@ function
 		flip_x: object.flip_x, flip_y: object.flip_y,
 		color: object.color, src: object.src,
 		font_size: object.font_size, radius: object.radius,
+		fixed_size: object.fixed_size,
 		flow: object.flow,
 		imported: object.imported,
 		live: object.live,
@@ -2763,6 +2764,7 @@ function
 		flip_x: source.flip_x, flip_y: source.flip_y,
 		color: source.color, src: source.src,
 		font_size: source.font_size, radius: source.radius,
+		fixed_size: source.fixed_size,
 		flow: source.flow,
 		imported: source.imported,
 		live: source.live,
@@ -3947,7 +3949,7 @@ function
 function
 	editor_text_fit(object)
 {
-	if (!object || object.type !== "text" || !object.dom)
+	if (!object || object.type !== "text" || !object.dom || object.fixed_size)
 		return (false);
 
 	const	node = object.dom;
