@@ -538,6 +538,7 @@
 			let	swing_state = create_swing_state();
 			let	frame_id = 0;
 			let	last_time = 0;
+			let	fade = 1;
 
 			function
 				mount()
@@ -629,7 +630,7 @@
 				document.documentElement.classList.toggle(HIDE_CLASS, new_mode !== "native");
 
 				if (image)
-					image.style.opacity = new_mode === "image" ? "1" : "0";
+					image.style.opacity = new_mode === "image" ? String(fade) : "0";
 			}
 
 			function
@@ -1182,6 +1183,28 @@
 				{
 					cursors.delete(name);
 					refresh_everything();
+					return (instance);
+				},
+
+				/*
+				**	VU: fades the drawn cursor to value (1 is fully shown)
+				**	over ms, as when typed text runs under it.
+				*/
+
+				set_fade: function(value, ms)
+				{
+					const	next = Number(value);
+
+					fade = next >= 0 && next <= 1 ? next : 1;
+
+					if (image)
+					{
+						image.style.transition = "opacity " + Math.max(0, Number(ms) || 0) + "ms";
+
+						if (mode === "image")
+							image.style.opacity = String(fade);
+					}
+
 					return (instance);
 				},
 

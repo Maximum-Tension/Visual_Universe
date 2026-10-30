@@ -36,7 +36,9 @@ const	TEXTEDIT = {
 	word: /[\p{L}\p{N}_]/u,
 	highlight: "vu_multi",
 	soft: "#089BF7",	// soft_selection's colour (its layer's opacity is in editor.css)
-	multi_click: 500,	// ms between clicks that make a Ctrl + double / triple click
+	multi_click: 500,
+	fade: [0.1, 700, 150],	// the mouse cursor while typed text runs under it: opacity, ms to fade, ms back
+	multi_click_unused: 0,	// ms between clicks that make a Ctrl + double / triple click
 	settle: 120,		// ms after the camera stops before the selection is measured again
 	soft_scale: 2.5,	// ...unless only zoomed in up to this much and moved little: left as it is
 	soft_line: 60,		// px: the selection is drawn no bigger than lines this tall, then scaled
@@ -534,6 +536,7 @@ function
 	}
 
 	textedit_set(info, textedit_model(root), out);
+	textedit_typed(info);
 
 	if (info.on_input)
 		info.on_input();
@@ -950,6 +953,205 @@ function
 	);
 }
 
+/*
+**	Sublime's line commands, every selection:
+**	  Ctrl + Shift + Up / Down   the lines move past the line above / below
+**	  Ctrl + Shift + D           a caret's line is doubled (the caret goes
+**	                             with the copy), a selection is doubled
+**	  Ctrl + L                   the selection grows to whole lines, a line
+**	                             more each time
+**	  Ctrl + Enter / + Shift     a new line below / above, same indent
+**	  Ctrl + Shift + J           the lines are joined by single spaces
+**	  Ctrl + ] / [               the lines are indented / unindented
+**	(Lines rewritten this way are plain text for now: the styles inside
+**	them come with the multi-style engine.)
+*/
+
+function
+	textedit_line_move(info, step)
+{
+	const	root = info.object.dom;
+	const	model = textedit_model(root);
+	const	text = model.text;
+	const	sels = textedit_merge(textedit_current(info, model));
+	const	blocks = [];
+
+	for (const sel of sels)
+	{
+		const	start = textedit_start_of(sel);
+		let		end = textedit_end_of(sel);
+
+		if (end > start && text[end - 1] === "\n")
+			end--;
+
+		const	from = textedit_line_start(text, start);
+		const	to = textedit_line_end(text, end);
+		const	last = blocks[blocks.length - 1];
+
+		if (last && from <= last.to + 1)
+		{
+			last.to = Math.max(last.to, to);
+			last.sels.push(sel);
+		}
+		else
+			blocks.push({from: from, to: to, sels: [sel]});
+	}
+
+	const	changes = [];
+	const	out = [];
+
+	for (const block of blocks)
+	{
+		const	lines = text.slice(block.from, block.to);
+		let		shift = 0;
+
+		if (step < 0 && block.from > 0)
+		{
+			const	above = textedit_line_start(text, block.from - 1);
+			const	line = text.slice(above, block.from - 1);
+
+			changes.push({from: above, to: block.to, insert: lines + "\n" + line});
+			shift = -(line.length + 1);
+		}
+		else if (step > 0 && block.to < text.length)
+		{
+			const	below = textedit_line_end(text, block.to + 1);
+			const	line = text.slice(block.to + 1, below);
+
+			changes.push({from: block.from, to: below, insert: line + "\n" + lines});
+			shift = line.length + 1;
+		}
+
+		for (const sel of block.sels)
+			out.push({anchor: sel.anchor + shift, head: sel.head + shift, primary: sel.primary});
+	}
+
+	if (!changes.length)
+		return ;
+
+	textedit_checkpoint(info, null);
+
+	for (let i = changes.length - 1; i >= 0; i--)
+		textedit_replace(info, changes[i].from, changes[i].to, changes[i].insert);
+
+	textedit_clean(info);
+	textedit_set(info, textedit_model(root), out);
+
+	if (info.on_input)
+		info.on_input();
+}
+
+function
+	textedit_line_double(info)
+{
+	textedit_edit(
+		info,
+		function(sel, text)
+		{
+			const	start = textedit_start_of(sel);
+			const	end = textedit_end_of(sel);
+
+			if (start !== end)
+				return ({from: end, to: end, insert: text.slice(start, end), select: {anchor: 0, head: end - start}});
+
+			const	from = textedit_line_start(text, start);
+			const	to = textedit_line_end(text, start);
+			const	at = 1 + (start - from);
+
+			return ({from: to, to: to, insert: "\n" + text.slice(from, to), select: {anchor: at, head: at}});
+		},
+		null
+	);
+}
+
+function
+	textedit_line_select(info)
+{
+	const	model = textedit_model(info.object.dom);
+	const	text = model.text;
+	const	through = function(offset)
+	{
+		const	end = textedit_line_end(text, offset);
+
+		return (end < text.length ? end + 1 : end);
+	};
+
+	textedit_set(
+		info, model,
+		textedit_current(info, model).map(
+			function(sel)
+			{
+				const	start = textedit_start_of(sel);
+				const	end = textedit_end_of(sel);
+				const	whole = (
+					end > start && start === textedit_line_start(text, start) &&
+					(text[end - 1] === "\n" || end === text.length)
+				);
+
+				return (
+					{
+						anchor: textedit_line_start(text, start),
+						head: whole ? (end < text.length ? through(end) : end) : through(end),
+						primary: sel.primary
+					}
+				);
+			}
+		)
+	);
+	editor_text_follow(false);
+}
+
+function
+	textedit_line_open(info, above)
+{
+	textedit_edit(
+		info,
+		function(sel, text)
+		{
+			const	from = textedit_line_start(text, sel.head);
+			const	indent = /^[ \t]*/.exec(text.slice(from))[0];
+
+			if (above)
+				return ({from: from, to: from, insert: indent + "\n", select: {anchor: indent.length, head: indent.length}});
+
+			const	to = textedit_line_end(text, sel.head);
+
+			return ({from: to, to: to, insert: "\n" + indent, select: {anchor: indent.length + 1, head: indent.length + 1}});
+		},
+		"type"
+	);
+}
+
+function
+	textedit_line_join(info)
+{
+	textedit_edit(
+		info,
+		function(sel, text)
+		{
+			const	start = textedit_start_of(sel);
+			const	end = textedit_end_of(sel);
+			const	from = textedit_line_start(text, start);
+			let		to = textedit_line_end(text, end);
+
+			if (text.slice(from, to).indexOf("\n") < 0)
+			{
+				if (to >= text.length)
+					return (null);
+
+				to = textedit_line_end(text, to + 1);
+			}
+
+			const	block = text.slice(from, to);
+			const	joined = block.replace(/[ \t]*\n[ \t]*/g, " ");
+			const	first = block.search(/[ \t]*\n/);
+
+			return ({from: from, to: to, insert: joined, select: {anchor: first, head: first}});
+		},
+		null
+	);
+}
+
 function
 	textedit_kill_lines(info)
 {
@@ -1342,7 +1544,7 @@ function
 */
 
 function
-	textedit_indent(info, out)
+	textedit_indent(info, out, rows)
 {
 	textedit_edit(
 		info,
@@ -1352,7 +1554,7 @@ function
 			const	end = textedit_end_of(sel);
 			const	block = text.slice(start, end).indexOf("\n") >= 0;
 
-			if (!out && !block)
+			if (!out && !block && !rows)
 				return ({from: start, to: end, insert: "\t"});
 
 			const	from = textedit_line_start(text, start);
@@ -1622,6 +1824,52 @@ function
 	if (TEXTEDIT.nav.indexOf(key) >= 0)
 		te.moved = true;
 
+	if (command && event.shiftKey && !event.altKey && (key === "ArrowUp" || key === "ArrowDown"))
+	{
+		event.preventDefault();
+		textedit_line_move(info, key === "ArrowUp" ? -1 : 1);
+		return (true);
+	}
+
+	if (command && event.shiftKey && !event.altKey && lower === "d")
+	{
+		event.preventDefault();
+		textedit_line_double(info);
+		return (true);
+	}
+
+	if (command && !event.shiftKey && !event.altKey && lower === "l")
+	{
+		event.preventDefault();
+		textedit_line_select(info);
+		return (true);
+	}
+
+	if (command && !event.altKey && key === "Enter")
+	{
+		event.preventDefault();
+		textedit_line_open(info, event.shiftKey);
+		return (true);
+	}
+
+	if (command && event.shiftKey && !event.altKey && lower === "j")
+	{
+		event.preventDefault();
+		textedit_line_join(info);
+		return (true);
+	}
+
+	/*
+	**	By the key's place: on a Turkish keyboard these are Ğ and Ü.
+	*/
+
+	if (command && !event.shiftKey && !event.altKey && (event.code === "BracketRight" || event.code === "BracketLeft"))
+	{
+		event.preventDefault();
+		textedit_indent(info, event.code === "BracketLeft", true);
+		return (true);
+	}
+
 	if (key === "Tab" && !command && !event.altKey)
 	{
 		event.preventDefault();
@@ -1734,7 +1982,7 @@ function
 	if (type === "insertParagraph" || type === "insertLineBreak")
 	{
 		event.preventDefault();
-		textedit_type(info, "\n", null);
+		textedit_newline(info);
 		return ;
 	}
 
@@ -2289,6 +2537,80 @@ function
 	const	found = textedit_at(info, model, point.x, point.y);
 
 	return (found !== null ? found : textedit_at_measured(info, model, point.x, point.y));
+}
+
+/*
+**	Typing with the mouse over the text fades the mouse cursor (slowly), so
+**	it does not sit on what is being written; moving the mouse brings it
+**	back.
+*/
+
+function
+	textedit_fade(te, on)
+{
+	if (!!te.faded === on)
+		return ;
+
+	te.faded = on;
+
+	if (typeof(CURSOR) !== "undefined" && CURSOR.started && CURSOR.started.set_fade)
+		CURSOR.started.set_fade(on ? TEXTEDIT.fade[0] : 1, on ? TEXTEDIT.fade[1] : TEXTEDIT.fade[2]);
+}
+
+function
+	textedit_mouse_moved(info, event)
+{
+	const	te = info.te;
+	const	point = textedit_top(info, event);
+	const	was = te.mouse;
+
+	te.mouse = point;
+
+	if (te.faded && was && Math.hypot(point.x - was.x, point.y - was.y) > 2)
+		textedit_fade(te, false);
+}
+
+function
+	textedit_typed(info)
+{
+	const	te = info.te;
+
+	if (!te || !te.mouse || te.faded)
+		return ;
+
+	const	world = workspace_screen_to_world(te.mouse.x, te.mouse.y);
+
+	if (editor_inside_object(info.object, world.x, world.y))
+		textedit_fade(te, true);
+}
+
+/*
+**	Enter keeps the line's indent (as in Sublime): the new line starts with
+**	the tabs / spaces the line began with. On a line holding nothing but
+**	that indent, the indent moves down with the caret instead of being left
+**	behind on the empty line.
+*/
+
+function
+	textedit_newline(info)
+{
+	textedit_edit(
+		info,
+		function(sel, text)
+		{
+			const	start = textedit_start_of(sel);
+			const	end = textedit_end_of(sel);
+			const	from = textedit_line_start(text, start);
+			const	before = text.slice(from, start);
+			const	indent = /^[ \t]*/.exec(before)[0];
+
+			if (indent.length && indent === before)
+				return ({from: from, to: end, insert: "\n" + indent});
+
+			return ({from: start, to: end, insert: "\n" + indent});
+		},
+		"type"
+	);
 }
 
 function
@@ -3370,7 +3692,12 @@ function
 	te.on = {
 		before: function(event){textedit_before(info, event);},
 		down: function(event){textedit_down(info, event);},
-		move: function(event){textedit_drag(info, event);},
+		move: function(event)
+		{
+			textedit_mouse_moved(info, event);
+			textedit_drag(info, event);
+		},
+		input: function(){textedit_typed(info);},
 		up: function(event){textedit_up(info, event);},
 		menu: function(event)
 		{
@@ -3415,6 +3742,7 @@ function
 	};
 
 	root.addEventListener("beforeinput", te.on.before);
+	root.addEventListener("input", te.on.input);
 	root.addEventListener("compositionstart", te.on.compose);
 	root.addEventListener("compositionend", te.on.compose);
 	info.doc.addEventListener("pointerdown", te.on.down, true);
@@ -3454,6 +3782,8 @@ function
 	const	root = info.object.dom;
 
 	root.removeEventListener("beforeinput", te.on.before);
+	root.removeEventListener("input", te.on.input);
+	textedit_fade(te, false);
 	root.removeEventListener("compositionstart", te.on.compose);
 	root.removeEventListener("compositionend", te.on.compose);
 	info.doc.removeEventListener("pointerdown", te.on.down, true);

@@ -446,8 +446,25 @@ function
 	return (out);
 }
 
+/*
+**	Whose margins are drawn: a margin only moves things inside a parent, so
+**	on the canvas it is hidden unless Ctrl-hovered (Ctrl hovers the outer
+**	object).
+*/
+
 function
-	editor_band_screens(reader)
+	editor_margin_objects()
+{
+	const	list = editor.selection.filter(function(object){return (!!object.parent);});
+
+	if (editor.ctrl && editor.mode === "idle" && editor.hover && list.indexOf(editor.hover) < 0)
+		list.push(editor.hover);
+
+	return (list);
+}
+
+function
+	editor_band_screens(reader, objects)
 {
 	const	read = typeof(window) !== "undefined" ? window[reader] : null;
 
@@ -460,7 +477,7 @@ function
 	if (editor.fast || editor.selection.length > OVERLAY.max_rects)
 		return (out);
 
-	for (const object of editor.selection)
+	for (const object of objects || editor.selection)
 	{
 		const	node = object.dom || object;
 		let		bands = [];
@@ -5310,7 +5327,7 @@ function
 **	Which spacing handles an object gets (the designer's rule): margins
 **	only inside a parent (on the canvas they move nothing), paddings only on
 **	what holds a child in its flow (not absolutely placed, which padding
-**	does not move) or lays children out (flex, grid). Either is still
+**	does not move) or lays children out (flex, grid). Padding is still
 **	offered while it is not 0, so it can be taken back off.
 */
 
@@ -5338,7 +5355,7 @@ function
 
 	return (
 		{
-			margin: !!object.parent || set(values.margin),
+			margin: !!object.parent,
 			padding: layout || object.children.some(editor_in_flow) || set(values.padding)
 		}
 	);
@@ -6810,7 +6827,7 @@ function
 		}
 		: null
 	);
-	const	margins = tuning ? [] : editor_band_screens("el_margin_bands_local");
+	const	margins = tuning ? [] : editor_band_screens("el_margin_bands_local", editor_margin_objects());
 	const	paddings = tuning ? [] : editor_ring_screens("el_padding_ring_local");
 	let		space_drag = tuning && frame && frame.single ? editor_space_drag_view(frame) : null;
 	const	space_focus = (
@@ -11381,11 +11398,19 @@ function
 	if (event.altKey)
 		return (false);
 
-	const	plus = event.key === "+" || event.key === "=" || event.code === "NumpadAdd";
-	const	minus = event.key === "-" || event.key === "_" || event.code === "NumpadSubtract";
 	const	rect = workspace_viewport_rect();
 	const	cx = rect.left + rect.width / 2;
 	const	cy = rect.top + rect.height / 2;
+
+	/*
+	**	Shift + a digit goes by the key's place, not what it types, and is
+	**	looked at first: on some layouts (Turkish Q) Shift + 0 types "=",
+	**	which would zoom in.
+	*/
+
+	const	digit = event.shiftKey && !event.ctrlKey && !event.metaKey && /^(Digit|Numpad)[012]$/.test(event.code);
+	const	plus = !digit && (event.key === "+" || event.key === "=" || event.code === "NumpadAdd");
+	const	minus = !digit && (event.key === "-" || event.key === "_" || event.code === "NumpadSubtract");
 
 	if (plus || minus)
 	{
@@ -11394,7 +11419,7 @@ function
 		return (true);
 	}
 
-	if (!event.shiftKey || event.ctrlKey || event.metaKey)
+	if (!digit)
 		return (false);
 
 	if (event.code === "Digit0" || event.code === "Numpad0")

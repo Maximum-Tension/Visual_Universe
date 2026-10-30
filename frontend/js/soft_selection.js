@@ -776,6 +776,21 @@
 							caret.width / Math.abs(frame.c) :
 							caret.height / Math.abs(frame.d)
 						);
+
+						/*
+						**	VU: a caret where a line wraps can come back as
+						**	a box of the wrong size: the line height from
+						**	the styles stands in when it is far off.
+						*/
+
+						const	styles = getComputedStyle(parent);
+						const	line = (
+							parseFloat(styles.lineHeight) ||
+							(parseFloat(styles.fontSize) || 16) * 1.2
+						);
+
+						if (!(caret_height > line * 0.5 && caret_height < line * 1.5))
+							caret_height = line;
 					}
 
 					let	group = groups.get(context.key);
