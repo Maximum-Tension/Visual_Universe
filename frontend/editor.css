@@ -6,9 +6,11 @@
 }
 
 /*
-**	Its own layer, the size of the view: overlay nodes squashed into a layer
-**	whose bounds change every frame (zooming) could leave stale copies behind
-**	on the GPU path.
+**	Its own layer, of a size that does not change (see #ov_base): overlay
+**	nodes squashed into a layer whose bounds change every frame (zooming)
+**	could leave stale copies behind on the GPU path. It does not clip (the
+**	viewport does): under a clip of its own, #ov_base and the nodes are
+**	different pieces for Chrome again.
 */
 
 #overlay
@@ -18,11 +20,35 @@
 	           top: 0;
 	         width: 100%;
 	        height: 100%;
-	      overflow: hidden;
 	pointer-events: none;
 	        z-index: 5;
-	        contain: strict;
+	        contain: layout size;
 	    will-change: transform;
+}
+
+/*
+**	The first thing painted in the overlay: an outline, in the normal flow,
+**	three views wide and high around the view (a whole view away on every
+**	side, never seen). Everything painted after it joins the same piece of
+**	the overlay's layer, whose size is then always that, wherever the
+**	frames and handles are (a frame partly out of view too). Without it
+**	every frame, handle and guide was a piece of its own, and Chrome decides
+**	all the layers of the page anew whenever such a piece comes, goes, moves
+**	or changes size (with ten thousand objects, 6 ms a frame of a hover or
+**	a selection moving). With it, those are only a repaint of the overlay.
+**	The outline has a colour so that the piece always has something drawn:
+**	one going from nothing drawn to something is such a change as well.
+*/
+
+#ov_base
+{
+	       display: block;
+	         width: 300%;
+	        height: 300%;
+	   margin-left: -100%;
+	    margin-top: -100%;
+	       outline: 1px solid #000000;
+	outline-offset: -1px;
 }
 
 .ov_pick
@@ -41,12 +67,17 @@
 	background: rgba(8, 155, 247, 0.10);
 }
 
+/*
+**	The colour carries the see-through (not an opacity on the box): a box
+**	with an opacity is a piece of its own for Chrome, and such a piece
+**	moving makes it sort every layer of the page out again (see #ov_base).
+*/
+
 .ov_hover
 {
 	outline-offset: -1px;
 	        position: absolute;
-	          outline: 2px solid #089BF7;
-	         opacity: 0.55;
+	          outline: 2px solid rgba(8, 155, 247, 0.55);
 	transform-origin: 0 0;
 }
 
@@ -171,10 +202,19 @@
 	  outline: 1px dashed rgba(8, 155, 247, 0.6);
 }
 
+/*
+**	Centred on a point without a transform: between a left and a right the
+**	same distance from it (overlay_center in overlay.js), the auto margins
+**	share what is left. A box with a transform is a piece of its own for
+**	Chrome, and this one is there with every selection (see #ov_base).
+*/
+
 .ov_label
 {
 	   position: absolute;
 	    z-index: 40;
+	      width: max-content;
+	     margin: 0 auto;
 	 background: var(--vu_blue);
 	      color: #000000;
 	 box-shadow: var(--vu_glow_label);
@@ -182,7 +222,6 @@
 	    padding: 3px 6px;
 	border-radius: 2px;
 	 white-space: nowrap;
-	  transform: translate(-50%, 0);
 }
 
 /*
@@ -264,13 +303,6 @@
 	border-radius: 2px;
 	  white-space: nowrap;
 	    transform: translate(-50%, -50%);
-}
-
-#viewport.is_interacting .obj
-{
-	     box-shadow: none !important;
-	         filter: none !important;
-	backdrop-filter: none !important;
 }
 
 /*

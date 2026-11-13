@@ -297,7 +297,7 @@ function
 
 	workspace.hand = name === "hand";
 	workspace_space_sync();
-	workspace.viewport.style.cursor = TOOLS.list[name].make ? tools_cursor() : "";
+	workspace.shield.style.cursor = TOOLS.list[name].make ? tools_cursor() : "";
 	TOOLS.panel.style.cursor = tools_panel_cursor();
 
 	if (TOOLS.list[name].make && editor.hover)
@@ -394,7 +394,7 @@ function
 	if (!TOOLS.list[TOOLS.tool].make || (TOOLS.tool === "media" && !TOOLS.files))
 		return (false);
 
-	workspace.viewport.style.cursor = tools_cursor();
+	workspace.shield.style.cursor = tools_cursor();
 
 	if (editor.hover)
 	{
@@ -435,7 +435,7 @@ function
 
 	try
 	{
-		workspace.viewport.setPointerCapture(event.pointerId);
+		workspace.shield.setPointerCapture(event.pointerId);
 	}
 	catch (error)
 	{}

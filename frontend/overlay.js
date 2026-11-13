@@ -4,6 +4,19 @@ const	overlay = {
 	pools: {}
 };
 
+/* See #ov_base in editor.css. */
+
+(function()
+{
+	if (!overlay.dom || document.getElementById("ov_base"))
+		return ;
+
+	const	base = document.createElement("i");
+
+	base.id = "ov_base";
+	overlay.dom.insertBefore(base, overlay.dom.firstChild);
+})();
+
 
 function
 	overlay_pool(name, className)
@@ -30,8 +43,18 @@ function
 		pool.nodes.push(node);
 	}
 
-	node.style.display = "";
+	if (node.ov_away)
+	{
+		node.style.visibility = "";
+
+		if (node.ov_away === 2)
+			node.style.display = "";
+
+		node.ov_away = 0;
+	}
+
 	pool.used++;
+	pool.reach = Math.max(pool.reach || 0, pool.used);
 
 	return (node);
 }
@@ -45,15 +68,50 @@ function
 }
 
 
+/*
+**	Nodes not used this time. The next few of each kind are only hidden
+**	(visibility): they stay boxes of the page, and showing one again is a
+**	repaint of the overlay. One taken out (display) and put back makes
+**	Chrome decide every layer of the page anew, both times: a hover frame
+**	coming and going as the pointer crosses objects did that on every
+**	crossing. Those further on are taken out, so that thousands of spare
+**	nodes (after a large selection) are not boxes to walk on every repaint.
+**	Past pool.reach all are out already.
+*/
+
+const	OVERLAY_SPARE = 16;
+
 function
 	overlay_trim()
 {
 	for (const name in overlay.pools)
 	{
 		const	pool = overlay.pools[name];
+		const	keep = Math.min(pool.nodes.length, pool.used + OVERLAY_SPARE);
+		const	end = Math.min(pool.nodes.length, Math.max(pool.reach || 0, keep));
 
-		for (let i = pool.used; i < pool.nodes.length; i++)
-			pool.nodes[i].style.display = "none";
+		for (let i = pool.used; i < end; i++)
+		{
+			const	node = pool.nodes[i];
+			const	away = i < keep ? 1 : 2;
+
+			if (node.ov_away === away)
+				continue ;
+
+			if (away === 1)
+			{
+				node.style.visibility = "hidden";
+
+				if (node.ov_away === 2)
+					node.style.display = "";
+			}
+			else
+				node.style.display = "none";
+
+			node.ov_away = away;
+		}
+
+		pool.reach = keep;
 	}
 }
 
@@ -70,6 +128,15 @@ function
 */
 
 const	OVERLAY_VAST = 4096;
+
+/* See .ov_label in editor.css. */
+
+function
+	overlay_center(node, x)
+{
+	node.style.left = (x - OVERLAY_VAST) + "px";
+	node.style.right = "calc(100% - " + (x + OVERLAY_VAST) + "px)";
+}
 const	OVERLAY_STRIPES = {tile: 0, reach: 32, view_w: 0, view_h: 0};
 
 function
@@ -598,7 +665,7 @@ function
 			under = Math.max(under, zone.cy + span);
 		}
 
-		label.style.left = data.frame.cx + "px";
+		overlay_center(label, data.frame.cx);
 		label.style.top = (under + 8) + "px";
 		}
 	}

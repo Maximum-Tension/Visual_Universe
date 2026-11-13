@@ -170,7 +170,7 @@ function
 	);
 	editor.mode = "tidy";
 	editor.tidy_hover = null;
-	workspace.viewport.style.cursor = "grabbing";
+	workspace.shield.style.cursor = "grabbing";
 	tidy_drag(event);
 	return (true);
 }
@@ -1429,7 +1429,7 @@ function
 
 	editor.mode = "tidy";
 	editor.tidy_hover = null;
-	workspace.viewport.style.cursor = editor.tidy.kind === "gap" ? "" : "grabbing";
+	workspace.shield.style.cursor = editor.tidy.kind === "gap" ? "" : "grabbing";
 	editor_notify();
 	return (true);
 }
@@ -1967,7 +1967,7 @@ function
 	editor_move_begin(event);
 	workspace_bake_objects([box]);
 	tidy_glide(before);
-	workspace.viewport.style.cursor = "";
+	workspace.shield.style.cursor = "";
 	editor_notify();
 }
 
@@ -2061,7 +2061,7 @@ function
 
 	editor.tidy = null;
 	editor.mode = "idle";
-	workspace.viewport.style.cursor = "";
+	workspace.shield.style.cursor = "";
 
 	if (!state)
 		return ;
@@ -2192,7 +2192,7 @@ function
 
 	editor.tidy = null;
 	editor.mode = "idle";
-	workspace.viewport.style.cursor = "";
+	workspace.shield.style.cursor = "";
 
 	if (state.kind === "flow")
 	{

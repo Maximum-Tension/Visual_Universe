@@ -273,7 +273,7 @@ function
 		moved: false
 	};
 	editor.mode = "pivot";
-	workspace.viewport.style.cursor = "grabbing";
+	workspace.shield.style.cursor = "grabbing";
 	editor_notify();
 	return (true);
 }
@@ -392,7 +392,7 @@ function
 
 	editor.pivot_drag = null;
 	editor.mode = "idle";
-	workspace.viewport.style.cursor = "";
+	workspace.shield.style.cursor = "";
 
 	if (state && state.object)
 		pivot_history(state.object, state.before, pivot_copy(state.object.pivot));
@@ -418,7 +418,7 @@ function
 
 	editor.pivot_drag = null;
 	editor.mode = "idle";
-	workspace.viewport.style.cursor = "";
+	workspace.shield.style.cursor = "";
 	editor_notify();
 	return (true);
 }

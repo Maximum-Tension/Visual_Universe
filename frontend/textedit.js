@@ -2645,7 +2645,7 @@ function
 	const	cursor = typeof(cursor_css) === "function" ? cursor_css(name, null, copy ? "copy" : "default") : (copy ? "copy" : "default");
 
 	workspace.viewport.style.setProperty("--vu_text_cursor", cursor);
-	workspace.viewport.style.cursor = cursor;
+	workspace.shield.style.cursor = cursor;
 }
 
 function
@@ -2826,7 +2826,7 @@ function
 		else
 			workspace.viewport.style.removeProperty("--vu_text_cursor");
 
-		workspace.viewport.style.cursor = "";
+		workspace.shield.style.cursor = "";
 	}
 
 	let		model = textedit_model(root);
@@ -3381,7 +3381,7 @@ function
 	};
 
 	te.soft_held = content.style.transform;
-	content.style.transform = (
+	workspace_camera_write(
 		"translate(" + (-virtual.x * zoom) + "px, " + (-virtual.y * zoom) + "px) " +
 		"scale(" + zoom / (workspace.baked_zoom || 1) + ")"
 	);
@@ -3395,7 +3395,7 @@ function
 
 	if (te.soft_held !== null && te.soft_held !== undefined)
 	{
-		workspace.content.style.transform = te.soft_held;
+		workspace_camera_write(te.soft_held);
 		te.soft_held = null;
 	}
 

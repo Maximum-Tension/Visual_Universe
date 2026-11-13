@@ -113,6 +113,10 @@ function
 	editor_notify_flush()
 {
 	editor.notify_queued = false;
+
+	if (typeof(workspace_shield_sync) === "function")
+		workspace_shield_sync();
+
 	editor_cull_wake_selection();
 	editor_pages_freeze();
 
@@ -134,10 +138,31 @@ function
 
 	if (
 		editor.wake_seen === editor.selection &&
-		editor.wake_length === editor.selection.length &&
-		editor.wake_hover === editor.hover
+		editor.wake_length === editor.selection.length
 	)
+	{
+		/*
+		**	Only the hover changed. What is under the pointer is in view, so
+		**	nothing else has to be looked at: it is brought back if it was
+		**	still hidden, and that is all.
+		*/
+
+		if (editor.wake_hover !== editor.hover)
+		{
+			editor.wake_hover = editor.hover;
+
+			for (let node = editor.hover; node; node = node.parent)
+			{
+				if (node.culled)
+				{
+					workspace_cull_wake(editor.hover);
+					break ;
+				}
+			}
+		}
+
 		return ;
+	}
 
 	editor.wake_seen = editor.selection;
 	editor.wake_length = editor.selection.length;
@@ -1103,36 +1128,54 @@ function
 	}
 
 	const	candidates = spatial_query(parent, qx - pad, qy - pad, qx + pad, qy + pad);
-	const	indices = new Map();
+	const	stamp = SPATIAL.seen;
+
+	/* Objects that are not in the index (not placed yet) are always tried. */
 
 	for (let i = 0; i < list.length; i++)
-		indices.set(list[i], i);
-
-	const	found = new Set(candidates);
-
-	for (const object of list)
 	{
-		if (!object.spatial_cells && !found.has(object))
-		{
+		const	object = list[i];
+
+		if (!object.spatial_cells && object.spatial_seen !== stamp)
 			candidates.push(object);
-			found.add(object);
+	}
+
+	/*
+	**	A handful of candidates are looked up one by one; a map of the whole
+	**	level (ten thousand entries for every move of the pointer) is only
+	**	made when there are many.
+	*/
+
+	const	rows = [];
+
+	if (candidates.length <= 24)
+	{
+		for (const object of candidates)
+		{
+			/* Where the last bake counted it, when that still holds. */
+
+			const	index = list[object.bake_index] === object ? object.bake_index : list.indexOf(object);
+
+			if (index >= 0)
+				rows.push({index: index, object: object});
+		}
+	}
+	else
+	{
+		const	indices = new Map();
+
+		for (let i = 0; i < list.length; i++)
+			indices.set(list[i], i);
+
+		for (const object of candidates)
+		{
+			if (indices.has(object))
+				rows.push({index: indices.get(object), object: object});
 		}
 	}
 
-	const	ordered = candidates.filter(
-		function(object)
-		{
-			return (indices.has(object));
-		}
-	);
-
-	ordered.sort(
-		function(a, b)
-		{
-			return (indices.get(a) - indices.get(b));
-		}
-	);
-	return (ordered);
+	rows.sort(function(a, b){return (a.index - b.index);});
+	return (rows.map(function(row){return (row.object);}));
 }
 
 function
@@ -1695,46 +1738,175 @@ function
 	return (mask);
 }
 
+/*
+**	Nothing but the selection moves during a drag, so every other object's
+**	rectangle is collected once per drag (the pool) and only filtered per
+**	frame. A fast drag collects them all; any other one what is within a
+**	view of the view, and again when the view leaves that. Kept as long as
+**	the drag's own rectangle cache, the selection and the tree stay the
+**	same.
+*/
+
+function
+	editor_snap_pool(moving, edges)
+{
+	const	view = workspace_visible_bounds(SETTINGS.snap_view_margin);
+	const	pool = editor.snap_pool;
+	const	fast = !!editor.fast;
+
+	if (
+		pool && pool.cache === editor.rect_cache && pool.lead === moving[0] &&
+		pool.count === moving.length && pool.tree === workspace.tree_version &&
+		pool.fast === fast && pool.scope === editor.scope && (
+			!pool.cover || (
+				pool.cover.min_x <= view.min_x && pool.cover.min_y <= view.min_y &&
+				pool.cover.max_x >= view.max_x && pool.cover.max_y >= view.max_y
+			)
+		)
+	)
+		return (pool);
+
+	const	width = view.max_x - view.min_x;
+	const	height = view.max_y - view.min_y;
+	const	cover = fast ? null : {
+		min_x: view.min_x - width, min_y: view.min_y - height,
+		max_x: view.max_x + width, max_y: view.max_y + height
+	};
+
+	editor.snap_pool = {
+		cache: editor.rect_cache, lead: moving[0], count: moving.length,
+		tree: workspace.tree_version, fast: fast, scope: editor.scope, cover: cover,
+		list: editor_snap_candidates_all(moving, edges, false, cover || undefined),
+		xs: null, ys: null
+	};
+
+	return (editor.snap_pool);
+}
+
+function
+	editor_snap_in(entry, region)
+{
+	const	rect = entry.rect;
+
+	return (
+		entry.always || !region ||
+		(
+			rect.x <= region.max_x && rect.x + rect.width >= region.min_x &&
+			rect.y <= region.max_y && rect.y + rect.height >= region.min_y
+		)
+	);
+}
+
+/*
+**	Whether the drag can use the pool: within a pointer drag (the rectangle
+**	cache is its mark), and with nothing inside the moved objects to snap
+**	to (their children are read live, as they move with them).
+*/
+
+function
+	editor_snap_pooled(moving, include_children)
+{
+	if (!editor.rect_cache || !moving.length)
+		return (false);
+
+	if (!include_children)
+		return (true);
+
+	for (const object of moving)
+	{
+		if (object.children.length)
+			return (false);
+	}
+
+	return (true);
+}
+
 function
 	editor_snap_candidates(moving, include_children, edges, region)
 {
-	/*
-	**	Nothing but the selection moves during a fast drag, so every other
-	**	object's rectangle is collected once and only filtered per frame.
-	*/
-
-	if (editor.fast && !include_children)
+	if (editor_snap_pooled(moving, include_children))
 	{
-		const	fast = editor.fast;
-
-		if (!fast.candidates)
-		{
-			fast.candidates = [];
-			fast.candidates = editor_snap_candidates_all(moving, edges);
-		}
+		const	list = editor_snap_pool(moving, edges).list;
 
 		if (!region)
-			return (fast.candidates.slice());
+			return (list.slice());
 
-		return (
-			fast.candidates.filter(
-				function(entry)
-				{
-					const	rect = entry.rect;
-
-					return (
-						entry.always ||
-						(
-							rect.x <= region.max_x && rect.x + rect.width >= region.min_x &&
-							rect.y <= region.max_y && rect.y + rect.height >= region.min_y
-						)
-					);
-				}
-			)
-		);
+		return (list.filter(function(entry){return (editor_snap_in(entry, region));}));
 	}
 
 	return (editor_snap_candidates_all(moving, edges, include_children, region));
+}
+
+/*
+**	The pool's edges and middles, sorted along each axis, each with its
+**	place in the order they were collected in (seq): the ones near a value
+**	are found by halving instead of trying all of them, and the order
+**	decides between equals as before.
+*/
+
+function
+	editor_snap_edges(pool)
+{
+	if (pool.xs)
+		return ;
+
+	const	xs = [];
+	const	ys = [];
+	let		seq = 0;
+
+	for (const entry of pool.list)
+	{
+		const	rect = entry.rect;
+
+		xs.push(
+			{at: rect.x, rect: rect, kind: "min", entry: entry, seq: seq},
+			{at: rect.x + rect.width / 2, rect: rect, kind: "mid", entry: entry, seq: seq + 1},
+			{at: rect.x + rect.width, rect: rect, kind: "max", entry: entry, seq: seq + 2}
+		);
+		ys.push(
+			{at: rect.y, rect: rect, kind: "min", entry: entry, seq: seq},
+			{at: rect.y + rect.height / 2, rect: rect, kind: "mid", entry: entry, seq: seq + 1},
+			{at: rect.y + rect.height, rect: rect, kind: "max", entry: entry, seq: seq + 2}
+		);
+		seq += 3;
+	}
+
+	const	by_place = function(a, b){return (a.at - b.at || a.seq - b.seq);};
+
+	xs.sort(by_place);
+	ys.sort(by_place);
+	pool.xs = xs;
+	pool.ys = ys;
+}
+
+/* The entries of a sorted list within reach of a value, in collected order. */
+
+function
+	editor_snap_near(sorted, value, reach, region)
+{
+	let	low = 0;
+	let	high = sorted.length;
+
+	while (low < high)
+	{
+		const	mid = (low + high) >> 1;
+
+		if (sorted[mid].at < value - reach)
+			low = mid + 1;
+		else
+			high = mid;
+	}
+
+	const	out = [];
+
+	for (let i = low; i < sorted.length && sorted[i].at <= value + reach; i++)
+	{
+		if (editor_snap_in(sorted[i].entry, region))
+			out.push(sorted[i]);
+	}
+
+	out.sort(function(a, b){return (a.seq - b.seq);});
+	return (out);
 }
 
 function
@@ -1958,8 +2130,8 @@ function
 
 	const	picks_u = [{at: min_u}, {at: (min_u + max_u) / 2}, {at: max_u}];
 	const	picks_v = [{at: min_v}, {at: (min_v + max_v) / 2}, {at: max_v}];
-	const	best_u = editor_snap_axis(picks_u, us, threshold);
-	const	best_v = editor_snap_axis(picks_v, vs, threshold);
+	const	best_u = editor_snap_axis(picks_u, function(){return (us);}, threshold);
+	const	best_v = editor_snap_axis(picks_v, function(){return (vs);}, threshold);
 
 	if (!best_u && !best_v)
 		return (null);
@@ -2029,14 +2201,19 @@ function
 	);
 }
 
+/*
+**	near(value, reach) gives the candidates to try for a value, in the order
+**	they were collected in: all of them, or only the ones within reach.
+*/
+
 function
-	editor_snap_axis(values, candidates, threshold)
+	editor_snap_axis(values, near, threshold)
 {
 	let	best = null;
 
 	for (const value of values)
 	{
-		for (const candidate of candidates)
+		for (const candidate of near(value.at, threshold))
 		{
 			const	diff = candidate.at - value.at;
 
@@ -2063,11 +2240,25 @@ function
 
 	const	threshold = SETTINGS.snap_distance / workspace.camera.zoom;
 	const	region = workspace_visible_bounds(SETTINGS.snap_view_margin);
-	const	candidates = editor_snap_candidates(moving, include_children, edges, region);
+	const	pooled = editor_snap_pooled(moving, include_children);
+	const	pool = pooled ? editor_snap_pool(moving, edges) : null;
 	const	xs = [];
 	const	ys = [];
 
-	if (!edges)
+	/*
+	**	Turned objects snap along their tilt, among every candidate; that
+	**	list is only made for them (see editor_snap_turned).
+	*/
+
+	const	tilted = !edges && !lock_x && !lock_y && moving.length > 0 &&
+		Math.abs(editor_snap_quarter(editor_model_angle(moving[0]))) > SNAP_TURN.tolerance;
+	const	candidates = (
+		pool && !tilted
+		? []
+		: editor_snap_candidates(moving, include_children, edges, region)
+	);
+
+	if (!edges && tilted)
 	{
 		const	turned = editor_snap_turned(rect, moving, lock_x, lock_y, candidates, threshold);
 
@@ -2078,7 +2269,24 @@ function
 		}
 	}
 
-	for (const entry of candidates)
+	if (pool)
+		editor_snap_edges(pool);
+
+	/*
+	**	From the pool the entries near a value are looked up in its sorted
+	**	edges; otherwise every candidate's edges are listed and tried.
+	*/
+
+	const	near_x = function(value, reach)
+	{
+		return (pool ? editor_snap_near(pool.xs, value, reach, region) : xs);
+	};
+	const	near_y = function(value, reach)
+	{
+		return (pool ? editor_snap_near(pool.ys, value, reach, region) : ys);
+	};
+
+	for (const entry of pool ? [] : candidates)
 	{
 		const	candidate = entry.rect;
 		const	mask = entry.mask;
@@ -2127,13 +2335,13 @@ function
 		return ({from: Math.min(center_a, far_b), to: Math.max(center_a, far_b)});
 	};
 
-	const	lay = function(axis, picks, entries, shift, near_min, near_max)
+	const	lay = function(axis, picks, near, shift, near_min, near_max)
 	{
 		const	seen = {};
 
 		for (const pick of picks)
 		{
-			for (const entry of entries)
+			for (const entry of near(pick.at + shift, 0.5))
 			{
 				if (Math.abs(pick.at + shift - entry.at) > 0.5)
 					continue ;
@@ -2194,23 +2402,23 @@ function
 
 	if (!lock_x && pick_x.length)
 	{
-		const	best = editor_snap_axis(pick_x, xs, threshold);
+		const	best = editor_snap_axis(pick_x, near_x, threshold);
 
 		if (best)
 		{
 			dx = best.diff;
-			lay("x", pick_x, xs, dx, rect.y, rect.y + rect.height);
+			lay("x", pick_x, near_x, dx, rect.y, rect.y + rect.height);
 		}
 	}
 
 	if (!lock_y && pick_y.length)
 	{
-		const	best = editor_snap_axis(pick_y, ys, threshold);
+		const	best = editor_snap_axis(pick_y, near_y, threshold);
 
 		if (best)
 		{
 			dy = best.diff;
-			lay("y", pick_y, ys, dy, rect.x, rect.x + rect.width);
+			lay("y", pick_y, near_y, dy, rect.x, rect.x + rect.width);
 		}
 	}
 
@@ -3836,6 +4044,10 @@ function
 				}
 			);
 			workspace.viewport.appendChild(edge);
+
+			if (typeof(workspace_wheel_bind) === "function")
+				workspace_wheel_bind(edge);
+
 			MEDIA_EXIT.edges.push(edge);
 		}
 	}
@@ -3922,6 +4134,15 @@ function
 		object.dom.controls = true;
 
 	object.dom.classList.add("is_media");
+
+	if (typeof(workspace_shield_sync) === "function")
+	{
+		workspace_shield_sync();
+
+		if (object.dom.ownerDocument === document)
+			workspace_wheel_bind(object.dom);
+	}
+
 	editor_media_wheel_bind(object);
 	editor_media_keys_bind(object);
 	editor_media_edges(object.type === "page" || object.type === "pdf");
@@ -3960,6 +4181,13 @@ function
 	object.dom.classList.remove("is_media");
 	editor.media = null;
 	editor_pages_lock();
+
+	if (typeof(workspace_shield_sync) === "function")
+	{
+		workspace_wheel_bind(object.dom, false);
+		workspace_shield_sync();
+	}
+
 	editor_notify();
 }
 
@@ -4484,6 +4712,19 @@ function
 	object.dom.addEventListener("input", editor.editing_text.on_input);
 	doc.addEventListener("selectionchange", editor.editing_text.on_caret);
 
+	/*
+	**	The text takes the pointer itself from here on (the shield goes
+	**	behind, script.js), so the wheel is heard on it too.
+	*/
+
+	if (typeof(workspace_shield_sync) === "function")
+	{
+		workspace_shield_sync();
+
+		if (doc === document)
+			workspace_wheel_bind(object.dom);
+	}
+
 	for (const page of editor_page_chain(object))
 		page.dom.style.pointerEvents = "auto";
 
@@ -4582,6 +4823,9 @@ function
 		object.dom.removeEventListener("dragend", info.on_drag_end);
 	}
 
+	if (typeof(workspace_wheel_bind) === "function")
+		workspace_wheel_bind(object.dom, false);
+
 	if (info.on_caret)
 		info.doc.removeEventListener("selectionchange", info.on_caret);
 
@@ -4610,6 +4854,9 @@ function
 
 	editor.editing_text = null;
 	editor_pages_lock();
+
+	if (typeof(workspace_shield_sync) === "function")
+		workspace_shield_sync();
 
 	if (after !== info.before)
 	{
@@ -8001,10 +8248,10 @@ function
 
 	if (
 		editor.pointer_id !== null &&
-		workspace.viewport.releasePointerCapture &&
-		workspace.viewport.hasPointerCapture(editor.pointer_id)
+		workspace.shield.releasePointerCapture &&
+		workspace.shield.hasPointerCapture(editor.pointer_id)
 	)
-		workspace.viewport.releasePointerCapture(editor.pointer_id);
+		workspace.shield.releasePointerCapture(editor.pointer_id);
 
 	editor.pointer_id = null;
 	editor.duplicated = null;
@@ -8153,7 +8400,7 @@ function
 
 				try
 				{
-					workspace.viewport.setPointerCapture(event.pointerId);
+					workspace.shield.setPointerCapture(event.pointerId);
 				}
 				catch (error)
 				{}
@@ -8184,8 +8431,8 @@ function
 
 	try
 	{
-		if (workspace.viewport.setPointerCapture)
-			workspace.viewport.setPointerCapture(event.pointerId);
+		if (workspace.shield.setPointerCapture)
+			workspace.shield.setPointerCapture(event.pointerId);
 	}
 	catch (error)
 	{}
@@ -8582,7 +8829,7 @@ function
 {
 	const	node = object.dom;
 
-	if (object.parent || !node || node.parentNode !== workspace.content)
+	if (object.parent || !node || !workspace_tile_is(node.parentNode))
 		return (false);
 
 	if (/^(IFRAME|VIDEO|AUDIO|OBJECT|EMBED)$/.test(node.tagName))
@@ -8645,7 +8892,6 @@ function
 	editor_fast_drop_lifted(objects)
 {
 	const	fast = editor.fast;
-	const	host = workspace.content;
 	const	order = new Map();
 
 	workspace.objects.forEach(function(object, index){order.set(object, index);});
@@ -8654,29 +8900,37 @@ function
 		.filter(function(object){return (fast.lifted.has(object));})
 		.sort(function(a, b){return ((order.get(a) || 0) - (order.get(b) || 0));});
 
-	for (const object of entries)
-	{
-		if (fast.lifted.get(object) === null)
-			host.insertBefore(object.dom, fast.layer);
-	}
+	/*
+	**	Each node goes back into the tile it was lifted from (script.js),
+	**	in front of the node that followed it there. A tile that is gone in
+	**	the meantime (emptied and taken away) is left to workspace_tile_put.
+	*/
 
 	const	runs = [];
+	const	strays = [];
 	let		run = [];
 
 	for (let i = 0; i < entries.length; i++)
 	{
-		const	next = fast.lifted.get(entries[i]);
+		const	place = fast.lifted.get(entries[i]);
 
-		if (next === null)
+		if (!place.tile.parentNode)
+		{
+			strays.push(entries[i]);
 			continue ;
+		}
 
 		run.push(entries[i].dom);
 
 		const	after = entries[i + 1];
+		const	after_place = after ? fast.lifted.get(after) : null;
 
-		if (!after || next !== after.dom || fast.lifted.get(after) === null)
+		if (
+			!after || !after_place || after_place.tile !== place.tile ||
+			place.next !== after.dom
+		)
 		{
-			runs.push({nodes: run, next: next});
+			runs.push({nodes: run, next: place.next, tile: place.tile});
 			run = [];
 		}
 	}
@@ -8684,12 +8938,22 @@ function
 	for (let i = runs.length - 1; i >= 0; i--)
 	{
 		const	next = runs[i].next;
+		const	tile = runs[i].tile;
 		const	batch = document.createDocumentFragment();
 
 		for (const node of runs[i].nodes)
 			batch.appendChild(node);
 
-		host.insertBefore(batch, next.parentNode === host ? next : fast.layer);
+		tile.insertBefore(batch, next && next.parentNode === tile ? next : null);
+		workspace_tile_dirty(tile);
+	}
+
+	for (const object of strays)
+	{
+		const	index = order.get(object);
+
+		if (index !== undefined)
+			workspace_tile_put(object, index);
 	}
 
 	for (const object of entries)
@@ -8721,10 +8985,8 @@ function
 	}
 	else if (editor_fast_liftable(object))
 	{
-		const	next = node.nextSibling;
-
 		fast.marked.add(object);
-		fast.lifted.set(object, next && next !== fast.layer ? next : null);
+		fast.lifted.set(object, {tile: node.parentNode, next: node.nextSibling});
 		editor_fast_layer().appendChild(node);
 		return ;
 	}
@@ -9486,7 +9748,7 @@ function
 	if (typeof(cursor_css) !== "function")
 		return ;
 
-	workspace.viewport.style.cursor = (
+	workspace.shield.style.cursor = (
 		editor.move_alt ? cursor_css("move_duplicate", null, "copy")
 		: editor.move_axis ? cursor_css(EDITOR_MOVE_CURSOR[editor.move_axis], null, "move")
 		: "move"
@@ -9746,7 +10008,7 @@ function
 	{
 		if (workspace.is_panning || workspace.space)
 		{
-			workspace.viewport.style.cursor = "";
+			workspace.shield.style.cursor = "";
 			return ;
 		}
 
@@ -9768,7 +10030,7 @@ function
 
 			const	under = editor_inside_object(editor.editing_text.object, point.x, point.y) ? editor.editing_text.object : over;
 
-			workspace.viewport.style.cursor = (
+			workspace.shield.style.cursor = (
 				!on_text ? "default"
 				: (typeof(cursor_css) === "function" && under ? cursor_css("text", editor_world_angle(under) + 90, "text") : "text")
 			);
@@ -9837,7 +10099,7 @@ function
 		const	hit = editor_hit(world.x, world.y);
 		const	target = editor_resolve(hit, deep);
 
-		workspace.viewport.style.cursor = editor_hover_cursor(
+		workspace.shield.style.cursor = editor_hover_cursor(
 			{
 				tidy: tidy, pivot: pivot, handle: handle, space: space,
 				corner: corner, rotate: rotate, ctrl: ctrl,
@@ -9997,7 +10259,7 @@ function
 		{
 			const	facing = (editor.rotate_facing === null ? now : editor.rotate_facing + (now - editor.origin_angle));
 
-			workspace.viewport.style.cursor = cursor_css("rotate", facing, "crosshair");
+			workspace.shield.style.cursor = cursor_css("rotate", facing, "crosshair");
 		}
 
 		delta = step ? Math.round(delta / step) * step : delta;
@@ -10407,7 +10669,7 @@ function
 	if (cursor !== editor.resize_cursor)
 	{
 		editor.resize_cursor = cursor;
-		workspace.viewport.style.cursor = cursor;
+		workspace.shield.style.cursor = cursor;
 	}
 }
 
@@ -10435,9 +10697,9 @@ function
 	const	spaced = editor.mode === "space" ? editor.selection[0] : null;
 	const	spacing = spaced ? editor.space : null;
 
-	if (workspace.viewport.releasePointerCapture &&
-		workspace.viewport.hasPointerCapture(editor.pointer_id))
-		workspace.viewport.releasePointerCapture(editor.pointer_id);
+	if (workspace.shield.releasePointerCapture &&
+		workspace.shield.hasPointerCapture(editor.pointer_id))
+		workspace.shield.releasePointerCapture(editor.pointer_id);
 
 	editor.pointer_id = null;
 

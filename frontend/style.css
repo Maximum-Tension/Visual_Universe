@@ -15,27 +15,68 @@ body
 	           overflow: hidden;
 	           position: relative;
 	   background-color: #161616;
-	       touch-action: none;
 	overscroll-behavior: none;
 }
 
-#viewport.is_space
+/*
+**	The shield takes every pointer, wheel and touch meant for the canvas, so
+**	the browser never hit-tests the objects themselves, and none of them has
+**	to be marked as a touch or wheel area (Chrome keeps one such rectangle
+**	per box under an element with touch-action or a wheel listener, and
+**	walks them all on every frame). It lies over the content, except while
+**	something in it takes the pointer itself (text being edited, media in
+**	use, a live page): then it drops behind (vu_open, see
+**	workspace_shield_sync in script.js).
+*/
+
+#shield
+{
+	           position: absolute;
+	               left: 0;
+	                top: 0;
+	              width: 100%;
+	             height: 100%;
+	            z-index: 1;
+	       touch-action: none;
+	        user-select: none;
+	-webkit-user-select: none;
+}
+
+#viewport.vu_open #shield
+{
+	z-index: auto;
+}
+
+/*
+**	The cursor is the shield's (script.js), never the viewport's: a cursor
+**	is inherited, so setting one on the viewport restyles every object in
+**	it (13 ms with ten thousand of them, each time it changes).
+*/
+
+#shield.is_space
 {
 	cursor: grab;
 }
 
-#viewport.is_panning,
-#viewport.is_panning *
+#shield.is_panning
 {
 	cursor: grabbing;
 }
 
+/*
+**	isolation: Chrome keeps what a stacking context painted last time as
+**	long as nothing in it changed and its own box is in view. The workspace
+**	always is, so a frame or handle moving in the overlay next to it does
+**	not walk through every object again.
+*/
+
 #workspace
 {
-	   width: 100%;
-	  height: 100%;
-	position: relative;
-	overflow: hidden;
+	    width: 100%;
+	   height: 100%;
+	 position: relative;
+	 overflow: hidden;
+	isolation: isolate;
 }
 
 /*
@@ -53,12 +94,42 @@ body
 	 background-size: 20px 20px;
 	background-image: radial-gradient(#474747 1px, transparent 1px);
 	     will-change: transform;
+	       animation: vu_hold 1000s linear infinite paused;
 	  pointer-events: none;
 }
 
-#content > *
+/*
+**	The objects at the root sit in tiles (see TILES in script.js): boxes of
+**	no size at the canvas origin, each its own stacking context unless a
+**	root object blends with what is under it (vu_flat).
+*/
+
+#content > .vu_tile
+{
+	position: absolute;
+	    left: 0;
+	     top: 0;
+	   width: 0;
+	  height: 0;
+	 z-index: 0;
+}
+
+#content.vu_flat > .vu_tile
+{
+	z-index: auto;
+}
+
+#content > .vu_tile > *
 {
 	position: absolute !important;
+}
+
+#content > .vu_tile > .vu_span
+{
+	      position: static !important;
+	       display: block;
+	       outline: 1px solid transparent;
+	outline-offset: -1px;
 }
 
 /*
@@ -74,6 +145,13 @@ body
 	overflow: clip;
 }
 
+/*
+**	The see-through outline is there for Chrome: a layer with nothing of its
+**	own to show is painted over again whenever anything on the page is (a
+**	walk over every object for a hover frame moving). One with a visual
+**	rectangle, even an invisible one, is kept from the last paint.
+*/
+
 #content
 {
 	        position: absolute;
@@ -83,6 +161,42 @@ body
 	          height: 0;
 	transform-origin: 0 0;
 	     will-change: transform;
+	       animation: vu_hold 1000s linear infinite paused;
+}
+
+/*
+**	The camera is a transform on #content, written on every frame of a pan
+**	or zoom. Chrome only hands such a change straight to its compositor for
+**	an element that has a transform animation; for any other it goes over
+**	every piece of the canvas again to decide the layers anew (150 ms a
+**	frame with ten thousand scattered objects). This animation never runs
+**	and changes nothing: the camera is written as an important value
+**	(workspace_camera_write in script.js), which an animation cannot
+**	override. It only marks #content as animated.
+*/
+
+@keyframes vu_hold
+{
+	from { transform: none; }
+	to   { transform: none; }
+}
+
+/*
+**	One box under everything, kept around the part of the canvas in view
+**	(workspace_backdrop_fit in script.js). Chrome draws neighbours into one
+**	layer only while the layer does not get too empty, so objects scattered
+**	over the canvas each ended up as a layer of their own (1400 layers for
+**	ten thousand objects, each one more thing to place on every frame).
+**	Starting from a layer that already spans the view, they all join it.
+**	The outline shows nothing; it is what gives the box something drawn.
+*/
+
+#backdrop
+{
+	      position: absolute;
+	       z-index: -1;
+	       outline: 1px solid transparent;
+	outline-offset: -1px;
 }
 
 #pixels
@@ -94,6 +208,7 @@ body
 	        height: 100%;
 	       display: none;
 	   will-change: transform;
+	     animation: vu_hold 1000s linear infinite paused;
 	pointer-events: none;
 }
 
@@ -108,16 +223,24 @@ body
 }
 
 /*
-**	The editor finds objects itself (spatial index); none of them needs the
-**	browser's hit testing unless it is being used (text being edited, media
-**	in focus: their own rules or inline styles turn it back on). This keeps
-**	the element under the pointer the workspace itself, so the cursor is not
-**	looked up again for every object passing under it.
+**	The editor finds objects itself (spatial index). Under the shield none
+**	of them is reached anyway; with the shield behind (vu_open), only what
+**	is being used takes the pointer (text being edited, media in focus:
+**	their own rules or inline styles turn it back on). :where keeps the
+**	rule as weak as a plain "#content *", under those rules.
 */
 
-#content *
+:where(#viewport.vu_open) #content *
 {
 	pointer-events: none;
+}
+
+#workspace iframe,
+#workspace .is_editing,
+#workspace .is_media,
+.media_edge
+{
+	touch-action: none;
 }
 
 .obj_page_placeholder

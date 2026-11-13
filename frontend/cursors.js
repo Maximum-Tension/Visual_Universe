@@ -222,7 +222,9 @@ function
 function
 	cursor_watch()
 {
-	const	node = document.getElementById("viewport");
+	/* The cursor is set on the shield (see #shield in style.css). */
+
+	const	node = document.getElementById("shield") || document.getElementById("viewport");
 
 	if (!node || typeof(MutationObserver) === "undefined")
 		return ;

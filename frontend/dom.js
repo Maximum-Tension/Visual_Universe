@@ -188,6 +188,14 @@ function
 
 	while (node && node !== root)
 	{
+		/* A tile sits at the origin of the canvas: it adds nothing. */
+
+		if (node.__vu_tile)
+		{
+			node = node.parentElement;
+			continue ;
+		}
+
 		const	box = el_offset_box(node);
 
 		x += box.left;
@@ -683,7 +691,12 @@ function
 		return (null);
 
 	const	root = el_root(element);
-	const	parent = element.parentElement;
+	let		parent = element.parentElement;
+
+	/* A tile (script.js) is not a parent: its objects are at the root. */
+
+	if (parent && parent.__vu_tile)
+		parent = parent.parentElement;
 
 	if (!parent || parent === root)
 	{
@@ -706,6 +719,27 @@ function
 
 	if (!host)
 		return ([]);
+
+	if (typeof(workspace) !== "undefined" && host === workspace.content)
+	{
+		/* At the root the objects are inside the tiles (script.js). */
+
+		const	out = [];
+
+		for (const tile of host.children)
+		{
+			if (!tile.__vu_tile)
+				continue ;
+
+			for (const node of tile.children)
+			{
+				if (node !== tile.vu_span && el_is_editable(node))
+					out.push(node);
+			}
+		}
+
+		return (out);
+	}
 
 	return (Array.prototype.filter.call(host.children, el_is_editable));
 }

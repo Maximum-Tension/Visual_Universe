@@ -512,6 +512,7 @@
 
 			let	host = null;
 			let	image = null;
+			let	drawn = "";
 			let	hide_style = null;
 			let	observer = null;
 			let	running = true;
@@ -576,17 +577,24 @@
 					 "pointer-events: none !important;" +
 					 "z-index: 2147483647 !important;" +
 					"}" +
-					"img {" +
+					"canvas {" +
 					 "position: absolute; top: 0; left: 0;" +
 					 "display: block; max-width: none;" +
 					 "user-select: none; pointer-events: none;" +
 					 "opacity: 0; transition: opacity 120ms;" +
 					 "will-change: transform;" +
-					"}"
+					 // VU: Chrome hands a transform written from script straight to
+					 // its compositor only for an element with a transform
+					 // animation; for any other it decides every layer of the page
+					 // anew on each move. This one never runs and changes nothing
+					 // (the transform is written as important, which stands over
+					 // an animation).
+					 "animation: dynamic_cursor_hold 1000s linear infinite paused;" +
+					"}" +
+					"@keyframes dynamic_cursor_hold { from { transform: none; } to { transform: none; } }"
 				);
-				image = document.createElement("img");
-				image.alt = "";
-				image.draggable = false;
+				image = document.createElement("canvas");
+				image.width = image.height = 0;
 				shadow.append(style, image);
 				(document.body || document.documentElement).appendChild(host);
 				bring_to_top();
@@ -631,6 +639,65 @@
 
 				if (image)
 					image.style.opacity = new_mode === "image" ? String(fade) : "0";
+			}
+
+			/*
+			**	VU: the cursor is drawn into a canvas, turned by angle around
+			**	its hotspot (the middle of the canvas), and the canvas is only
+			**	ever moved (see the hold animation). An <img> that was turned,
+			**	sized and given another picture made Chrome decide every layer
+			**	of the page anew on each of those: on every frame of a swing,
+			**	and whenever the cursor changed. With thousands of objects on
+			**	the page that was most of the time of a frame.
+			**
+			**	The canvas is as large as a cursor can reach at any angle, in
+			**	device pixels, and only ever grows (a change of its size is one
+			**	of those changes too). Gives the distance from its corner to its
+			**	middle.
+			*/
+
+			function
+				draw(angle)
+			{
+				const	ratio = window.devicePixelRatio || 1;
+				const	x = current.x * scale;
+				const	y = current.y * scale;
+				const	width = current.width * scale;
+				const	height = current.height * scale;
+				const	reach = Math.hypot(Math.max(x, width - x), Math.max(y, height - y)) + 1;
+				const	half = Math.max(Math.ceil(reach * ratio), image.width / 2);
+				const	key = current.key + "|" + scale + "|" + ratio + "|" + angle.toFixed(4);
+
+				const	side = (half * 2 / ratio) + "px";
+
+				if (image.width !== half * 2)
+				{
+					image.width = image.height = half * 2;
+					drawn = "";
+				}
+
+				if (image.style.width !== side)
+					image.style.width = image.style.height = side;
+
+				if (drawn !== key)
+				{
+					const	context = image.getContext("2d");
+
+					drawn = key;
+					context.setTransform(1, 0, 0, 1, 0, 0);
+					context.clearRect(0, 0, half * 2, half * 2);
+					context.setTransform(ratio, 0, 0, ratio, half, half);
+					context.rotate(angle);
+					context.imageSmoothingQuality = "high";
+
+					try
+					{
+						context.drawImage(current.entry.img, -x, -y, width, height);
+					}
+					catch (error) {}
+				}
+
+				return (half / ratio);
 			}
 
 			function
@@ -814,22 +881,15 @@
 					if (!current || !current.swing || !swing || current.swing.mode !== swing.mode)
 						swing_state = create_swing_state();
 
-					if (!current || current.src !== definition.src)
-						image.src = definition.src;
-
-					image.style.width = width + "px";
-					image.style.height = height + "px";
-					image.style.transformOrigin = definition.x + "px " + definition.y + "px";
-
 					current =
 					{
 						key: key,
+						entry: entry,
 						src: definition.src,
 						x: definition.x,
 						y: definition.y,
 						width: width,
 						height: height,
-						scale: 1,
 						lever_x: width / 2 - definition.x,
 						lever_y: height / 2 - definition.y,
 						swing: swing
@@ -924,22 +984,16 @@
 
 					/*
 					**	A scaled cursor is drawn at its scaled size (not
-					**	stretched by a transform, which would blur it), its
-					**	hotspot scaled along.
+					**	stretched, which would blur it), its hotspot scaled
+					**	along.
 					*/
 
-					if (current.scale !== scale)
-					{
-						current.scale = scale;
-						image.style.width = (current.width * scale) + "px";
-						image.style.height = (current.height * scale) + "px";
-						image.style.transformOrigin = (current.x * scale) + "px " + (current.y * scale) + "px";
-					}
+					const	half = draw(angle);
 
-					image.style.transform = (
-						"translate3d(" + (pointer_x - current.x * scale) + "px," +
-						(pointer_y - current.y * scale) + "px,0)" +
-						(angle ? " rotate(" + angle + "rad)" : "")
+					image.style.setProperty(
+						"transform",
+						"translate3d(" + (pointer_x - half) + "px," + (pointer_y - half) + "px,0)",
+						"important"
 					);
 				}
 

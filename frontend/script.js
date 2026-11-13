@@ -69,6 +69,8 @@ const	workspace = {
 	pixels: DOM.GET.ID("pixels"),
 	grid: DOM.GET.ID("grid"),
 	viewport: DOM.GET.ID("viewport"),
+	shield: null,
+	open: false,
 	camera: {
 		x: 0,
 		y: 0,
@@ -537,6 +539,602 @@ const	SPATIAL = {
 	levels: new Map()
 };
 
+/*
+**	Tiles.
+**
+**	The objects at the root do not sit in #content side by side but in runs
+**	of about TILES.cap, each run in a tile: an empty box at the canvas origin
+**	(so every left, top, right, bottom and % of its objects means what it
+**	meant in #content). Chrome does much of its work per parent: with ten
+**	thousand children in one parent, changing one of them laid out all of
+**	them again, painted all of them again, and every frame of the camera
+**	went over all of them. In tiles that is one tile's worth.
+**
+**	A tile is a stacking context, which is what lets Chrome keep its paint
+**	(see #workspace in style.css), so the tiles follow the order of the
+**	objects: everything in a tile is above everything in the tiles before
+**	it. workspace_tile_put keeps that when an object comes in; a full bake
+**	checks it and moves what has been reordered (workspace_tiles_order).
+**	Stacking contexts also keep a blend mode from reaching what is under
+**	another tile, so with a blend mode on a root object the tiles stop
+**	being ones (vu_flat: slower to paint, same picture).
+**
+**	The first child of a tile is its span, an empty box around the tile's
+**	shown objects. It is what puts the tile "in view" for Chrome, which only
+**	keeps the paint of a stacking context whose own boxes are; and being
+**	painted first (a see-through outline), it starts the tile's piece of the
+**	canvas layer at the full size, so the objects are added to it instead of
+**	starting pieces of their own.
+*/
+
+const	TILES = {cap: 64, grain: 64, dirty: [], crowded: false, flat: false, forced: false};
+
+function
+	workspace_tile_is(node)
+{
+	return (!!node && node.__vu_tile === true);
+}
+
+function
+	workspace_tile_make(before)
+{
+	const	tile = document.createElement("div");
+	const	span = document.createElement("i");
+
+	tile.className = "vu_tile";
+	tile.__vu_tile = true;
+	tile.vu_count = 0;
+	tile.vu_span = span;
+	tile.vu_box = null;
+	span.className = "vu_span";
+	span.style.display = "none";
+	tile.appendChild(span);
+	workspace.content.insertBefore(tile, before || workspace_tile_end());
+	return (tile);
+}
+
+/*
+**	What a new last tile goes in front of: whatever follows the tiles in
+**	#content (the layer of a fast drag), or nothing.
+*/
+
+function
+	workspace_tile_end()
+{
+	let	node = workspace.content.lastElementChild;
+	let	after = null;
+
+	while (node && !workspace_tile_is(node) && node !== workspace.backdrop)
+	{
+		after = node;
+		node = node.previousElementSibling;
+	}
+
+	return (after);
+}
+
+function
+	workspace_tile_last()
+{
+	let	node = workspace.content.lastElementChild;
+
+	while (node && !workspace_tile_is(node))
+		node = node.previousElementSibling;
+
+	return (node);
+}
+
+function
+	workspace_tile_dirty(tile)
+{
+	if (!tile || tile.vu_dirty)
+		return ;
+
+	tile.vu_dirty = true;
+	TILES.dirty.push(tile);
+}
+
+/*
+**	Moving a node that is in the document: moveBefore, where the browser has
+**	it, keeps what a frame or a video holds (insertBefore loads it anew).
+*/
+
+function
+	workspace_tile_move(tile, node, before)
+{
+	if (node.isConnected && typeof(tile.moveBefore) === "function")
+	{
+		try
+		{
+			tile.moveBefore(node, before || null);
+			return ;
+		}
+		catch (error) {}
+	}
+
+	tile.insertBefore(node, before || null);
+}
+
+function
+	workspace_tile_frames(node)
+{
+	if (/^(IFRAME|VIDEO|AUDIO|OBJECT|EMBED)$/.test(node.tagName))
+		return (true);
+
+	return (!!node.querySelector && !!node.querySelector("iframe,video,audio,object,embed"));
+}
+
+/*
+**	Puts a root object's node into the tile its place in workspace.objects
+**	asks for: next to the object before it (in a new tile, when that one is
+**	full and this is the last object), or before the one after it.
+*/
+
+function
+	workspace_tile_put(object, index)
+{
+	const	list = workspace.objects;
+	const	node = object.dom;
+	let		prev = null;
+	let		next = null;
+
+	for (let i = index - 1; i >= 0; i--)
+	{
+		if (list[i].dom && workspace_tile_is(list[i].dom.parentNode))
+		{
+			prev = list[i];
+			break ;
+		}
+	}
+
+	if (!prev)
+	{
+		for (let i = index + 1; i < list.length; i++)
+		{
+			if (list[i].dom && workspace_tile_is(list[i].dom.parentNode))
+			{
+				next = list[i];
+				break ;
+			}
+		}
+	}
+
+	let	tile = null;
+
+	if (prev)
+	{
+		tile = prev.dom.parentNode;
+
+		if (index === list.length - 1 && tile.vu_count >= TILES.cap && tile === workspace_tile_last())
+		{
+			tile = workspace_tile_make(null);
+			tile.appendChild(node);
+		}
+		else
+			tile.insertBefore(node, prev.dom.nextSibling);
+	}
+	else if (next)
+	{
+		tile = next.dom.parentNode;
+		tile.insertBefore(node, next.dom);
+	}
+	else
+	{
+		tile = workspace_tile_last() || workspace_tile_make(null);
+		tile.appendChild(node);
+	}
+
+	tile.vu_count++;
+	workspace_tile_dirty(tile);
+
+	if (tile.vu_count > TILES.cap * 2)
+		TILES.crowded = true;
+}
+
+/*
+**	The nodes made in a batch (workspace_batch_start), all after everything
+**	there is: the last tile is filled up and new ones are made for the rest.
+*/
+
+function
+	workspace_tiles_absorb(fragment)
+{
+	let	tile = workspace_tile_last();
+
+	while (fragment.firstChild)
+	{
+		if (!tile || tile.vu_count >= TILES.cap)
+			tile = workspace_tile_make(null);
+
+		const	part = document.createDocumentFragment();
+		let		room = TILES.cap - tile.vu_count;
+
+		while (room-- > 0 && fragment.firstChild)
+		{
+			part.appendChild(fragment.firstChild);
+			tile.vu_count++;
+		}
+
+		tile.appendChild(part);
+		workspace_tile_dirty(tile);
+	}
+}
+
+/*
+**	A root object's node is leaving the document.
+*/
+
+function
+	workspace_tile_left(tile)
+{
+	if (!workspace_tile_is(tile))
+		return ;
+
+	tile.vu_count = Math.max(0, tile.vu_count - 1);
+	workspace_tile_dirty(tile);
+
+	if (!tile.vu_count && tile.children.length <= 1 && tile.parentNode)
+	{
+		tile.parentNode.removeChild(tile);
+		tile.vu_gone = true;
+	}
+}
+
+/*
+**	Tiles in the order of the objects (see above). The objects are walked
+**	in their order; those whose tile comes before the tile of an object
+**	under them are out of place. The fewest that have to move are the ones
+**	outside the longest run that is in order, and each goes next to the
+**	object before it. Tiles that grew too large are cut into runs of
+**	TILES.cap, empty ones are taken away.
+*/
+
+function
+	workspace_tiles_order()
+{
+	const	tiles = [];
+	const	placed = [];
+	let		sorted = true;
+	let		last = -1;
+
+	for (let node = workspace.content.firstElementChild; node; node = node.nextElementSibling)
+	{
+		if (!workspace_tile_is(node))
+			continue ;
+
+		node.vu_seq = tiles.length;
+		node.vu_count = 0;
+		tiles.push(node);
+	}
+
+	for (const object of workspace.objects)
+	{
+		const	tile = object.dom ? object.dom.parentNode : null;
+
+		if (!workspace_tile_is(tile))
+			continue ;
+
+		tile.vu_count++;
+		placed.push(object);
+
+		if (tile.vu_seq < last)
+			sorted = false;
+
+		last = tile.vu_seq;
+	}
+
+	TILES.crowded = false;
+
+	if (!sorted && !TILES.flat)
+		workspace_tiles_sort(placed);
+
+	const	crowded = tiles.some(function(tile){return (tile.vu_count > TILES.cap * 2);});
+
+	if (crowded)
+		workspace_tiles_split(placed);
+
+	for (const tile of tiles)
+	{
+		if (!tile.vu_count && tile.children.length <= 1 && tile.parentNode)
+		{
+			tile.parentNode.removeChild(tile);
+			tile.vu_gone = true;
+		}
+	}
+}
+
+function
+	workspace_tiles_sort(placed)
+{
+	/* Longest run in order (patience sorting on the tiles' numbers). */
+
+	const	seq = placed.map(function(object){return (object.dom.parentNode.vu_seq);});
+	const	tails = [];
+	const	tail_at = [];
+	const	before = new Array(seq.length);
+
+	for (let i = 0; i < seq.length; i++)
+	{
+		let	low = 0;
+		let	high = tails.length;
+
+		while (low < high)
+		{
+			const	mid = (low + high) >> 1;
+
+			if (tails[mid] <= seq[i])
+				low = mid + 1;
+			else
+				high = mid;
+		}
+
+		tails[low] = seq[i];
+		tail_at[low] = i;
+		before[i] = low > 0 ? tail_at[low - 1] : -1;
+	}
+
+	const	keep = new Array(seq.length).fill(false);
+
+	for (let i = tails.length ? tail_at[tails.length - 1] : -1; i >= 0; i = before[i])
+		keep[i] = true;
+
+	/*
+	**	A frame cannot be moved without loading it anew unless the browser
+	**	has moveBefore: there the tiles are given up instead.
+	*/
+
+	const	can_move = typeof(workspace.content.moveBefore) === "function";
+
+	for (let i = 0; i < placed.length; i++)
+	{
+		if (!keep[i] && !can_move && workspace_tile_frames(placed[i].dom))
+		{
+			TILES.forced = true;
+			workspace_tiles_flat();
+			return ;
+		}
+	}
+
+	let	first_kept = keep.indexOf(true);
+
+	for (let i = 0; i < placed.length; i++)
+	{
+		if (keep[i])
+			continue ;
+
+		const	node = placed[i].dom;
+		const	from = node.parentNode;
+		let		tile = null;
+		let		at = null;
+
+		if (i > 0 && first_kept >= 0 && first_kept < i)
+		{
+			/* Everything before i is in place by now: next to the one before. */
+
+			tile = placed[i - 1].dom.parentNode;
+			at = placed[i - 1].dom.nextSibling;
+		}
+		else if (first_kept >= 0)
+		{
+			tile = placed[first_kept].dom.parentNode;
+			at = placed[first_kept].dom;
+		}
+
+		if (!tile || (tile === from && at === node.nextSibling))
+			continue ;
+
+		workspace_tile_move(tile, node, at);
+		from.vu_count--;
+		tile.vu_count++;
+		workspace_tile_dirty(from);
+		workspace_tile_dirty(tile);
+	}
+}
+
+function
+	workspace_tiles_split(placed)
+{
+	const	can_move = typeof(workspace.content.moveBefore) === "function";
+	let		tile = null;
+	let		run = [];
+
+	const	cut = function()
+	{
+		if (!tile || run.length <= TILES.cap * 2)
+			return ;
+
+		let	after = tile.nextSibling;
+
+		for (let from = TILES.cap; from < run.length; from += TILES.cap)
+		{
+			const	part = run.slice(from, from + TILES.cap);
+
+			if (!can_move && part.some(function(object){return (workspace_tile_frames(object.dom));}))
+				return ;
+
+			const	fresh = workspace_tile_make(after);
+
+			for (const object of part)
+			{
+				workspace_tile_move(fresh, object.dom, null);
+				tile.vu_count--;
+				fresh.vu_count++;
+			}
+
+			workspace_tile_dirty(fresh);
+		}
+
+		workspace_tile_dirty(tile);
+	};
+
+	/*
+	**	In flat tiles the order within a tile is not kept, so the objects of
+	**	one tile need not follow each other here: only runs that do are cut.
+	*/
+
+	for (const object of placed)
+	{
+		const	home = object.dom.parentNode;
+
+		if (home !== tile)
+		{
+			cut();
+			tile = home;
+			run = [];
+		}
+
+		run.push(object);
+	}
+
+	cut();
+}
+
+/*
+**	Whether a root object blends with what is under it (mix-blend-mode): it
+**	must then reach the objects in other tiles too.
+*/
+
+function
+	workspace_tiles_blend(object)
+{
+	const	style = object.dom && object.dom.style ? object.dom.style.mixBlendMode : "";
+
+	return (!!style && style !== "normal");
+}
+
+function
+	workspace_tiles_flat()
+{
+	let	flat = TILES.forced;
+
+	if (!flat)
+	{
+		for (const object of workspace.objects)
+		{
+			if (workspace_tiles_blend(object))
+			{
+				flat = true;
+				break ;
+			}
+		}
+	}
+
+	if (flat === TILES.flat)
+		return ;
+
+	TILES.flat = flat;
+	workspace.content.classList.toggle("vu_flat", flat);
+}
+
+/*
+**	The spans of the tiles whose objects moved, came or went: around the
+**	shown ones, on a coarse grid so it is not rewritten for every small
+**	move, and kept inside the backdrop (a selected object far out of view
+**	stays shown, and would stretch the canvas layer all the way to it).
+*/
+
+function
+	workspace_tiles_flush()
+{
+	if (!TILES.dirty.length)
+		return ;
+
+	const	dirty = TILES.dirty;
+	const	hold = workspace.backdrop_box;
+	const	grain = TILES.grain;
+
+	TILES.dirty = [];
+
+	for (const tile of dirty)
+	{
+		tile.vu_dirty = false;
+
+		if (tile.vu_gone)
+			continue ;
+
+		let	min_x = Infinity;
+		let	min_y = Infinity;
+		let	max_x = -Infinity;
+		let	max_y = -Infinity;
+
+		for (let node = tile.vu_span.nextSibling; node; node = node.nextSibling)
+		{
+			const	object = node.__obj;
+			const	box = object && !object.culled ? object.spatial_box : null;
+
+			if (!box)
+				continue ;
+
+			min_x = Math.min(min_x, box.min_x);
+			min_y = Math.min(min_y, box.min_y);
+			max_x = Math.max(max_x, box.max_x);
+			max_y = Math.max(max_y, box.max_y);
+		}
+
+		if (hold)
+		{
+			min_x = Math.max(min_x, hold.min_x);
+			min_y = Math.max(min_y, hold.min_y);
+			max_x = Math.min(max_x, hold.max_x);
+			max_y = Math.min(max_y, hold.max_y);
+		}
+
+		const	style = tile.vu_span.style;
+
+		if (!(max_x > min_x) || !(max_y > min_y))
+		{
+			if (tile.vu_box)
+			{
+				tile.vu_box = null;
+				style.display = "none";
+			}
+
+			continue ;
+		}
+
+		/*
+		**	Out to the grain, but never past the backdrop: the span must not
+		**	be what the canvas layer starts at.
+		*/
+
+		min_x = Math.floor(min_x / grain) * grain;
+		min_y = Math.floor(min_y / grain) * grain;
+		max_x = Math.ceil(max_x / grain) * grain;
+		max_y = Math.ceil(max_y / grain) * grain;
+
+		if (hold)
+		{
+			min_x = Math.max(min_x, hold.min_x);
+			min_y = Math.max(min_y, hold.min_y);
+			max_x = Math.min(max_x, hold.max_x);
+			max_y = Math.min(max_y, hold.max_y);
+		}
+
+		const	was = tile.vu_box;
+
+		if (was && was.min_x === min_x && was.min_y === min_y && was.max_x === max_x && was.max_y === max_y)
+			continue ;
+
+		tile.vu_box = {min_x: min_x, min_y: min_y, max_x: max_x, max_y: max_y};
+		style.cssText = (
+			"margin-left:" + min_x + "px;margin-top:" + min_y + "px;" +
+			"width:" + (max_x - min_x) + "px;height:" + (max_y - min_y) + "px"
+		);
+	}
+}
+
+/* The backdrop moved: every span is cut to it anew. */
+
+function
+	workspace_tiles_recut()
+{
+	for (let node = workspace.content.firstElementChild; node; node = node.nextElementSibling)
+	{
+		if (workspace_tile_is(node))
+			workspace_tile_dirty(node);
+	}
+}
+
 function
 	spatial_key_of(parent)
 {
@@ -701,8 +1299,6 @@ function
 function
 	spatial_update(object, min_x, min_y, max_x, max_y)
 {
-	spatial_remove(object);
-
 	if (object.type !== "page" && object.children)
 	{
 		for (const child of object.children)
@@ -720,6 +1316,22 @@ function
 	}
 
 	const	level = spatial_level(object.parent);
+	const	held = object.spatial_box;
+
+	/* Where it already is (a bake that moved nothing): left as it is. */
+
+	if (
+		held && object.spatial_level === level && object.spatial_cells &&
+		held.min_x === min_x && held.min_y === min_y &&
+		held.max_x === max_x && held.max_y === max_y
+	)
+		return ;
+
+	spatial_remove(object);
+
+	if (!object.parent && object.dom)
+		workspace_tile_dirty(object.dom.parentNode && object.dom.parentNode.__vu_tile ? object.dom.parentNode : null);
+
 	const	ids = spatial_cells_for_size(min_x, min_y, max_x, max_y, level.cell_size);
 
 	for (const id of ids)
@@ -782,15 +1394,17 @@ function
 	const	cx1 = Math.floor(max_x / size);
 	const	cy1 = Math.floor(max_y / size);
 	const	span = (cx1 - cx0 + 1) * (cy1 - cy0 + 1);
-	const	seen = new Set();
+	const	seen = (SPATIAL.seen = (SPATIAL.seen || 0) + 1);
 	const	out = [];
+
+	/* An object sits in several cells: marked with this query's number. */
 
 	const	take = function(object)
 	{
-		if (seen.has(object))
+		if (object.spatial_seen === seen)
 			return ;
 
-		seen.add(object);
+		object.spatial_seen = seen;
 
 		const	box = object.spatial_box;
 
@@ -846,7 +1460,12 @@ function
 		return ;
 
 	for (const entry of workspace.batch_fragments)
-		entry[0].appendChild(entry[1]);
+	{
+		if (entry[0] === workspace.content)
+			workspace_tiles_absorb(entry[1]);
+		else
+			entry[0].appendChild(entry[1]);
+	}
 
 	workspace.batch_fragments = null;
 }
@@ -888,7 +1507,31 @@ function
 	if (settled && object.dom.parentNode !== host && typeof(import_carry) === "function")
 		import_carry(object, object.dom.ownerDocument, host.ownerDocument);
 
-	if (!settled && object.dom.parentNode !== host)
+	if (!parent && host === workspace.content)
+	{
+		/* At the root: into a tile (see TILES). */
+
+		if (!workspace_tile_is(object.dom.parentNode))
+		{
+			const	after = list[index + 1];
+
+			if (workspace.batch_fragments && !(after && after.dom && workspace_tile_is(after.dom.parentNode)))
+			{
+				let	fragment = workspace.batch_fragments.get(host);
+
+				if (!fragment)
+				{
+					fragment = document.createDocumentFragment();
+					workspace.batch_fragments.set(host, fragment);
+				}
+
+				fragment.appendChild(object.dom);
+			}
+			else
+				workspace_tile_put(object, index);
+		}
+	}
+	else if (!settled && object.dom.parentNode !== host)
 	{
 		const	after = list[index + 1];
 
@@ -957,7 +1600,12 @@ function
 	}
 
 	if (object.dom && object.dom.parentNode)
-		object.dom.parentNode.removeChild(object.dom);
+	{
+		const	home = object.dom.parentNode;
+
+		home.removeChild(object.dom);
+		workspace_tile_left(home);
+	}
 
 	if (object.dom && object.dom.tagName === "IFRAME")
 		object.dom.removeAttribute("src");
@@ -992,7 +1640,12 @@ function
 		object.pages = editor_page_snapshot(object);
 
 	if (object.dom.parentNode)
-		object.dom.parentNode.removeChild(object.dom);
+	{
+		const	home = object.dom.parentNode;
+
+		home.removeChild(object.dom);
+		workspace_tile_left(home);
+	}
 
 	if (object.watcher)
 		object.watcher.takeRecords();
@@ -1291,6 +1944,9 @@ function
 	const	placed = workspace_bake_node(
 		object, index, zoom, world_x, world_y, base_x, base_y, base_scale
 	);
+
+	if (!object.parent && !TILES.flat && workspace_tiles_blend(object))
+		workspace_tiles_flat();
 
 	object.bake_exact = !workspace.snap_used;
 
@@ -1884,6 +2540,8 @@ function
 	{
 		const	object = list[i];
 
+		object.bake_index = i;
+
 		if (object.culled)
 		{
 			workspace_bake_hidden(object, world_x, world_y);
@@ -2095,6 +2753,8 @@ function
 	workspace_prime_margins(workspace.objects, zoom);
 	layout_resolve_list(workspace.objects, 0, 0);
 	workspace.painting = true;
+	workspace_tiles_flat();
+	workspace_tiles_order();
 	workspace_bake_list(workspace.objects, zoom, 0, 0, 0, 0);
 	workspace_drain(workspace.objects);
 	workspace.painting = false;
@@ -2137,7 +2797,7 @@ function
 		return ;
 
 	workspace.raster_live = active;
-	workspace.content.style.willChange = active ? "auto" : "";
+	workspace_content_hint();
 
 	if (!active)
 	{
@@ -2169,20 +2829,53 @@ function
 	workspace.raster_zoom = zoom;
 	workspace.raster_peak = zoom;
 
-	const	content = workspace.content;
-
-	content.style.willChange = "auto";
+	workspace.raster_fresh = (workspace.raster_fresh || 0) + 1;
+	workspace_content_hint();
 	requestAnimationFrame(
 		function()
 		{
 			requestAnimationFrame(
 				function()
 				{
-					content.style.willChange = "";
+					workspace.raster_fresh--;
+					workspace_content_hint();
 				}
 			);
 		}
 	);
+}
+
+/*
+**	The canvas is told to the compositor as a layer to move (will-change,
+**	and the hold animation, see #content in style.css), except while it is
+**	drawn anew at every step of a zoom (raster_live) and for the two frames
+**	that make Chrome draw it again at a new zoom: a moved layer keeps the
+**	sharpness it was drawn at.
+*/
+
+function
+	workspace_content_hint()
+{
+	const	plain = workspace.raster_live || workspace.raster_fresh > 0;
+	const	style = workspace.content.style;
+
+	if (workspace.content_plain === plain)
+		return ;
+
+	workspace.content_plain = plain;
+	style.willChange = plain ? "auto" : "";
+	style.animationName = plain ? "none" : "";
+}
+
+/*
+**	Every write of the camera's transform goes through here: it has to be
+**	important to stand over the hold animation.
+*/
+
+function
+	workspace_camera_write(transform)
+{
+	workspace.content.style.setProperty("transform", transform, "important");
 }
 
 function
@@ -2562,11 +3255,11 @@ function
 	workspace.pan_start_y = event.clientY;
 	workspace.camera_start_x = workspace.camera.x;
 	workspace.camera_start_y = workspace.camera.y;
-	workspace.viewport.style.cursor = "";
-	workspace.viewport.classList.add("is_panning");
+	workspace.shield.style.cursor = "";
+	workspace.shield.classList.add("is_panning");
 
-	if (workspace.viewport.setPointerCapture)
-		workspace.viewport.setPointerCapture(event.pointerId);
+	if (workspace.shield.setPointerCapture)
+		workspace.shield.setPointerCapture(event.pointerId);
 }
 
 function
@@ -2591,14 +3284,14 @@ function
 		return ;
 
 	workspace.is_panning = false;
-	workspace.viewport.classList.remove("is_panning");
+	workspace.shield.classList.remove("is_panning");
 
 	if (
-		workspace.viewport.releasePointerCapture &&
+		workspace.shield.releasePointerCapture &&
 		workspace.pan_pointer_id !== null &&
-		workspace.viewport.hasPointerCapture(workspace.pan_pointer_id)
+		workspace.shield.hasPointerCapture(workspace.pan_pointer_id)
 	)
-		workspace.viewport.releasePointerCapture(workspace.pan_pointer_id);
+		workspace.shield.releasePointerCapture(workspace.pan_pointer_id);
 
 	workspace.pan_pointer_id = null;
 }
@@ -2654,7 +3347,199 @@ function
 	workspace_pan_glide(dx, dy);
 }
 
-workspace.viewport.addEventListener("wheel", workspace_wheel, {passive: false});
+/*
+**	The wheel is heard on the shield, not on the viewport: under an element
+**	with a wheel listener that may cancel, Chrome marks every box as a wheel
+**	area (see #shield in style.css). Anything else in the viewport that
+**	takes the pointer itself is bound on its own (workspace_wheel_bind).
+*/
+
+function
+	workspace_wheel_bind(node, on)
+{
+	if (!node || !node.addEventListener)
+		return ;
+
+	if (on === false)
+		node.removeEventListener("wheel", workspace_wheel, {passive: false});
+	else
+		node.addEventListener("wheel", workspace_wheel, {passive: false});
+}
+
+function
+	workspace_shield_make()
+{
+	let	shield = document.getElementById("shield");
+
+	if (!shield)
+	{
+		shield = document.createElement("div");
+		shield.id = "shield";
+		workspace.dom.insertBefore(shield, workspace.dom.firstChild);
+	}
+
+	workspace.shield = shield;
+	workspace_wheel_bind(shield);
+}
+
+workspace_shield_make();
+
+/*
+**	The backdrop (see #backdrop in style.css) is kept around the part of the
+**	canvas that is shown: refitted when that part leaves it, or has become
+**	much smaller than it (zooming in). Moving it draws the canvas layer
+**	anew, so it is made larger than needed and left alone as long as it can
+**	be.
+**
+**	Its corner is where the layer starts, and the layer is drawn on a grid
+**	of pixels counted from there. If that grid falls between the pixels of
+**	the screen, the whole canvas is blurred a little when it is put on it.
+**	The corner has to be a whole canvas pixel (Chrome rounds a layer out to
+**	those), so among the ones near the wanted place, the one that lands
+**	closest to a whole screen pixel at this zoom is taken
+**	(workspace_backdrop_edge).
+*/
+
+const	BACKDROP = {reach: 2048, near: 0.002};
+
+function
+	workspace_backdrop_edge(value, grid)
+{
+	const	start = Math.floor(value);
+	let		best = start;
+	let		least = Infinity;
+
+	for (let i = 0; i < BACKDROP.reach; i++)
+	{
+		const	at = (start - i) * grid;
+		const	off = Math.abs(at - Math.round(at));
+
+		if (off < least)
+		{
+			least = off;
+			best = start - i;
+
+			if (off < BACKDROP.near)
+				break ;
+		}
+	}
+
+	return (best);
+}
+
+function
+	workspace_backdrop_fit(found)
+{
+	const	region = workspace_visible_bounds(SETTINGS.cull_margin);
+	let		node = workspace.backdrop;
+
+	if (!node)
+	{
+		node = document.createElement("div");
+		node.id = "backdrop";
+		workspace.content.insertBefore(node, workspace.content.firstChild);
+		workspace.backdrop = node;
+		workspace.backdrop_box = null;
+	}
+
+	const	box = workspace.backdrop_box;
+	const	width = region.max_x - region.min_x;
+	const	height = region.max_y - region.min_y;
+
+	if (!(width > 0) || !(height > 0))
+		return ;
+
+	/*
+	**	What is shown sticks out of the part in view (objects only partly in
+	**	it): the box holds those too, as far as a view away, so that none of
+	**	them moves the corner of the layer.
+	*/
+
+	const	want = {min_x: region.min_x, min_y: region.min_y, max_x: region.max_x, max_y: region.max_y};
+
+	for (const object of found)
+	{
+		const	at = object.parent ? null : object.spatial_box;
+
+		if (!at)
+			continue ;
+
+		want.min_x = Math.min(want.min_x, Math.max(at.min_x, region.min_x - width));
+		want.min_y = Math.min(want.min_y, Math.max(at.min_y, region.min_y - height));
+		want.max_x = Math.max(want.max_x, Math.min(at.max_x, region.max_x + width));
+		want.max_y = Math.max(want.max_y, Math.min(at.max_y, region.max_y + height));
+	}
+
+	const	grid = workspace.camera.zoom * (workspace.dpr || 1);
+	const	holds = (
+		box && box.min_x <= want.min_x && box.min_y <= want.min_y &&
+		box.max_x >= want.max_x && box.max_y >= want.max_y
+	);
+
+	if (
+		holds && box.grid === grid &&
+		box.max_x - box.min_x <= width * 8 + BACKDROP.reach &&
+		box.max_y - box.min_y <= height * 8 + BACKDROP.reach
+	)
+		return ;
+
+	/*
+	**	While the view only glides to another zoom, the old box does as long
+	**	as it holds what is shown: it is put on the new grid once, at the
+	**	end (workspace_bake_view), not on every step.
+	*/
+
+	if (holds && box.grid !== grid && workspace.zoom_glide)
+		return ;
+
+	const	next = {
+		min_x: workspace_backdrop_edge(want.min_x - width, grid),
+		min_y: workspace_backdrop_edge(want.min_y - height, grid),
+		max_x: Math.ceil(want.max_x + width),
+		max_y: Math.ceil(want.max_y + height),
+		grid: grid
+	};
+
+	workspace.backdrop_box = next;
+	node.style.left = next.min_x + "px";
+	node.style.top = next.min_y + "px";
+	node.style.width = (next.max_x - next.min_x) + "px";
+	node.style.height = (next.max_y - next.min_y) + "px";
+	workspace_tiles_recut();
+}
+
+/*
+**	The shield drops behind the content while something in it has to take
+**	the pointer itself. Asked on every editor change, and by hand before
+**	anything that needs the browser to find a place in a text.
+*/
+
+function
+	workspace_shield_wanted()
+{
+	if (typeof(editor) === "undefined")
+		return (true);
+
+	if (editor.editing_text || editor.media)
+		return (false);
+
+	if (typeof(IMPORT) !== "undefined" && IMPORT.page)
+		return (false);
+
+	return (!(editor.scope && editor.scope.type === "page" && editor.scope.live));
+}
+
+function
+	workspace_shield_sync()
+{
+	const	open = !workspace_shield_wanted();
+
+	if (open === workspace.open)
+		return ;
+
+	workspace.open = open;
+	workspace.viewport.classList.toggle("vu_open", open);
+}
 
 /*
 **	A grid layer is one cell larger than the view and slid by less than a
@@ -2678,7 +3563,9 @@ function
 	const	dx = Math.round((((tx % cell) + cell) % cell - cell) * dpr) / dpr;
 	const	dy = Math.round((((ty % cell) + cell) % cell - cell) * dpr) / dpr;
 
-	node.style.transform = "translate(" + dx + "px, " + dy + "px)";
+	/* Important, over the hold animation (see #content in style.css). */
+
+	node.style.setProperty("transform", "translate(" + dx + "px, " + dy + "px)", "important");
 }
 
 function
@@ -2860,6 +3747,8 @@ function
 
 	const	found = workspace_available_objects(SETTINGS.cull_margin);
 
+	workspace_backdrop_fit(found);
+
 	for (const object of found)
 	{
 		if (object.bake_exact)
@@ -3012,6 +3901,9 @@ function
 	workspace.cull_shown.add(object);
 	node.classList.remove("off_view");
 
+	if (!object.parent && workspace_tile_is(node.parentNode))
+		workspace_tile_dirty(node.parentNode);
+
 	if (object.sizer)
 		object.sizer.observe(node);
 
@@ -3040,6 +3932,9 @@ function
 
 	node.classList.add("off_view");
 
+	if (!object.parent && workspace_tile_is(node.parentNode))
+		workspace_tile_dirty(node.parentNode);
+
 	if (object.watcher)
 		object.watcher.takeRecords();
 }
@@ -3054,13 +3949,20 @@ function
 	workspace.cull_queue.push(object);
 }
 
+/*
+**	Objects are shown some way past the view (the margin), so the view can
+**	move a part of that before anything has to be looked at again.
+*/
+
 function
 	workspace_cull_moved()
 {
+	const	slack = workspace.cull_slack || 0;
+
 	return (
 		workspace.cull_zoom !== workspace.camera.zoom ||
-		workspace.cull_x !== workspace.camera.x ||
-		workspace.cull_y !== workspace.camera.y
+		Math.abs(workspace.cull_x - workspace.camera.x) > slack ||
+		Math.abs(workspace.cull_y - workspace.camera.y) > slack
 	);
 }
 
@@ -3083,6 +3985,8 @@ function
 		workspace.cull_at = now;
 
 		const	found = workspace_available_objects(SETTINGS.cull_margin);
+
+		workspace_backdrop_fit(found);
 
 		if (typeof(available_objects) !== "undefined")
 		{
@@ -3144,6 +4048,11 @@ function
 
 	work.splice(0, head);
 
+	if (TILES.crowded)
+		workspace_tiles_order();
+
+	workspace_tiles_flush();
+
 	if (!queue.length && !work.length && !workspace_cull_moved() && !workspace.cull_dirty)
 		workspace_cull_stop();
 }
@@ -3168,6 +4077,18 @@ function
 function
 	workspace_cull_one(object, stamp, awake)
 {
+	/* In view, shown and baked, as nearly all of them are on any pass. */
+
+	if (
+		object.view_mark === stamp && !object.culled && !object.bake_stale &&
+		(object.bake_exact || object.bake_stamp === workspace.bake_stamp) &&
+		object.dom && !object.detached && !object.released
+	)
+	{
+		object.view_miss = 0;
+		return ;
+	}
+
 	const	node = object.dom;
 
 	if (!node || object.detached || object.released || !node.isConnected)
@@ -3176,10 +4097,9 @@ function
 		return ;
 	}
 
-	const	keep = (
-		object.flow || object.type === "page" ||
-		node.classList.contains("is_editing") || awake.has(object)
-	);
+	/* The text being edited is among the awake ones. */
+
+	const	keep = object.flow || object.type === "page" || awake.has(object);
 
 	if (object.view_mark === stamp)
 		object.view_miss = 0;
@@ -3187,6 +4107,11 @@ function
 		object.view_miss = (object.view_miss || 0) + 1;
 
 	let	off = !keep && object.view_miss > SETTINGS.cull_grace;
+
+	/* Still shown though out of view: looked at again, moving or not. */
+
+	if (!keep && !off && object.view_miss > 0 && !object.culled)
+		workspace.cull_dirty = true;
 
 	if (off && !object.culled && workspace.hide_budget <= 0)
 	{
@@ -3245,19 +4170,38 @@ function
 	workspace.cull_y = workspace.camera.y;
 	workspace.cull_dirty = false;
 
+	const	view = workspace_visible_bounds(0);
+	const	wide = workspace_visible_bounds(SETTINGS.cull_margin);
+
+	workspace.cull_slack = (view.min_x - wide.min_x) / 4;
+
 	for (const object of found)
 		object.view_mark = stamp;
 
+	/*
+	**	Each object once: the ones found, then the shown ones that were not
+	**	(leaving the view), then the awake ones that are neither.
+	*/
+
 	const	awake = workspace_cull_awake();
-	const	visit = new Set(found);
+	const	rest = [];
 
 	for (const object of workspace.cull_shown)
-		visit.add(object);
+	{
+		if (object.view_mark !== stamp)
+			rest.push(object);
+	}
 
 	for (const object of awake)
-		visit.add(object);
+	{
+		if (object.view_mark !== stamp && !workspace.cull_shown.has(object))
+			rest.push(object);
+	}
 
-	for (const object of visit)
+	for (const object of found)
+		workspace_cull_one(object, stamp, awake);
+
+	for (const object of rest)
 		workspace_cull_one(object, stamp, awake);
 
 	workspace_cull_pump();
@@ -3291,7 +4235,8 @@ function
 		workspace.grid.style.backgroundSize = grid_size + "px " + grid_size + "px";
 
 	workspace_grid_place(workspace.grid, grid_size, tx, ty);
-	workspace.content.style.transform = "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
+	workspace_camera_write("translate(" + tx + "px, " + ty + "px) scale(" + scale + ")");
+	workspace_tiles_flush();
 	workspace.content_scale = scale;
 	workspace_pixels_update(zoom, tx, ty);
 
@@ -3353,12 +4298,12 @@ function
 		return ;
 
 	workspace.space = active;
-	workspace.viewport.style.cursor = "";
+	workspace.shield.style.cursor = "";
 
 	if (active)
-		workspace.viewport.classList.add("is_space");
+		workspace.shield.classList.add("is_space");
 	else
-		workspace.viewport.classList.remove("is_space");
+		workspace.shield.classList.remove("is_space");
 }
 
 function
