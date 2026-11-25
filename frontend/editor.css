@@ -28,8 +28,10 @@
 
 /*
 **	The first thing painted in the overlay: an outline, in the normal flow,
-**	three views wide and high around the view (a whole view away on every
-**	side, never seen). Everything painted after it joins the same piece of
+**	4096 px beyond the view on every side (never seen; as far as overlay
+**	nodes go, OVERLAY_VAST in overlay.js). In px: a margin in % is of the
+**	width, the top one too, which put the bottom edge inside a window more
+**	than twice as wide as high. Everything painted after it joins the same piece of
 **	the overlay's layer, whose size is then always that, wherever the
 **	frames and handles are (a frame partly out of view too). Without it
 **	every frame, handle and guide was a piece of its own, and Chrome decides
@@ -43,10 +45,10 @@
 #ov_base
 {
 	       display: block;
-	         width: 300%;
-	        height: 300%;
-	   margin-left: -100%;
-	    margin-top: -100%;
+	         width: calc(100% + 8192px);
+	        height: calc(100% + 8192px);
+	   margin-left: -4096px;
+	    margin-top: -4096px;
 	       outline: 1px solid #000000;
 	outline-offset: -1px;
 }
