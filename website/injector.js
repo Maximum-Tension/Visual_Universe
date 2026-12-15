@@ -246,25 +246,18 @@
 		};
 
 		/*
-		**	Nothing of the page turns: not the page (a window does not), and
-		**	not what is in it, whose own layout and transforms the turn
-		**	would fight. No turning handles, no pivot point, no turning by
-		**	value for them.
+		**	The page itself does not turn (a window does not): no turning
+		**	handles, no pivot point, no turning by value while it is
+		**	selected. What is in it turns as anything else does.
 		*/
 
 		const	in_page = function(object)
 		{
-			for (; object; object = object.parent)
-			{
-				if (object === page)
-					return (true);
-			}
-
-			return (false);
+			return (object === page);
 		};
 		const	page_picked = function()
 		{
-			return (editor.selection.some(in_page));
+			return (editor.selection.indexOf(page) >= 0);
 		};
 		const	rotate_zones = editor_rotate_zones;
 		const	set_rotation = editor_set_rotation;
