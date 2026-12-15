@@ -19,7 +19,7 @@ Without written permission from Maximum Tension you may not:
     in a way that suggests your work is ours or is approved by us.
 
 Files that state a licence of their own keep it. That is the case of the
-libraries in frontend/js (JS.js, IE.js, dynamic_cursor.js and
+libraries in visual_universe/js (JS.js, IE.js, dynamic_cursor.js and
 soft_selection.js), which are under the MIT licence as written at the top of
 each file.
 

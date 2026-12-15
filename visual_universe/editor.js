@@ -241,9 +241,26 @@ function
 const	EDITOR_SCROLL_CACHE = {map: null};
 
 function
+	editor_doc_scroll(doc)
+{
+	if (!doc)
+		return ({x: 0, y: 0});
+
+	const	root = doc.documentElement || {};
+	const	view = doc.defaultView;
+
+	return (
+		{
+			x: (view ? view.pageXOffset : 0) || root.scrollLeft || 0,
+			y: (view ? view.pageYOffset : 0) || root.scrollTop || 0
+		}
+	);
+}
+
+function
 	editor_page_scroll(page)
 {
-	if (!page || page.type !== "page" || typeof(import_scroll) !== "function")
+	if (!page || page.type !== "page")
 		return ({x: 0, y: 0});
 
 	let	doc = null;
@@ -279,7 +296,7 @@ function
 	if (held)
 		return (held);
 
-	const	scroll = import_scroll(doc);
+	const	scroll = editor_doc_scroll(doc);
 	const	scale = workspace.baked_zoom || 1;
 	const	out = {x: scroll.x / scale, y: scroll.y / scale};
 
@@ -1067,9 +1084,6 @@ function
 	for (const object of editor.selection)
 		climb(object);
 
-	if (typeof(IMPORT) !== "undefined" && IMPORT.page)
-		climb(IMPORT.page);
-
 	return (awake);
 }
 
@@ -1268,7 +1282,7 @@ function
 				const	doc = node.dom.contentDocument;
 
 				if (doc && doc.documentElement)
-					scroll = import_scroll(doc);
+					scroll = editor_doc_scroll(doc);
 			}
 			catch (error)
 			{
@@ -1355,11 +1369,8 @@ function
 			page.src = entry.src;
 			page.dom.setAttribute("src", entry.src);
 		}
-		else if (
-			entry.html !== undefined && entry.html !== null &&
-			typeof(import_set_html) === "function"
-		)
-			import_set_html(page, entry.html, entry.base);
+		else if (entry.html !== undefined && entry.html !== null)
+			workspace_page_write(page, entry.html, entry.base);
 		else if (entry.body !== null && entry.body !== undefined)
 		{
 			page.written = false;
@@ -7260,16 +7271,6 @@ function
 		};
 	}
 
-	let	pick = null;
-
-	if (typeof(import_can) === "function" && IMPORT.rect)
-	{
-		const	a = workspace_world_to_screen(IMPORT.rect.x, IMPORT.rect.y);
-		const	b = workspace_world_to_screen(IMPORT.rect.x + IMPORT.rect.width,IMPORT.rect.y + IMPORT.rect.height);
-
-		pick = {x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y};
-	}
-
 	let	scope = null;
 
 	if (editor.scope)
@@ -7360,7 +7361,6 @@ function
 			guides: guides,
 			measures: measures,
 			marquee: marquee,
-			pick: pick,
 			drop: drop,
 			hover: hover,
 			scope: scope,
@@ -8584,24 +8584,6 @@ function
 				editor.press_pick = target;
 
 			target = held;
-		}
-	}
-
-	if (deep && typeof(import_take_at) === "function" &&
-		hit && hit.type === "page")
-	{
-		const	lifted = import_take_at(hit, editor.start_world.x, editor.start_world.y);
-
-		if (lifted)
-		{
-			target = lifted;
-			editor.selection = [lifted];
-			editor.mode = "press";
-			editor_capture_origin();
-			editor_hold_start(editor.start_world);
-			editor_sync_focus();
-			editor_notify();
-			return ;
 		}
 	}
 
@@ -10106,26 +10088,6 @@ function
 				copy: event.altKey && !!target && editor.selection.indexOf(target) >= 0
 			}
 		);
-		let		probe = null;
-
-		if (
-			deep && typeof(import_probe) === "function" &&
-			hit && hit.type === "page"
-		)
-			probe = import_probe(hit, world.x, world.y);
-
-		const	rect = probe ? probe.rect : null;
-		const	was = IMPORT.rect;
-
-		if (
-			!rect !== !was || (rect && was &&
-			(rect.x !== was.x || rect.y !== was.y ||
-			rect.width !== was.width || rect.height !== was.height))
-		)
-		{
-			IMPORT.rect = rect;
-			dirty = true;
-		}
 
 		if (target !== editor.hover)
 		{
@@ -11149,12 +11111,6 @@ function
 		{
 			editor_media_end();
 			editor_sync_media_focus();
-			return ;
-		}
-
-		if (typeof(import_can) === "function" && IMPORT.page)
-		{
-			import_cancel();
 			return ;
 		}
 
@@ -12452,26 +12408,18 @@ function
 }
 
 function
-	editor_place_page(url, parent, local, live)
+	editor_place_page(url, parent, local)
 {
 	const	size = MEDIA_SIZE.page;
 	const	props = {
 		x: Math.round(local.x),
 		y: Math.round(local.y),
 		width: size.width,
-		height: size.height
+		height: size.height,
+		src: url,
+		live: true
 	};
-
-	if (live)
-	{
-		props.src = url;
-		props.live = true;
-	}
-
 	const	object = editor_create("page", props, parent);
-
-	if (!live && typeof(import_load_url) === "function")
-		import_load_url(object, url).catch(function() {});
 
 	workspace_bake();
 	editor_select([object], false);
@@ -12532,7 +12480,7 @@ function
 
 	if (url)
 	{
-		editor_place_page(url, parent, local, !event.shiftKey);
+		editor_place_page(url, parent, local);
 		return ;
 	}
 
@@ -12737,9 +12685,6 @@ function
 
 		if (editor.mode === "idle")
 			editor.hover = null;
-
-		if (!down && typeof(import_probe) === "function")
-			IMPORT.rect = null;
 
 		editor_replay_pointer();
 		editor_notify();
@@ -13098,7 +13043,7 @@ function
 		const	world = editor_view_center();
 		const	parent = editor_paste_parent() || editor.scope;
 
-		editor_place_page(link, parent, editor_to_local(parent, world.x, world.y), true);
+		editor_place_page(link, parent, editor_to_local(parent, world.x, world.y));
 		return (true);
 	}
 
@@ -13108,9 +13053,7 @@ function
 	{
 		const	page = editor_place_centred("page", {}, 800, 600, editor_paste_parent());
 
-		if (typeof(import_set_html) === "function")
-			import_set_html(page, html, null);
-
+		workspace_page_write(page, html, null);
 		workspace_bake();
 		editor_select([page], false);
 		return (true);
@@ -13322,23 +13265,8 @@ function
 	if (!page)
 		return (false);
 
-	let	node = null;
-
-	if (typeof(import_probe) === "function")
-	{
-		const	found = import_probe(page, world.x, world.y);
-
-		if (found)
-			node = found.node;
-	}
-
-	if (!node)
-	{
-		const	hit = editor_hit(world.x, world.y);
-
-		if (hit && hit.dom && hit !== page)
-			node = hit.dom;
-	}
+	const	hit = editor_hit(world.x, world.y);
+	const	node = hit && hit.dom && hit !== page ? hit.dom : null;
 
 	if (!node || !node.ownerDocument)
 		return (false);

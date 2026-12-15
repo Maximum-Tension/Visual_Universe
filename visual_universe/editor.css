@@ -59,14 +59,6 @@
 	outline-offset: -1px;
 }
 
-.ov_pick
-{
-	outline-offset: -1px;
-	  position: absolute;
-	    outline: 2px solid #ff8a00;
-	background: rgba(255, 138, 0, 0.14);
-}
-
 .ov_drop
 {
 	outline-offset: -1px;

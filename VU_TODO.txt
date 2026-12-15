@@ -49,7 +49,7 @@ PHASE 1 - CORE CANVAS ENGINE (current)
 [ ] Alignment + distribute commands
 [ ] Grouping / ungrouping, boolean groups later (SVG phase)
 [ ] Lock / hide / show model (UI part in Phase 3)
-[ ] Remove main.js + import.js once the WebView merge lands
+[x] Remove main.js + import.js (the Node server and the website import)
 [ ] Performance budget: 10k objects, measure + profile regularly
 
 

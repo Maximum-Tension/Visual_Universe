@@ -500,14 +500,6 @@ function
 			data.scope.width, data.scope.height, data.scope.angle || 0);
 	}
 
-	if (data.pick)
-	{
-		const	node = overlay_take("pick", "ov_pick");
-
-		overlay_box(node, data.pick.x, data.pick.y,
-			data.pick.width, data.pick.height, 0);
-	}
-
 	if (data.drop)
 	{
 		const	node = overlay_take("drop", "ov_drop");

@@ -444,6 +444,46 @@ function
 	return (object.host || null);
 }
 
+/* Makes the page a document of its own from HTML (a pasted page). */
+
+function
+	workspace_page_write(page, html, base)
+{
+	if (!page || page.type !== "page")
+		return (false);
+
+	page.src = null;
+	page.html = html;
+	page.base = base || null;
+	page.dom.removeAttribute("src");
+	page.host = null;
+	page.doc = null;
+
+	const	doc = page.dom.contentDocument;
+
+	if (!doc)
+		return (false);
+
+	const	head = (
+		(base ? '<base href="' + base + '">' : "") +
+		"<style id=\"editor_style\">.is_editing{outline:none;cursor:text;" +
+		"caret-color:#0d66ff;}</style>"
+	);
+
+	doc.open();
+
+	if (/<head[^>]*>/i.test(html))
+		doc.write(html.replace(/<head([^>]*)>/i, "<head$1>" + head));
+	else
+		doc.write("<head>" + head + "</head>" + html);
+
+	doc.close();
+	page.host = doc.body;
+	page.doc = doc;
+	page.written = true;
+	return (true);
+}
+
 function
 	workspace_node_create(object)
 {
@@ -1503,9 +1543,6 @@ function
 		host.ownerDocument === object.dom.ownerDocument &&
 		host.contains(object.dom)
 	);
-
-	if (settled && object.dom.parentNode !== host && typeof(import_carry) === "function")
-		import_carry(object, object.dom.ownerDocument, host.ownerDocument);
 
 	if (!parent && host === workspace.content)
 	{
@@ -3521,9 +3558,6 @@ function
 		return (true);
 
 	if (editor.editing_text || editor.media)
-		return (false);
-
-	if (typeof(IMPORT) !== "undefined" && IMPORT.page)
 		return (false);
 
 	return (!(editor.scope && editor.scope.type === "page" && editor.scope.live));

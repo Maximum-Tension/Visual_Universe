@@ -13,7 +13,7 @@
   <meta name="author" content="Teoman Deniz"/>
   <meta name="description" content="Visual Universe is an editor for design, art and animation that runs in the browser. Early demo: draw frames, shapes and text and edit them on an endless canvas."/>
   <meta name="copyright" content="© 2026 Maximum Tension™. All rights reserved."/>
-  <link rel="canonical" href="https://visual-universe.com/"/>
+  <link rel="canonical" href="https://visual-universe.com/visual_universe/"/>
   <!--[if ie]>
    <script type="text/javascript" src="js/IE.js"></script>
   <![endif]-->
@@ -62,7 +62,6 @@
   <script type="text/javascript" src="tidy.js"></script>
   <script type="text/javascript" src="pivot.js"></script>
   <script type="text/javascript" src="autolayout.js"></script>
-  <script type="text/javascript" src="import.js"></script>
   <script type="text/javascript" src="overlay.js"></script>
   <script type="text/javascript" src="js/soft_selection.js"></script>
   <script type="text/javascript" src="textedit.js"></script>
@@ -203,22 +202,6 @@ function
         },
         null
     );
-
-    const site = workspace_object_create(
-        "page", {x: 1400, y: 0, width: 1440, height: 900}, null
-    );
-
-    import_load_url(site, "https://melodyway.app/").then(function (ok) {
-        if (ok) import_pick(site);
-    });
-
-    const site2 = workspace_object_create(
-        "page", {x: 1400, y: 1000, width: 1440, height: 900}, null
-    );
-
-    import_load_url(site2, "https://copy.sh/v86/").then(function (ok) {
-        if (ok) import_pick(site2);
-    });
 
     workspace_fit();
 }
