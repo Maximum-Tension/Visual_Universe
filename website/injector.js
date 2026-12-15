@@ -245,6 +245,50 @@
 			return (page_snapshot(object).filter(function(entry){return (entry.object !== page);}));
 		};
 
+		/*
+		**	Nothing of the page turns: not the page (a window does not), and
+		**	not what is in it, whose own layout and transforms the turn
+		**	would fight. No turning handles, no pivot point, no turning by
+		**	value for them.
+		*/
+
+		const	in_page = function(object)
+		{
+			for (; object; object = object.parent)
+			{
+				if (object === page)
+					return (true);
+			}
+
+			return (false);
+		};
+		const	page_picked = function()
+		{
+			return (editor.selection.some(in_page));
+		};
+		const	rotate_zones = editor_rotate_zones;
+		const	set_rotation = editor_set_rotation;
+
+		editor_rotate_zones = function(frame)
+		{
+			return (page_picked() ? [] : rotate_zones(frame));
+		};
+
+		editor_set_rotation = function(object, degrees)
+		{
+			return (in_page(object) ? undefined : set_rotation(object, degrees));
+		};
+
+		if (typeof(pivot_shown) === "function")
+		{
+			const	shown = pivot_shown;
+
+			pivot_shown = function()
+			{
+				return (page_picked() ? false : shown());
+			};
+		}
+
 		/* Where it is and how wide: the real page follows. */
 
 		let	told = "";
