@@ -614,6 +614,7 @@
 		camera: {x: 0, y: 0, zoom: 1},
 		view: {x: 0, y: 0, zoom: 1},	/* of the page: on screen = in the page * zoom + x, y */
 		mask: null,
+		paint: null,				/* the page's own background, as the plate paints it */
 		under: null,				/* the browser's own elementsFromPoint, while masked */
 		through: null,				/* the text the mouse is let through to */
 		guarded: false,				/* the page's own presses are held back meanwhile */
@@ -695,17 +696,9 @@
 	*/
 
 	function
-		outside_plate()
+		outside_paint()
 	{
 		const	root = document.documentElement;
-		let		plate = state.plate;
-
-		if (!plate)
-		{
-			plate = state.plate = document.createElement("div");
-			plate.setAttribute(INJECTOR.mark, "plate");
-		}
-
 		let	source = getComputedStyle(root);
 
 		if (
@@ -715,7 +708,9 @@
 		)
 			source = getComputedStyle(document.body);
 
-		let	paint = "background-color: Canvas;";
+		/* Nothing painted: the window's own colour, light or dark as the page asks. */
+
+		let	paint = "background-color: Canvas; color-scheme: " + getComputedStyle(root).colorScheme + ";";
 
 		if (
 			source.backgroundImage !== "none" ||
@@ -728,6 +723,31 @@
 				"background-repeat: " + source.backgroundRepeat + ";" +
 				"background-position: " + source.backgroundPosition + ";"
 			);
+
+		return (paint);
+	}
+
+	function
+		outside_plate()
+	{
+		const	root = document.documentElement;
+		let		plate = state.plate;
+
+		if (!plate)
+		{
+			plate = state.plate = document.createElement("div");
+			plate.setAttribute(INJECTOR.mark, "plate");
+		}
+
+		/*
+		**	Read once, on the way in: after that <html> carries the
+		**	workspace's background, which must not be copied.
+		*/
+
+		if (!state.open || state.paint === null)
+			state.paint = outside_paint();
+
+		const	paint = state.paint;
 
 		plate.style.cssText = (
 			"all: initial; display: block; position: absolute; left: 0; top: 0;" +
@@ -1910,6 +1930,7 @@
 		outside_mask(false);
 		outside_framed(false);
 		state.sized = false;
+		state.paint = null;
 
 		/*
 		**	Written first even when it is to be removed: Chrome writes a
