@@ -321,6 +321,17 @@
 				if (!now && editor.media === page)
 					now = doc.documentElement;
 
+				/*
+				**	The mouse is the page's while it is focused: what the editor
+				**	last had under it is no longer under it.
+				*/
+
+				if (editor.media === page && editor.hover)
+				{
+					editor.hover = null;
+					requestAnimationFrame(editor_notify);
+				}
+
 				if (now === edited)
 					return ;
 
