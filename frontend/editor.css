@@ -6,11 +6,15 @@
 }
 
 /*
-**	Its own layer, of a size that does not change (see #ov_base): overlay
-**	nodes squashed into a layer whose bounds change every frame (zooming)
-**	could leave stale copies behind on the GPU path. It does not clip (the
-**	viewport does): under a clip of its own, #ov_base and the nodes are
-**	different pieces for Chrome again.
+**	Its own layer, the size of the view and no more: overlay nodes squashed
+**	into a layer whose bounds change every frame (zooming) could leave stale
+**	copies behind on the GPU path, and so did a layer much larger than the
+**	view (pieces of the marquee's outline stayed where it had been).
+**
+**	The clip is a clip-path, which cuts the box and everything in it alike.
+**	An overflow clip (overflow, contain: paint) cuts only what is inside,
+**	and with pointer-events: none that makes #ov_base and each node
+**	different pieces for Chrome again (see #ov_base).
 */
 
 #overlay
@@ -23,6 +27,7 @@
 	pointer-events: none;
 	        z-index: 5;
 	        contain: layout size;
+	      clip-path: inset(0);
 	    will-change: transform;
 }
 
@@ -31,9 +36,10 @@
 **	4096 px beyond the view on every side (never seen; as far as overlay
 **	nodes go, OVERLAY_VAST in overlay.js). In px: a margin in % is of the
 **	width, the top one too, which put the bottom edge inside a window more
-**	than twice as wide as high. Everything painted after it joins the same piece of
-**	the overlay's layer, whose size is then always that, wherever the
-**	frames and handles are (a frame partly out of view too). Without it
+**	than twice as wide as high. Everything painted after it joins the same
+**	piece of the overlay's layer, whose bounds are then always these,
+**	wherever the frames and handles are (a frame partly out of view too;
+**	the layer itself is cut to the view by #overlay). Without it
 **	every frame, handle and guide was a piece of its own, and Chrome decides
 **	all the layers of the page anew whenever such a piece comes, goes, moves
 **	or changes size (with ten thousand objects, 6 ms a frame of a hover or
