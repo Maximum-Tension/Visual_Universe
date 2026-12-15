@@ -214,16 +214,37 @@ function
 }
 
 
+/*
+**	The frames here are outlines pulled inside their box (outline-offset
+**	below 0), and such an outline does not fit in a box thinner than twice
+**	the pull. Chrome then draws it outside the box, yet counts only the box
+**	when it clears what was drawn: a marquee whose pointer crossed the point
+**	it started from (a box a pixel wide for a moment) left pieces of its
+**	outline behind. So no box is thinner than that, unless it is nothing at
+**	all. pull is the outline-offset in px (1 unless given); Chrome counts in
+**	whole device pixels, hence the ratio.
+*/
+
 function
-	overlay_box(node, x, y, width, height, angle)
+	overlay_thick(size, pull)
 {
+	const	ratio = window.devicePixelRatio || 1;
+
+	return (size > 0 ? Math.max(2 * (pull || 1) * Math.ceil(ratio) / ratio, size) : 0);
+}
+
+function
+	overlay_box(node, x, y, width, height, angle, pull)
+{
+	width = overlay_thick(width, pull);
+	height = overlay_thick(height, pull);
 	node.style.left = x + "px";
 	node.style.top = y + "px";
-	node.style.width = Math.max(0, width) + "px";
-	node.style.height = Math.max(0, height) + "px";
+	node.style.width = width + "px";
+	node.style.height = height + "px";
 	node.style.transform = angle ? "rotate(" + angle + "deg)" : "";
 	node.style.setProperty("--turn", (angle || 0) + "deg");
-	overlay_stripes(node, x, y, Math.max(0, width), Math.max(0, height), angle || 0);
+	overlay_stripes(node, x, y, width, height, angle || 0);
 }
 
 
@@ -577,7 +598,7 @@ function
 			node.classList.toggle("is_row", band.axis === "row");
 
 			overlay_box(node, band.x, band.y, band.width, band.height,
-				band.angle);
+				band.angle, band.held ? 2 : 1);
 		}
 
 	if (data.space_drag && !data.editing)
