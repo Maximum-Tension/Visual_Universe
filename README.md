@@ -12,7 +12,7 @@ Visual Universe source codes
 Visual Universe can open on top of the page you are looking at. Make a bookmark with this as its address:
 
 ```js
-javascript:void(document.documentElement.appendChild(document.createElement("script")).src="https://visual-universe.com/injector.js")
+javascript:void(document.documentElement.appendChild(document.createElement("script")).src="https://visual-universe.com/website/injector.js")
 ```
 
 Click it and the page zooms out into the workspace. Click it again and it zooms back in.

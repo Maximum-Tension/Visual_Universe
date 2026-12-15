@@ -2,7 +2,7 @@
 **	Visual Universe on any page. A bookmark with this address adds this
 **	file to the page that is open:
 **
-**	javascript:void(document.documentElement.appendChild(document.createElement("script")).src="https://visual-universe.com/injector.js")
+**	javascript:void(document.documentElement.appendChild(document.createElement("script")).src="https://visual-universe.com/website/injector.js")
 **
 **	The first click zooms out of the page into the workspace, the next one
 **	zooms back in. The page on the canvas is the page itself: it is not
@@ -20,7 +20,7 @@
 (function()
 {
 	const	INJECTOR = {
-		editor: "visual_universe/",	/* where the editor is, from this file */
+		editor: "../visual_universe/",	/* where the editor is, from this file */
 		mark: "data-visual-universe",
 		zoom: 0.6,					/* how far the first click zooms out */
 		travel: 650,				/* ms, zooming out and back in */
