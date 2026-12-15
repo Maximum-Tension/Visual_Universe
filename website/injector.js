@@ -64,7 +64,9 @@
 	{
 		const	outside = window.parent.visual_universe_injector;
 
-		if (!outside || typeof(workspace) === "undefined")
+		/* The editor's files may have been stopped by the page (its id "workspace" is still there). */
+
+		if (!outside || typeof(workspace_camera_write) !== "function")
 			return ;
 
 		const	color = getComputedStyle(workspace.viewport).backgroundColor;
@@ -1254,14 +1256,27 @@
 		for (const node of doc.querySelectorAll(INJECTOR.skip.join(", ")))
 			node.parentNode.removeChild(node);
 
-		const	root = doc.createElement("base");
+		/*
+		**	Every address written out in full, so the editor's files do not
+		**	need the <base> (a page may forbid one). The <base> is still
+		**	given, as text, for what the editor fetches by itself.
+		*/
+
+		for (const node of doc.querySelectorAll("script[src], link[href], img[src]"))
+		{
+			const	name = node.hasAttribute("src") ? "src" : "href";
+
+			node.setAttribute(name, new URL(node.getAttribute(name), base).href);
+		}
+
 		const	last = doc.createElement("script");
 
-		root.setAttribute("href", base);
-		doc.head.insertBefore(root, doc.head.firstChild);
 		last.setAttribute("src", state.url);
 		doc.body.appendChild(last);
-		return ("<!DOCTYPE html>" + doc.documentElement.outerHTML);
+
+		const	html = doc.documentElement.outerHTML;
+
+		return ("<!DOCTYPE html>" + html.replace(/<head([^>]*)>/i, '<head$1><base href="' + base + '">'));
 	}
 
 	function
@@ -1271,7 +1286,6 @@
 			return ;
 
 		state.loading = true;
-		state.failed = false;
 
 		const	base = new URL(INJECTOR.editor, state.url).href;
 
@@ -1296,22 +1310,51 @@
 					"color-scheme: light; opacity: 0; pointer-events: none;" +
 					"transition: opacity " + INJECTOR.fade + "ms ease;"
 				);
+				/*
+				**	Its scripts have all run by its load. If the editor has not
+				**	said it is ready by then, the page did not let them run.
+				*/
+
+				frame.addEventListener(
+					"load",
+					function()
+					{
+						if (!state.inside && frame.srcdoc)
+							outside_failed("the page does not allow its scripts");
+					}
+				);
 				frame.srcdoc = outside_document(text, base);
 				outside_host().appendChild(frame);
 			}
 		).catch(
 			function(error)
 			{
-				state.loading = false;
-				state.failed = true;
-
-				if (window.console)
-					console.warn("Visual Universe could not be loaded here.", error);
-
-				if (state.open && !state.busy)
-					outside_leave();
+				outside_failed(error);
 			}
 		);
+	}
+
+	/*
+	**	The editor cannot run on this page: nothing happens, but a line in
+	**	the console. It is tried again on the next click.
+	*/
+
+	function
+		outside_failed(why)
+	{
+		state.loading = false;
+		state.want = false;
+
+		if (window.console)
+			console.warn("Visual Universe cannot open on this page:", why);
+
+		if (state.frame && state.frame.parentNode)
+			state.frame.parentNode.removeChild(state.frame);
+
+		state.frame = null;
+
+		if (state.host)
+			state.host.style.setProperty("display", "none", "important");
 	}
 
 	/* The editor comes on screen: once it is loaded and the zoom is over. */
@@ -1642,7 +1685,6 @@
 	function
 		outside_enter()
 	{
-		const	root = document.documentElement;
 		const	host = outside_host();
 
 		if (typeof(host.showPopover) !== "function")
@@ -1652,6 +1694,30 @@
 
 			return ;
 		}
+
+		/*
+		**	The editor is loaded first, unseen, and only then does the page
+		**	zoom out: where the page forbids it, nothing at all happens.
+		*/
+
+		if (!state.inside)
+		{
+			state.want = true;
+			host.style.setProperty("display", "block", "important");
+			host.style.setProperty("visibility", "hidden", "important");
+			host.style.setProperty("pointer-events", "none", "important");
+			outside_load();
+			return ;
+		}
+
+		outside_go();
+	}
+
+	function
+		outside_go()
+	{
+		const	root = document.documentElement;
+		const	host = outside_host();
 
 		state.open = true;
 		state.busy = true;
@@ -1684,14 +1750,14 @@
 		}
 
 		host.style.setProperty("display", "block", "important");
+		host.style.setProperty("visibility", "visible", "important");
+		host.style.setProperty("pointer-events", "auto", "important");
 
 		try
 		{
 			host.showPopover();
 		}
 		catch (error) {}
-
-		outside_load();
 
 		const	zoom = INJECTOR.zoom;
 		const	middle_x = state.origin.x + window.innerWidth / 2;
@@ -1706,11 +1772,7 @@
 			function()
 			{
 				state.busy = false;
-
-				if (state.failed)
-					outside_leave();
-				else
-					outside_show();
+				outside_show();
 			},
 			function(e)
 			{
@@ -1899,7 +1961,7 @@
 	window.visual_universe_injector = {
 		toggle: function()
 		{
-			if (state.busy)
+			if (state.busy || state.loading)
 				return ;
 
 			if (state.open)
@@ -1914,7 +1976,12 @@
 		{
 			state.inside = inside;
 			state.loading = false;
-			outside_show();
+
+			if (state.want)
+			{
+				state.want = false;
+				outside_go();
+			}
 		},
 
 		/* The inside part: the editor's camera was written. */
