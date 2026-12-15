@@ -1,0 +1,34 @@
+Visual Universe
+Copyright (c) 2026 Maximum Tension. All rights reserved.
+
+This repository holds the source code and the artwork of Visual Universe.
+It is public so that the demo at https://visual-universe.com/ can be served
+and its code can be read. No licence for any other use has been given yet.
+
+You may:
+
+  - use the demo at https://visual-universe.com/ ;
+  - read the code.
+
+Without written permission from Maximum Tension you may not:
+
+  - copy, change, publish or redistribute the code or the artwork, in whole
+    or in part;
+  - use them in another product or service;
+  - use the names "Visual Universe" and "Maximum Tension", or their logos,
+    in a way that suggests your work is ours or is approved by us.
+
+Files that state a licence of their own keep it. That is the case of the
+libraries in frontend/js (JS.js, IE.js, dynamic_cursor.js and
+soft_selection.js), which are under the MIT licence as written at the top of
+each file.
+
+A licence for the editor will be published with its first release.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
