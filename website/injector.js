@@ -2,7 +2,10 @@
 **	Visual Universe on any page. A bookmark with this address adds this
 **	file to the page that is open:
 **
-**	javascript:void(document.documentElement.appendChild(document.createElement("script")).src="https://visual-universe.com/website/injector.js")
+**	javascript:void(document.documentElement.appendChild(document.createElement("script")).src="https://visual-universe.com/website/injector.js?t="+Date.now())
+**
+**	The ?t= of the click makes every address new, so the newest files are
+**	loaded, never a cached copy.
 **
 **	The first click zooms out of the page into the workspace, the next one
 **	zooms back in. The page on the canvas is the page itself: it is not
@@ -381,10 +384,45 @@
 			}
 		);
 
+		/*
+		**	And nothing is drawn as hovered while it is focused, whatever set
+		**	it (the overlay is built from editor.hover each frame).
+		*/
+
+		const	overlay = editor_overlay;
+
+		editor_overlay = function()
+		{
+			if (editor.media === page)
+			{
+				editor.hover = null;
+				editor.space_hover = null;
+			}
+
+			return (overlay());
+		};
+
 		const	pointer_move = editor_pointer_move;
 
 		editor_pointer_move = function(event)
 		{
+			/*
+			**	While the page is focused the mouse is the page's. The editor
+			**	still replays its last known pointer (a modifier key let go):
+			**	that place is not under the mouse any more, nothing is hovered.
+			*/
+
+			if (editor.media === page)
+			{
+				if (editor.hover)
+				{
+					editor.hover = null;
+					editor_notify();
+				}
+
+				return ;
+			}
+
 			inside_reach(page, event);
 			pointer_move(event);
 		};
@@ -1280,7 +1318,7 @@
 	*/
 
 	function
-		outside_document(text, base)
+		outside_document(text, base, stamp)
 	{
 		const	doc = new DOMParser().parseFromString(text, "text/html");
 
@@ -1297,7 +1335,14 @@
 		{
 			const	name = node.hasAttribute("src") ? "src" : "href";
 
-			node.setAttribute(name, new URL(node.getAttribute(name), base).href);
+			const	address = new URL(node.getAttribute(name), base);
+
+			/* The bookmark's stamp (?t=...) on the editor's own files too: always the newest. */
+
+			if (stamp && !address.search && address.href.indexOf(base) === 0)
+				address.search = stamp;
+
+			node.setAttribute(name, address.href);
 		}
 
 		const	last = doc.createElement("script");
@@ -1319,8 +1364,9 @@
 		state.loading = true;
 
 		const	base = new URL(INJECTOR.editor, state.url).href;
+		const	stamp = state.url ? new URL(state.url).search : "";
 
-		fetch(base + "index.html").then(
+		fetch(base + "index.html" + stamp, {cache: stamp ? "no-store" : "default"}).then(
 			function(response)
 			{
 				if (!response.ok)
@@ -1354,7 +1400,7 @@
 							outside_failed("the page does not allow its scripts");
 					}
 				);
-				frame.srcdoc = outside_document(text, base);
+				frame.srcdoc = outside_document(text, base, stamp);
 				outside_host().appendChild(frame);
 			}
 		).catch(
