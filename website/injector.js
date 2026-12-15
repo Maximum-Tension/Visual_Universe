@@ -132,6 +132,17 @@
 					if (editor.media)
 						editor_media_end();
 				},
+				focus_end: function()
+				{
+					editor_media_end();
+					editor_sync_media_focus();
+				},
+				scrolled: function()
+				{
+					EDITOR_SCROLL_CACHE.map = null;
+					workspace_bake_subtree(page);
+					editor_notify();
+				},
 				wheel: function(event)
 				{
 					workspace.shield.dispatchEvent(
@@ -241,18 +252,24 @@
 		editor_on_change(
 			function()
 			{
-				const	at = editor_to_world(page, 0, 0);
-				const	now = [at.x, at.y, page.width, page.detached ? 1 : 0].join(" ");
+				/* Its corner: measured from what it is in, not inside it (that is scrolled). */
+
+				const	at = page.parent ? editor_to_world(page.parent, page.x, page.y) : {x: page.x, y: page.y};
+				const	now = [at.x, at.y, page.width, page.height, page.detached ? 1 : 0].join(" ");
 
 				if (now === told)
 					return ;
 
 				told = now;
-				outside.pose({x: at.x, y: at.y, width: page.width, gone: !!page.detached});
+				outside.pose({x: at.x, y: at.y, width: page.width, height: page.height, gone: !!page.detached});
 			}
 		);
 
-		/* A text of the page in edit takes the mouse itself. */
+		/*
+		**	A text of the page in edit takes the mouse itself, and so does
+		**	the whole page while it is focused (in use, like a page in a
+		**	frame of the editor).
+		*/
 
 		let	edited = null;
 
@@ -260,7 +277,10 @@
 			function()
 			{
 				const	text = editor.editing_text ? editor.editing_text.object.dom : null;
-				const	now = text && text.ownerDocument === doc ? text : null;
+				let		now = text && text.ownerDocument === doc ? text : null;
+
+				if (!now && editor.media === page)
+					now = doc.documentElement;
 
 				if (now === edited)
 					return ;
@@ -275,6 +295,41 @@
 		**	it, with everything it is inside of: before the editor looks at
 		**	the move or the press itself.
 		*/
+
+		/*
+		**	A double click on the page that the editor does nothing with
+		**	(not on a text, an image or a video of it) focuses the page.
+		*/
+
+		workspace.viewport.addEventListener(
+			"dblclick",
+			function(event)
+			{
+				setTimeout(
+					function()
+					{
+						if (editor.media || editor.editing_text || page.detached)
+							return ;
+
+						const	world = workspace_screen_to_world(event.clientX, event.clientY);
+						let		hit = editor_hit(world.x, world.y);
+
+						if (hit && hit.type === "text")
+							return ;
+
+						while (hit && hit !== page)
+							hit = hit.parent;
+
+						if (hit !== page && !editor_inside_object(page, world.x, world.y))
+							return ;
+
+						editor_select([page], false);
+						editor_media_start(page);
+					},
+					0
+				);
+			}
+		);
 
 		const	pointer_move = editor_pointer_move;
 
@@ -510,7 +565,11 @@
 		frame: null,
 		plate: null,
 		kept: null,			/* the page's own style="" of <html> */
-		page: {width: 0, height: 0},
+		page: {width: 0, height: 0, wide: 0},	/* the document: laid out at width, height and wide as it runs */
+		box: {width: 0, height: 0},	/* the page's window on the canvas (its object's size) */
+		scroll: {x: 0, y: 0},		/* the page scrolled inside its window */
+		extra: 0,					/* the scroll bar's place, kept covered while zooming */
+		scroll_told: 0,
 		origin: {x: 0, y: 0},		/* where the page is on the canvas */
 		gone: false,				/* the page was deleted from the canvas */
 		camera: {x: 0, y: 0, zoom: 1},
@@ -576,7 +635,11 @@
 		if (!state.sized)
 			state.page.width = Math.max(root.clientWidth, 1);
 
-		state.page.height = Math.max(scroller.scrollHeight, root.clientHeight, 1);
+		state.page.height = Math.max(scroller.scrollHeight, 1);
+
+		/* The window's own scroll width is never less than the window. */
+
+		state.page.wide = scroller.scrollWidth > window.innerWidth ? scroller.scrollWidth : state.page.width;
 
 		if (plate)
 			plate.style.setProperty("display", "block", "important");
@@ -630,12 +693,14 @@
 		plate.style.cssText = (
 			"all: initial; display: block; position: absolute; left: 0; top: 0;" +
 			"z-index: -2147483647; pointer-events: none;" +
-			"width: " + (state.page.width + state.gutter) + "px;" +
-			"height: " + state.page.height + "px;" + paint
+			"visibility: " + (state.gone ? "hidden" : "visible") + ";" +
+			paint
 		);
 
 		if (plate.parentNode !== root)
 			root.appendChild(plate);
+
+		outside_clip();
 	}
 
 	/* The workspace behind the page: its colour, and its dots. */
@@ -674,18 +739,104 @@
 	function
 		outside_view(tx, ty, zoom)
 	{
+		const	root = document.documentElement;
 		const	origin = state.origin;
+		const	scroll = state.scroll;
+		const	shift_x = origin.x - scroll.x;
+		const	shift_y = origin.y - scroll.y;
 		let		transform = "translate(" + tx + "px, " + ty + "px) scale(" + zoom + ")";
 
-		if (origin.x || origin.y)
-			transform += " translate(" + origin.x + "px, " + origin.y + "px)";
+		if (shift_x || shift_y)
+			transform += " translate(" + shift_x + "px, " + shift_y + "px)";
 
 		state.view.zoom = zoom;
 		state.view.x = tx + origin.x * zoom;
 		state.view.y = ty + origin.y * zoom;
 		state.view.tx = tx;
 		state.view.ty = ty;
-		outside_style(document.documentElement, "transform", transform);
+		outside_style(root, "transform", transform);
+
+		outside_clip();
+	}
+
+	/*
+	**	Only the page's window of it is shown, as in a frame. The cut is on
+	**	<body>, not on <html>: cut, <html> would no longer give its
+	**	background (the workspace) to the whole window. The plate is laid
+	**	on the window alone.
+	*/
+
+	function
+		outside_clip()
+	{
+		const	body = document.body;
+		const	scroll = state.scroll;
+		const	width = state.box.width + state.extra;
+		const	height = state.box.height;
+
+		if (state.plate)
+		{
+			state.plate.style.setProperty("left", scroll.x + "px", "important");
+			state.plate.style.setProperty("top", scroll.y + "px", "important");
+			state.plate.style.setProperty("width", width + "px", "important");
+			state.plate.style.setProperty("height", height + "px", "important");
+			state.plate.style.setProperty("background-position", (-scroll.x) + "px " + (-scroll.y) + "px", "important");
+		}
+
+		if (!body)
+			return ;
+
+		if (state.body_kept === undefined)
+			state.body_kept = body.getAttribute("style");
+
+		/* In the body's own place: where it is in the page, from the top left. */
+
+		const	left = scroll.x - body.offsetLeft;
+		const	top = scroll.y - body.offsetTop;
+
+		outside_style(
+			body, "clip-path",
+			"polygon(" + left + "px " + top + "px, " + (left + width) + "px " + top + "px, " +
+			(left + width) + "px " + (top + height) + "px, " + left + "px " + (top + height) + "px)"
+		);
+	}
+
+	/*
+	**	The page scrolled inside its window, by the wheel, its own scripts
+	**	or the keys. The editor is told once a frame: what it measured in
+	**	the page has moved.
+	*/
+
+	function
+		outside_scroll_to(x, y)
+	{
+		const	most_x = Math.max(0, state.page.wide - state.box.width);
+		const	most_y = Math.max(0, state.page.height - state.box.height);
+
+		x = Math.round(Math.max(0, Math.min(most_x, x || 0)));
+		y = Math.round(Math.max(0, Math.min(most_y, y || 0)));
+
+		if (x === state.scroll.x && y === state.scroll.y)
+			return ;
+
+		state.scroll.x = x;
+		state.scroll.y = y;
+		outside_plate();
+		outside_view(state.view.tx, state.view.ty, state.view.zoom);
+		window.dispatchEvent(new Event("scroll"));
+
+		if (state.scroll_told || !state.shown || !state.inside)
+			return ;
+
+		state.scroll_told = requestAnimationFrame(
+			function()
+			{
+				state.scroll_told = 0;
+
+				if (state.shown && state.inside)
+					state.inside.scrolled();
+			}
+		);
 	}
 
 	/* The camera as this file moves it, while the editor does not. */
@@ -715,8 +866,13 @@
 
 		if (!on)
 		{
-			for (const entry of state.mask)
-				Object.defineProperty(entry.owner, entry.name, entry.own);
+			for (const entry of state.mask.slice().reverse())
+			{
+				if (entry.own)
+					Object.defineProperty(entry.owner, entry.name, entry.own);
+				else
+					delete entry.owner[entry.name];
+			}
 
 			state.mask = null;
 			state.under = null;
@@ -813,7 +969,7 @@
 		**	the mouse itself did, not events a script made up.
 		*/
 
-		const	heard = function(name, axis)
+		const	heard = function(name, axis, scrolled)
 		{
 			const	own = Object.getOwnPropertyDescriptor(MouseEvent.prototype, name);
 
@@ -833,7 +989,10 @@
 						if (!this.isTrusted || ours(this.target))
 							return (value);
 
-						return (axis ? (value - view[axis]) / view.zoom : value / view.zoom);
+						if (!axis)
+							return (value / view.zoom);
+
+						return ((value - view[axis]) / view.zoom + (scrolled ? state.scroll[scrolled] : 0));
 					}
 				}
 			);
@@ -841,12 +1000,63 @@
 
 		heard("clientX", "x");
 		heard("clientY", "y");
-		heard("pageX", "x");
-		heard("pageY", "y");
+		heard("pageX", "x", "x");
+		heard("pageY", "y", "y");
 		heard("x", "x");
 		heard("y", "y");
 		heard("movementX", null);
 		heard("movementY", null);
+
+		/* The window's scroll is the page's scroll inside its window. */
+
+		const	own_of = function(name)
+		{
+			return (
+				Object.getOwnPropertyDescriptor(window, name) ||
+				Object.getOwnPropertyDescriptor(Window.prototype, name) || null
+			);
+		};
+		const	place = function(name, descriptor)
+		{
+			kept.push({owner: window, name: name, own: Object.getOwnPropertyDescriptor(window, name) || null});
+			descriptor.configurable = true;
+			Object.defineProperty(window, name, descriptor);
+		};
+
+		for (const name of ["scrollX", "pageXOffset", "scrollY", "pageYOffset"])
+		{
+			const	axis = name.indexOf("X") >= 0 ? "x" : "y";
+
+			if (own_of(name))
+				place(name, {get: function(){return (state.scroll[axis]);}});
+		}
+
+		const	scroll_call = function(by)
+		{
+			return (
+				function(a, b)
+				{
+					let	x = a;
+					let	y = b;
+
+					if (a && typeof(a) === "object")
+					{
+						x = a.left;
+						y = a.top;
+					}
+
+					if (by)
+						outside_scroll_to(state.scroll.x + (x || 0), state.scroll.y + (y || 0));
+					else
+						outside_scroll_to(x === undefined ? state.scroll.x : x, y === undefined ? state.scroll.y : y);
+				}
+			);
+		};
+
+		state.own_scroll = own_of("scrollTo") ? own_of("scrollTo").value : null;
+		place("scrollTo", {writable: true, value: scroll_call(false)});
+		place("scroll", {writable: true, value: scroll_call(false)});
+		place("scrollBy", {writable: true, value: scroll_call(true)});
 		state.mask = kept;
 	}
 
@@ -886,7 +1096,7 @@
 	*/
 
 	function
-		outside_travel(to, done)
+		outside_travel(to, done, each)
 	{
 		const	from = {x: state.camera.x, y: state.camera.y, zoom: state.camera.zoom};
 		const	half_w = window.innerWidth / 2;
@@ -911,6 +1121,9 @@
 			const	zoom = from.zoom * Math.pow(to.zoom / from.zoom, e);
 			const	x = from_x + (to_x - from_x) * e;
 			const	y = from_y + (to_y - from_y) * e;
+
+			if (each)
+				each(t < 1 ? e : 1);
 
 			if (t < 1)
 			{
@@ -1085,7 +1298,7 @@
 		*/
 
 		state.inside.camera(camera.x, camera.y, camera.zoom);
-		state.inside.size(state.page.width, state.page.height);
+		state.inside.size(state.box.width, state.box.height);
 		/*
 		**	From here the frame takes the mouse, not the host around it: the
 		**	host has to be out of the way when the mouse is let through to
@@ -1127,11 +1340,28 @@
 		state.pressed = true;
 	}
 
+	/* A point of the page (as the page hears it) out of the page's window. */
+
+	function
+		outside_beyond(event)
+	{
+		return (
+			event.clientX < 0 || event.clientY < 0 ||
+			event.clientX > state.box.width || event.clientY > state.box.height
+		);
+	}
+
 	function
 		outside_guard(event)
 	{
 		const	text = state.through;
-		const	away = !text || !text.contains(event.target);
+		const	whole = text === document.documentElement;
+		const	away = !text || (whole ? outside_beyond(event) : !text.contains(event.target));
+
+		/* A press out of the focused page ends the focus. */
+
+		if (whole && away && event.type === "pointerdown" && state.inside)
+			state.inside.focus_end();
 
 		if (away)
 		{
@@ -1156,12 +1386,65 @@
 
 	/* The wheel away from the text still moves the camera. */
 
+	/* Can this element scroll on, the way the wheel turns? */
+
+	function
+		outside_can_scroll(node, dx, dy)
+	{
+		for (; node && node.nodeType === 1 && node !== document.body && node !== document.documentElement; node = node.parentElement)
+		{
+			const	style = getComputedStyle(node);
+			const	y_ok = /(auto|scroll|overlay)/.test(style.overflowY) && node.scrollHeight > node.clientHeight;
+			const	x_ok = /(auto|scroll|overlay)/.test(style.overflowX) && node.scrollWidth > node.clientWidth;
+
+			if (y_ok && ((dy > 0 && node.scrollTop + node.clientHeight < node.scrollHeight - 1) || (dy < 0 && node.scrollTop > 0)))
+				return (true);
+
+			if (x_ok && ((dx > 0 && node.scrollLeft + node.clientWidth < node.scrollWidth - 1) || (dx < 0 && node.scrollLeft > 0)))
+				return (true);
+		}
+
+		return (false);
+	}
+
 	function
 		outside_wheel(event)
 	{
 		const	text = state.through;
 
-		if ((text && text.contains(event.target)) || !state.inside)
+		if (!state.inside)
+			return ;
+
+		/*
+		**	On the focused page the wheel is the page's: what can scroll
+		**	under it scrolls, else the page in its window. With Ctrl the
+		**	editor zooms (it listens on the page itself).
+		*/
+
+		if (text === document.documentElement && !outside_beyond(event))
+		{
+			if (event.ctrlKey || event.metaKey)
+				return ;
+
+			const	unit = event.deltaMode === 1 ? 16 : (event.deltaMode === 2 ? state.box.height : 1);
+			let		dx = event.deltaX * unit;
+			let		dy = event.deltaY * unit;
+
+			if (event.shiftKey && !dx)
+			{
+				dx = dy;
+				dy = 0;
+			}
+
+			if (outside_can_scroll(event.target, dx, dy))
+				return ;
+
+			event.preventDefault();
+			outside_scroll_to(state.scroll.x + dx, state.scroll.y + dy);
+			return ;
+		}
+
+		if (text && text !== document.documentElement && text.contains(event.target))
 			return ;
 
 		const	own = state.mask ? state.mask.filter(function(entry){return (entry.owner === MouseEvent.prototype);}) : [];
@@ -1188,6 +1471,40 @@
 		);
 	}
 
+	/* The keys that scroll a page, on the focused page (not while typing in it). */
+
+	function
+		outside_keys(event)
+	{
+		if (state.through !== document.documentElement || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey)
+			return ;
+
+		const	target = event.target;
+
+		if (
+			target && target.nodeType === 1 &&
+			(target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+		)
+			return ;
+
+		const	page = state.box.height * 0.9;
+		const	steps = {
+			ArrowDown: [0, 40], ArrowUp: [0, -40], ArrowRight: [40, 0], ArrowLeft: [-40, 0],
+			PageDown: [0, page], PageUp: [0, -page],
+			Home: [0, -Infinity], End: [0, Infinity]
+		};
+		const	step = steps[event.key];
+
+		if (!step || outside_can_scroll(target, step[0], step[1]))
+			return ;
+
+		event.preventDefault();
+		outside_scroll_to(
+			state.scroll.x + step[0],
+			step[1] === Infinity ? state.page.height : (step[1] === -Infinity ? 0 : state.scroll.y + step[1])
+		);
+	}
+
 	const	OUTSIDE_GUARDED = [
 		"pointerdown", "pointerup", "pointercancel", "mousedown", "mouseup",
 		"click", "auxclick", "dblclick", "contextmenu"
@@ -1208,6 +1525,7 @@
 			root.removeEventListener(name, outside_guard, true);
 
 		window.removeEventListener("pointerdown", outside_press, true);
+		window.removeEventListener("keydown", outside_keys, false);
 		window.removeEventListener("wheel", outside_wheel, {capture: true, passive: false});
 
 		if (!state.frame || !state.shown)
@@ -1244,11 +1562,26 @@
 					root.addEventListener(name, outside_guard, true);
 
 				window.addEventListener("pointerdown", outside_press, true);
+				window.addEventListener("keydown", outside_keys, false);
 				window.addEventListener("wheel", outside_wheel, {capture: true, passive: false});
 			}
 
 			if (state.frame && state.shown)
 				state.frame.style.setProperty("pointer-events", "none", "important");
+
+			/* The focused page takes the keys too. */
+
+			if (node === root)
+			{
+				try
+				{
+					if (state.frame)
+						state.frame.blur();
+
+					window.focus();
+				}
+				catch (error) {}
+			}
 
 			return ;
 		}
@@ -1283,13 +1616,15 @@
 			return ;
 		}
 
-		const	x = window.scrollX || 0;
-		const	y = window.scrollY || 0;
-
 		state.open = true;
 		state.busy = true;
 		state.kept = root.getAttribute("style");
 		state.gutter = Math.max(0, window.innerWidth - root.clientWidth);
+		state.extra = state.gutter;
+		state.scroll.x = window.scrollX || 0;
+		state.scroll.y = window.scrollY || 0;
+		state.box.width = Math.max(root.clientWidth, 1);
+		state.box.height = Math.max(root.clientHeight, 1);
 		outside_measure();
 		outside_plate();
 		outside_style(root, "width", state.page.width + "px");
@@ -1299,7 +1634,7 @@
 		state.dots.alpha = 0;
 		outside_canvas();
 		window.scrollTo({left: 0, top: 0, behavior: "instant"});
-		outside_camera(state.origin.x + x, state.origin.y + y, 1);
+		outside_camera(state.origin.x, state.origin.y, 1);
 		outside_mask(true);
 		window.addEventListener("scroll", outside_scrolled, true);
 
@@ -1322,8 +1657,8 @@
 		outside_load();
 
 		const	zoom = INJECTOR.zoom;
-		const	middle_x = state.origin.x + x + window.innerWidth / 2;
-		const	middle_y = state.origin.y + y + window.innerHeight / 2;
+		const	middle_x = state.origin.x + window.innerWidth / 2;
+		const	middle_y = state.origin.y + window.innerHeight / 2;
 
 		outside_travel(
 			{
@@ -1339,6 +1674,12 @@
 					outside_leave();
 				else
 					outside_show();
+			},
+			function(e)
+			{
+				/* The scroll bar's place is covered at first, and goes. */
+
+				state.extra = state.gutter * (1 - e);
 			}
 		);
 	}
@@ -1350,16 +1691,15 @@
 			return ;
 
 		const	height = state.page.height;
+		const	wide = state.page.wide;
 
 		outside_measure();
 
-		if (state.page.height === height)
+		if (state.page.height === height && state.page.wide === wide)
 			return ;
 
 		outside_plate();
-
-		if (state.shown && state.inside)
-			state.inside.size(state.page.width, state.page.height);
+		outside_scroll_to(state.scroll.x, state.scroll.y);
 	}
 
 	/* The window itself must stay unscrolled: the camera does the moving. */
@@ -1367,20 +1707,26 @@
 	function
 		outside_scrolled()
 	{
-		if (state.open && (window.scrollX || window.scrollY))
-			window.scrollTo({left: 0, top: 0, behavior: "instant"});
+		const	scroller = document.scrollingElement || document.documentElement;
+
+		if (state.open && (scroller.scrollLeft || scroller.scrollTop))
+		{
+			scroller.scrollLeft = 0;
+			scroller.scrollTop = 0;
+		}
 	}
 
 	/*
-	**	Back into the page: at the part of it in the middle of the view, as
-	**	near as the page can scroll to. It ends at exactly what the page
-	**	then shows by itself, so taking the camera off moves nothing.
+	**	Back into the page: the camera goes to the page's window, which at
+	**	the same time grows or shrinks back to the browser's window, so it
+	**	ends at exactly what the page then shows by itself and taking the
+	**	camera off moves nothing.
 	*/
 
 	function
 		outside_leave()
 	{
-		const	camera = state.camera;
+		const	root = document.documentElement;
 
 		state.busy = true;
 
@@ -1403,16 +1749,29 @@
 		outside_measure();
 		outside_plate();
 
-		const	view_w = window.innerWidth;
-		const	view_h = window.innerHeight;
-		const	middle_x = camera.x + view_w / 2 / camera.zoom - state.origin.x;
-		const	middle_y = camera.y + view_h / 2 / camera.zoom - state.origin.y;
-		const	most_x = Math.max(0, state.page.width - Math.min(view_w, state.page.width));
-		const	most_y = Math.max(0, state.page.height - view_h);
-		const	to = {
-			x: state.origin.x + Math.max(0, Math.min(most_x, Math.round(middle_x - view_w / 2))),
-			y: state.origin.y + Math.max(0, Math.min(most_y, Math.round(middle_y - view_h / 2))),
-			zoom: 1
+		const	from = {width: state.box.width, height: state.box.height};
+		const	size = {
+			width: Math.max(window.innerWidth - state.gutter, 1),
+			height: Math.max(window.innerHeight, 1)
+		};
+		const	to = {x: state.origin.x, y: state.origin.y, zoom: 1};
+
+		const	resize = function(e)
+		{
+			const	width = Math.round(from.width + (size.width - from.width) * e);
+
+			state.box.height = from.height + (size.height - from.height) * e;
+			state.extra = state.gutter * e;
+
+			if (width !== state.page.width)
+			{
+				state.box.width = width;
+				state.page.width = width;
+				outside_style(root, "width", width + "px");
+				outside_measure();
+			}
+
+			outside_plate();
 		};
 
 		const	go = function()
@@ -1422,8 +1781,9 @@
 				to,
 				function()
 				{
-					outside_restore(to);
-				}
+					outside_restore();
+				},
+				resize
 			);
 		};
 
@@ -1434,8 +1794,10 @@
 	}
 
 	function
-		outside_restore(at)
+		outside_restore()
 	{
+		const	at = {x: state.scroll.x, y: state.scroll.y};
+
 		const	root = document.documentElement;
 
 		window.removeEventListener("scroll", outside_scrolled, true);
@@ -1461,6 +1823,16 @@
 		if (state.kept === null)
 			root.removeAttribute("style");
 
+		if (document.body && state.body_kept !== undefined)
+		{
+			document.body.setAttribute("style", state.body_kept || "");
+
+			if (state.body_kept === null)
+				document.body.removeAttribute("style");
+		}
+
+		state.body_kept = undefined;
+
 		if (state.plate && state.plate.parentNode)
 			state.plate.parentNode.removeChild(state.plate);
 
@@ -1475,7 +1847,7 @@
 			state.host.style.setProperty("display", "none", "important");
 		}
 
-		window.scrollTo({left: at.x - state.origin.x, top: at.y - state.origin.y, behavior: "instant"});
+		window.scrollTo({left: at.x, top: at.y, behavior: "instant"});
 		window.focus();
 		state.open = false;
 		state.busy = false;
@@ -1536,7 +1908,7 @@
 
 		size: function()
 		{
-			return ({width: state.page.width, height: state.page.height});
+			return ({width: state.box.width, height: state.box.height});
 		},
 
 		/*
@@ -1562,16 +1934,19 @@
 			if (state.plate)
 				state.plate.style.setProperty("visibility", pose.gone ? "hidden" : "visible", "important");
 
+			state.box.height = Math.max(1, pose.height);
+
 			if (Math.round(pose.width) !== state.page.width && pose.width >= 1)
 			{
 				state.page.width = Math.round(pose.width);
 				outside_style(root, "width", state.page.width + "px");
 				outside_measure();
-				outside_plate();
-				state.inside.size(state.page.width, state.page.height);
 			}
 
+			state.box.width = state.page.width;
+			outside_plate();
 			outside_view(state.view.tx, state.view.ty, state.view.zoom);
+			outside_scroll_to(state.scroll.x, state.scroll.y);
 		},
 
 		/*
