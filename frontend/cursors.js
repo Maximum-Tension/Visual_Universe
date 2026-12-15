@@ -131,8 +131,9 @@ function
 }
 
 /*
-**	Art that must not swing is marked inside its SVG: cursor_watch sees only
-**	the url() on the viewport, and the move arrows come as url()s too.
+**	Art that must not swing is marked inside its SVG, where dynamic_cursor
+**	looks for it: a url() cursor says nothing else about itself, and the
+**	move arrows, which do swing, come as url()s too.
 */
 
 function
@@ -232,8 +233,6 @@ function
 	let		shown = node.style.cursor;
 	const	sync = function()
 	{
-		const	still = /^url\(/.test(node.style.cursor || "") && node.style.cursor.indexOf("data-vu-still") >= 0;
-
 		if (node.style.cursor !== shown)
 		{
 			shown = node.style.cursor;
@@ -241,13 +240,6 @@ function
 			if (CURSOR.started && CURSOR.started.update)
 				CURSOR.started.update();
 		}
-
-		const	now = node.style.getPropertyValue("--cursor-swing") === "off";
-
-		if (still && !now)
-			node.style.setProperty("--cursor-swing", "off");
-		else if (!still && now)
-			node.style.removeProperty("--cursor-swing");
 	};
 
 	new MutationObserver(sync).observe(node, {attributes: true, attributeFilter: ["style"]});

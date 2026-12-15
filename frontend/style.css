@@ -58,9 +58,12 @@ body
 	cursor: grab;
 }
 
+/* The hand that holds the canvas does not swing (dynamic_cursor reads it). */
+
 #shield.is_panning
 {
-	cursor: grabbing;
+	        cursor: grabbing;
+	--cursor-swing: off;
 }
 
 /*

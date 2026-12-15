@@ -797,6 +797,12 @@
 						if (get_image(src, request_resolve).status === "error")
 							continue ;
 
+						/*
+						**	VU: art that must not swing says so in its own
+						**	SVG (cursor_mark in cursors.js), so it holds on
+						**	whatever element shows it.
+						*/
+
 						return (
 							{
 								mode: "image",
@@ -804,7 +810,8 @@
 									src: src,
 									x: Number(url[3]) || 0,
 									y: Number(url[4]) || 0,
-									w: null, h: null, swing: undefined
+									w: null, h: null,
+									swing: src.indexOf("data-vu-still") >= 0 ? false : undefined
 								}, styles)
 							}
 						);
