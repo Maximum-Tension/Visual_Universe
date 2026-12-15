@@ -26,6 +26,12 @@
 		travel: 650,				/* ms, zooming out and back in */
 		fade: 260,					/* ms, the editor appearing and leaving */
 		color: "#161616",			/* the workspace, until the editor tells its own */
+		inline: [					/* what a text may have inside it and stay a text */
+			"SPAN", "A", "B", "I", "EM", "STRONG", "SMALL", "U", "S", "SUB",
+			"SUP", "CODE", "BR", "LABEL", "TIME", "ABBR", "MARK", "FONT",
+			"WBR", "Q", "CITE", "KBD", "SAMP", "VAR"
+		],
+		leave: ["SCRIPT", "STYLE", "LINK", "META", "NOSCRIPT", "HEAD", "TITLE"],
 		skip: [						/* of the editor's head, not wanted in the frame */
 			"title", "base", "link[rel=icon]", "link[rel=canonical]",
 			"meta[name]", "script:not([src])"
@@ -88,7 +94,8 @@
 			camera_write(transform);
 			outside.place(
 				{
-					transform: transform,
+					tx: tx,
+					ty: ty,
 					x: workspace.camera.x,
 					y: workspace.camera.y,
 					zoom: zoom,
@@ -107,10 +114,44 @@
 			outside.hint(!!workspace.content_plain);
 		};
 
+		const	page = inside_page(outside);
+
 		outside.ready(
 			{
 				color: color,
 				dots: dots,
+				page: page.dom,
+
+				/* Nothing is left half done when the editor leaves the screen. */
+
+				rest: function()
+				{
+					if (editor.editing_text)
+						editor_text_edit_end();
+
+					if (editor.media)
+						editor_media_end();
+				},
+				wheel: function(event)
+				{
+					workspace.shield.dispatchEvent(
+						new WheelEvent(
+							"wheel",
+							Object.assign({bubbles: true, cancelable: true}, event)
+						)
+					);
+				},
+				size: function(width, height)
+				{
+					if (page.width !== width || page.height !== height)
+					{
+						page.width = width;
+						page.height = height;
+						layout_commit(page);
+						workspace_bake_objects([page]);
+						editor_notify();
+					}
+				},
 				camera: function(x, y, zoom)
 				{
 					workspace.zoom_goal = null;
@@ -124,6 +165,318 @@
 				}
 			}
 		);
+	}
+
+	/*
+	**	The page as an object of the editor. To the editor it is one of its
+	**	own pages: a frame on the canvas with a document in it. The frame is
+	**	an empty one that is never seen, and the document it answers with
+	**	is the page's (the outside part makes the page measure like one, see
+	**	outside_mask).
+	*/
+
+	function
+		inside_page(outside)
+	{
+		const	view = window.parent;
+		const	doc = view.document;
+		const	size = outside.size();
+		const	page = workspace_object_create(
+			"page", {x: 0, y: 0, width: size.width, height: size.height}, null
+		);
+
+		Object.defineProperty(page.dom, "contentDocument", {configurable: true, get: function(){return (doc);}});
+		Object.defineProperty(page.dom, "contentWindow", {configurable: true, get: function(){return (view);}});
+
+		/*
+		**	Never seen: by a rule, not by its style, which the editor reads
+		**	back as the object's own (a style changed from outside).
+		*/
+
+		const	rule = document.createElement("style");
+
+		rule.textContent = "iframe[" + INJECTOR.mark + "=\"page\"]{visibility:hidden !important}";
+		document.head.appendChild(rule);
+		page.dom.setAttribute(INJECTOR.mark, "page");
+		page.written = true;
+		page.host = doc.body;
+		page.doc = doc;
+		page.injected = true;
+
+		/*
+		**	The editor writes a new document into a page it thinks is empty,
+		**	puts back its HTML after some moves and stops its animations
+		**	while it is not worked in. None of that may happen to this one.
+		*/
+
+		const	page_host = workspace_page_host;
+		const	page_freeze = workspace_page_freeze;
+		const	page_snapshot = editor_page_snapshot;
+
+		workspace_page_host = function(object)
+		{
+			if (object !== page)
+				return (page_host(object));
+
+			page.written = true;
+			page.host = doc.body;
+			page.doc = doc;
+			return (page.host);
+		};
+
+		workspace_page_freeze = function(object, frozen)
+		{
+			return (object === page ? false : page_freeze(object, frozen));
+		};
+
+		editor_page_snapshot = function(object)
+		{
+			return (page_snapshot(object).filter(function(entry){return (entry.object !== page);}));
+		};
+
+		/* Where it is and how wide: the real page follows. */
+
+		let	told = "";
+
+		editor_on_change(
+			function()
+			{
+				const	at = editor_to_world(page, 0, 0);
+				const	now = [at.x, at.y, page.width, page.detached ? 1 : 0].join(" ");
+
+				if (now === told)
+					return ;
+
+				told = now;
+				outside.pose({x: at.x, y: at.y, width: page.width, gone: !!page.detached});
+			}
+		);
+
+		/* A text of the page in edit takes the mouse itself. */
+
+		let	edited = null;
+
+		editor_on_change(
+			function()
+			{
+				const	text = editor.editing_text ? editor.editing_text.object.dom : null;
+				const	now = text && text.ownerDocument === doc ? text : null;
+
+				if (now === edited)
+					return ;
+
+				edited = now;
+				outside.through(now);
+			}
+		);
+
+		/*
+		**	What is in the page becomes an object when the pointer reaches
+		**	it, with everything it is inside of: before the editor looks at
+		**	the move or the press itself.
+		*/
+
+		const	pointer_move = editor_pointer_move;
+
+		editor_pointer_move = function(event)
+		{
+			inside_reach(page, event);
+			pointer_move(event);
+		};
+
+		workspace.viewport.addEventListener(
+			"pointerdown",
+			function(event)
+			{
+				inside_reach(page, event);
+			},
+			true
+		);
+		return (page);
+	}
+
+	function
+		inside_kind(node)
+	{
+		const	tag = node.tagName.toUpperCase();
+
+		if (tag === "IMG")
+			return ("image");
+
+		if (tag === "VIDEO")
+			return ("video");
+
+		if (tag === "AUDIO")
+			return ("audio");
+
+		if (tag === "SVG" || tag === "CANVAS" || tag === "IFRAME")
+			return ("group");
+
+		if (!node.children.length)
+			return (node.textContent.trim() ? "text" : "group");
+
+		for (const child of node.children)
+		{
+			if (INJECTOR.inline.indexOf(child.tagName.toUpperCase()) < 0)
+				return ("group");
+		}
+
+		return ("text");
+	}
+
+	/*
+	**	The object of an element of the page. Those above it are made first,
+	**	and those beside it with it: the editor puts an object back in the
+	**	page by its place among the objects of its parent (an undo, a move),
+	**	which is only the place it had if all of them are objects.
+	*/
+
+	function
+		inside_wrap(node, parent, made)
+	{
+		const	view = node.ownerDocument.defaultView;
+		const	kind = inside_kind(node);
+		const	props = {x: 0, y: 0, width: 1, height: 1, flow: true};
+		let		index = 0;
+
+		if (kind === "text")
+			props.font_size = Math.round(parseFloat(view.getComputedStyle(node).fontSize) || 16);
+
+		/* In the order of the page, among what is already an object. */
+
+		for (const other of parent.children)
+		{
+			if (other.dom && (other.dom.compareDocumentPosition(node) & 4))
+				index++;
+		}
+
+		const	object = workspace_object_wrap(node, kind, props, parent, index);
+
+		if (object)
+		{
+			workspace_measure(object);
+			made.push(object);
+		}
+	}
+
+	/*
+	**	What can become an object: what is drawn, and has no transform
+	**	written in its own style. The editor keeps an object's turn there
+	**	and writes it anew, so the page's own one (a slider's place, say)
+	**	would be lost the moment the pointer came by. Such an element, and
+	**	what is in it, stays as the page made it.
+	*/
+
+	function
+		inside_drawn(node)
+	{
+		if (INJECTOR.leave.indexOf(node.tagName.toUpperCase()) >= 0)
+			return (false);
+
+		if (node.style && (node.style.transform || node.style.transformOrigin))
+			return (false);
+
+		const	box = node.getBoundingClientRect();
+
+		return (box.width > 0 || box.height > 0);
+	}
+
+	function
+		inside_adopt(page, node, made)
+	{
+		if (node.__obj)
+			return (node.__obj);
+
+		const	above = node.parentElement;
+
+		if (!above)
+			return (null);
+
+		const	parent = above === page.host ? page : inside_adopt(page, above, made);
+
+		if (!parent)
+			return (null);
+
+		if (!inside_drawn(node))
+			return (null);
+
+		for (const child of above.children)
+		{
+			if (!child.__obj && inside_drawn(child))
+				inside_wrap(child, parent, made);
+		}
+
+		return (node.__obj || null);
+	}
+
+	function
+		inside_reach(page, event)
+	{
+		if (page.detached || event.ctrlKey || event.metaKey)
+			return ;
+
+		if (event.type === "pointermove" && (editor.mode !== "idle" || event.buttons))
+			return ;
+
+		if (editor.editing_text || editor.media || workspace.is_panning || workspace.space)
+			return ;
+
+		const	doc = page.doc;
+		const	stack = window.parent.visual_universe_injector.under(event.clientX, event.clientY);
+		let		node = null;
+
+		for (const found of stack)
+		{
+			if (found === doc.documentElement || found === doc.body)
+				break ;
+
+			node = found;
+			break ;
+		}
+
+		if (!node)
+			return ;
+
+		/* Nothing inside a drawing is taken apart. */
+
+		if (node.ownerSVGElement)
+			node = node.ownerSVGElement;
+
+		if (node.__obj)
+			return ;
+
+		/* Only where the page is on top: not under something on the canvas. */
+
+		const	world = workspace_screen_to_world(event.clientX, event.clientY);
+		const	hit = editor_hit(world.x, world.y);
+		let		up = hit;
+
+		while (up && up !== page)
+			up = up.parent;
+
+		if (hit && up !== page)
+			return ;
+
+		const	made = [];
+
+		inside_adopt(page, node, made);
+
+		/*
+		**	Baking an object bakes what is in it, so only the older objects
+		**	that got new ones in them are baked, once each.
+		*/
+
+		const	fresh = new Set(made);
+		const	baked = new Set();
+
+		for (const object of made)
+		{
+			if (!fresh.has(object.parent) && !baked.has(object.parent))
+			{
+				baked.add(object.parent);
+				workspace_bake_subtree(object.parent);
+			}
+		}
 	}
 
 	if (inside_frame())
@@ -158,7 +511,19 @@
 		plate: null,
 		kept: null,			/* the page's own style="" of <html> */
 		page: {width: 0, height: 0},
+		origin: {x: 0, y: 0},		/* where the page is on the canvas */
+		gone: false,				/* the page was deleted from the canvas */
 		camera: {x: 0, y: 0, zoom: 1},
+		view: {x: 0, y: 0, zoom: 1},	/* of the page: on screen = in the page * zoom + x, y */
+		mask: null,
+		under: null,				/* the browser's own elementsFromPoint, while masked */
+		through: null,				/* the text the mouse is let through to */
+		guarded: false,				/* the page's own presses are held back meanwhile */
+		pressed: false,
+		frame_own: null,
+		sized: false,				/* the width of <html> is this file's */
+		gutter: 0,					/* the width of the scroll bar the page had */
+		watch: null,
 		still: true,		/* the page is not held as a layer */
 		color: INJECTOR.color,
 		dots: {image: "", cell: 20, dx: 0, dy: 0, alpha: 0},
@@ -196,12 +561,25 @@
 		const	root = document.documentElement;
 		const	scroller = document.scrollingElement || root;
 		const	held = root.style.getPropertyValue("transform");
+		const	plate = state.plate && state.plate.parentNode ? state.plate : null;
+
+		/* Without the plate too: it is as high as the page was. */
 
 		if (held)
 			root.style.setProperty("transform", "none", "important");
 
-		state.page.width = Math.max(root.clientWidth, 1);
+		if (plate)
+			plate.style.setProperty("display", "none", "important");
+
+		/* The width is the window's until this file has set one. */
+
+		if (!state.sized)
+			state.page.width = Math.max(root.clientWidth, 1);
+
 		state.page.height = Math.max(scroller.scrollHeight, root.clientHeight, 1);
+
+		if (plate)
+			plate.style.setProperty("display", "block", "important");
 
 		if (held)
 			root.style.setProperty("transform", held, "important");
@@ -252,7 +630,7 @@
 		plate.style.cssText = (
 			"all: initial; display: block; position: absolute; left: 0; top: 0;" +
 			"z-index: -2147483647; pointer-events: none;" +
-			"width: " + (window.innerWidth > state.page.width ? window.innerWidth : state.page.width) + "px;" +
+			"width: " + (state.page.width + state.gutter) + "px;" +
 			"height: " + state.page.height + "px;" + paint
 		);
 
@@ -288,9 +666,25 @@
 		outside_style(root, "background-position", dots.dx + "px " + dots.dy + "px");
 	}
 
+	/*
+	**	The camera's transform (as the editor writes it on its own canvas),
+	**	and then the page's own place on that canvas.
+	*/
+
 	function
-		outside_transform(transform)
+		outside_view(tx, ty, zoom)
 	{
+		const	origin = state.origin;
+		let		transform = "translate(" + tx + "px, " + ty + "px) scale(" + zoom + ")";
+
+		if (origin.x || origin.y)
+			transform += " translate(" + origin.x + "px, " + origin.y + "px)";
+
+		state.view.zoom = zoom;
+		state.view.x = tx + origin.x * zoom;
+		state.view.y = ty + origin.y * zoom;
+		state.view.tx = tx;
+		state.view.ty = ty;
 		outside_style(document.documentElement, "transform", transform);
 	}
 
@@ -302,9 +696,188 @@
 		state.camera.x = x;
 		state.camera.y = y;
 		state.camera.zoom = zoom;
-		outside_transform(
-			"translate(" + outside_snap(-x * zoom) + "px, " + outside_snap(-y * zoom) + "px) scale(" + zoom + ")"
+		outside_view(outside_snap(-x * zoom), outside_snap(-y * zoom), zoom);
+	}
+
+	/*
+	**	To the page, and to the editor reading the page, the camera is not
+	**	there: boxes are measured as the page laid them out, as if it were
+	**	unzoomed and unscrolled at the corner of the window. That is what a
+	**	page inside a frame of the editor measures like, and what the
+	**	page's own scripts expect. Taken off again on the way out.
+	*/
+
+	function
+		outside_mask(on)
+	{
+		if (on === !!state.mask)
+			return ;
+
+		if (!on)
+		{
+			for (const entry of state.mask)
+				Object.defineProperty(entry.owner, entry.name, entry.own);
+
+			state.mask = null;
+			state.under = null;
+			return ;
+		}
+
+		const	kept = [];
+		const	view = state.view;
+		const	ours = function(node)
+		{
+			return (!!state.host && !!node && node.nodeType === 1 && state.host.contains(node));
+		};
+		const	local = function(rect)
+		{
+			return (
+				new DOMRect(
+					(rect.left - view.x) / view.zoom, (rect.top - view.y) / view.zoom,
+					rect.width / view.zoom, rect.height / view.zoom
+				)
+			);
+		};
+		const	locals = function(list)
+		{
+			const	out = Array.prototype.map.call(list, local);
+
+			out.item = function(index){return (out[index] || null);};
+			return (out);
+		};
+		const	swap = function(owner, name, make)
+		{
+			const	own = Object.getOwnPropertyDescriptor(owner, name);
+
+			if (!own || typeof(own.value) !== "function")
+				return (null);
+
+			kept.push({owner: owner, name: name, own: own});
+			owner[name] = make(own.value);
+			return (own.value);
+		};
+
+		/* Boxes: from the window to the page. */
+
+		swap(
+			Element.prototype, "getBoundingClientRect",
+			function(own)
+			{
+				return (function(){return (ours(this) ? own.call(this) : local(own.call(this)));});
+			}
 		);
+		swap(
+			Element.prototype, "getClientRects",
+			function(own)
+			{
+				return (function(){return (ours(this) ? own.call(this) : locals(own.call(this)));});
+			}
+		);
+		swap(
+			Range.prototype, "getBoundingClientRect",
+			function(own)
+			{
+				return (function(){return (local(own.call(this)));});
+			}
+		);
+		swap(
+			Range.prototype, "getClientRects",
+			function(own)
+			{
+				return (function(){return (locals(own.call(this)));});
+			}
+		);
+
+		/* Points that are asked about: from the page to the window. */
+
+		const	asked = function(own)
+		{
+			return (
+				function(x, y)
+				{
+					const	rest = Array.prototype.slice.call(arguments, 2);
+
+					return (own.apply(this, [x * view.zoom + view.x, y * view.zoom + view.y].concat(rest)));
+				}
+			);
+		};
+
+		swap(Document.prototype, "elementFromPoint", asked);
+		state.under = swap(Document.prototype, "elementsFromPoint", asked);
+		swap(Document.prototype, "caretRangeFromPoint", asked);
+		swap(Document.prototype, "caretPositionFromPoint", asked);
+
+		/*
+		**	Where the mouse is, as the page hears it (a press let through to
+		**	a text that is edited): from the window to the page. Only what
+		**	the mouse itself did, not events a script made up.
+		*/
+
+		const	heard = function(name, axis)
+		{
+			const	own = Object.getOwnPropertyDescriptor(MouseEvent.prototype, name);
+
+			if (!own || !own.get)
+				return ;
+
+			kept.push({owner: MouseEvent.prototype, name: name, own: own});
+			Object.defineProperty(
+				MouseEvent.prototype, name,
+				{
+					configurable: true,
+					enumerable: own.enumerable,
+					get: function()
+					{
+						const	value = own.get.call(this);
+
+						if (!this.isTrusted || ours(this.target))
+							return (value);
+
+						return (axis ? (value - view[axis]) / view.zoom : value / view.zoom);
+					}
+				}
+			);
+		};
+
+		heard("clientX", "x");
+		heard("clientY", "y");
+		heard("pageX", "x");
+		heard("pageY", "y");
+		heard("x", "x");
+		heard("y", "y");
+		heard("movementX", null);
+		heard("movementY", null);
+		state.mask = kept;
+	}
+
+	/*
+	**	The page answers as the editor's frame for it while the editor is
+	**	on screen (window.frameElement), which is how the editor finds the
+	**	frame a page's content belongs to.
+	*/
+
+	function
+		outside_framed(on)
+	{
+		if (on === !!state.frame_own)
+			return ;
+
+		if (on)
+		{
+			state.frame_own = {own: Object.getOwnPropertyDescriptor(window, "frameElement")};
+			Object.defineProperty(
+				window, "frameElement",
+				{configurable: true, get: function(){return (state.inside ? state.inside.page : null);}}
+			);
+			return ;
+		}
+
+		if (state.frame_own.own)
+			Object.defineProperty(window, "frameElement", state.frame_own.own);
+		else
+			delete window.frameElement;
+
+		state.frame_own = null;
 	}
 
 	/*
@@ -499,10 +1072,27 @@
 		if (!state.open || state.busy || state.shown || !state.inside)
 			return ;
 
+		const	camera = {x: state.camera.x, y: state.camera.y, zoom: state.camera.zoom};
+
 		state.shown = true;
+		outside_framed(true);
 		state.color = state.inside.color || state.color;
 		state.dots.image = state.inside.dots && state.inside.dots !== "none" ? state.inside.dots : "";
-		state.inside.camera(state.camera.x, state.camera.y, state.camera.zoom);
+
+		/*
+		**	The camera first: from here every move the editor makes is the
+		**	page's too, a bake for the page's size among them.
+		*/
+
+		state.inside.camera(camera.x, camera.y, camera.zoom);
+		state.inside.size(state.page.width, state.page.height);
+		/*
+		**	From here the frame takes the mouse, not the host around it: the
+		**	host has to be out of the way when the mouse is let through to
+		**	the page (it only stops the page being pressed during the zoom).
+		*/
+
+		state.host.style.setProperty("pointer-events", "none", "important");
 		state.frame.style.setProperty("pointer-events", "auto", "important");
 		state.frame.style.setProperty("opacity", "1", "important");
 		outside_dots_fade(1, null);
@@ -512,6 +1102,159 @@
 			state.frame.contentWindow.focus();
 		}
 		catch (error) {}
+	}
+
+	/*
+	**	========================================================================
+	**	The mouse let through to the page (a text being edited).
+	**	========================================================================
+	*/
+
+	/*
+	**	Presses outside the text end the edit (the editor hears them on the
+	**	document). They must do nothing else: not follow a link, not press a
+	**	button of the page. Heard on <html>, after the editor.
+	*/
+
+	/*
+	**	Heard on the window, before the editor hears the press on the
+	**	document: by the time the edit has ended, the press is known.
+	*/
+
+	function
+		outside_press()
+	{
+		state.pressed = true;
+	}
+
+	function
+		outside_guard(event)
+	{
+		const	text = state.through;
+		const	away = !text || !text.contains(event.target);
+
+		if (away)
+		{
+			event.preventDefault();
+			event.stopPropagation();
+		}
+
+		/*
+		**	The press that ended the edit is let run out before the frame
+		**	takes the mouse again, or its release and click would land on
+		**	whatever comes under the pointer next.
+		*/
+
+		if (event.type === "pointerup" || event.type === "pointercancel")
+		{
+			state.pressed = false;
+
+			if (!text)
+				setTimeout(outside_through_end, 0);
+		}
+	}
+
+	/* The wheel away from the text still moves the camera. */
+
+	function
+		outside_wheel(event)
+	{
+		const	text = state.through;
+
+		if ((text && text.contains(event.target)) || !state.inside)
+			return ;
+
+		const	own = state.mask ? state.mask.filter(function(entry){return (entry.owner === MouseEvent.prototype);}) : [];
+		const	read = function(name)
+		{
+			for (const entry of own)
+			{
+				if (entry.name === name)
+					return (entry.own.get.call(event));
+			}
+
+			return (event[name]);
+		};
+
+		event.preventDefault();
+		event.stopPropagation();
+		state.inside.wheel(
+			{
+				clientX: read("clientX"), clientY: read("clientY"),
+				deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode,
+				ctrlKey: event.ctrlKey, metaKey: event.metaKey,
+				shiftKey: event.shiftKey, altKey: event.altKey
+			}
+		);
+	}
+
+	const	OUTSIDE_GUARDED = [
+		"pointerdown", "pointerup", "pointercancel", "mousedown", "mouseup",
+		"click", "auxclick", "dblclick", "contextmenu"
+	];
+
+	function
+		outside_through_end()
+	{
+		const	root = document.documentElement;
+
+		if (state.through || !state.guarded)
+			return ;
+
+		state.guarded = false;
+		state.pressed = false;
+
+		for (const name of OUTSIDE_GUARDED)
+			root.removeEventListener(name, outside_guard, true);
+
+		window.removeEventListener("pointerdown", outside_press, true);
+		window.removeEventListener("wheel", outside_wheel, {capture: true, passive: false});
+
+		if (!state.frame || !state.shown)
+			return ;
+
+		state.frame.style.setProperty("pointer-events", "auto", "important");
+
+		/* The keys go back to the editor with the mouse. */
+
+		try
+		{
+			state.frame.contentWindow.focus();
+		}
+		catch (error) {}
+	}
+
+	function
+		outside_through(node)
+	{
+		const	root = document.documentElement;
+
+		if (node === state.through)
+			return ;
+
+		state.through = node;
+
+		if (node)
+		{
+			if (!state.guarded)
+			{
+				state.guarded = true;
+
+				for (const name of OUTSIDE_GUARDED)
+					root.addEventListener(name, outside_guard, true);
+
+				window.addEventListener("pointerdown", outside_press, true);
+				window.addEventListener("wheel", outside_wheel, {capture: true, passive: false});
+			}
+
+			if (state.frame && state.shown)
+				state.frame.style.setProperty("pointer-events", "none", "important");
+
+			return ;
+		}
+
+		if (!state.pressed)
+			outside_through_end();
 	}
 
 	/*
@@ -546,16 +1289,27 @@
 		state.open = true;
 		state.busy = true;
 		state.kept = root.getAttribute("style");
+		state.gutter = Math.max(0, window.innerWidth - root.clientWidth);
 		outside_measure();
 		outside_plate();
 		outside_style(root, "width", state.page.width + "px");
+		state.sized = true;
 		outside_style(root, "overflow", "hidden");
 		outside_style(root, "transform-origin", "0 0");
 		state.dots.alpha = 0;
 		outside_canvas();
 		window.scrollTo({left: 0, top: 0, behavior: "instant"});
-		outside_camera(x, y, 1);
+		outside_camera(state.origin.x + x, state.origin.y + y, 1);
+		outside_mask(true);
 		window.addEventListener("scroll", outside_scrolled, true);
+
+		/* The page grows and shrinks as it is edited: its object and plate follow. */
+
+		if (document.body && typeof(ResizeObserver) === "function")
+		{
+			state.watch = new ResizeObserver(outside_grown);
+			state.watch.observe(document.body);
+		}
 
 		host.style.setProperty("display", "block", "important");
 
@@ -568,8 +1322,8 @@
 		outside_load();
 
 		const	zoom = INJECTOR.zoom;
-		const	middle_x = x + window.innerWidth / 2;
-		const	middle_y = y + window.innerHeight / 2;
+		const	middle_x = state.origin.x + x + window.innerWidth / 2;
+		const	middle_y = state.origin.y + y + window.innerHeight / 2;
 
 		outside_travel(
 			{
@@ -587,6 +1341,25 @@
 					outside_show();
 			}
 		);
+	}
+
+	function
+		outside_grown()
+	{
+		if (!state.open || state.busy)
+			return ;
+
+		const	height = state.page.height;
+
+		outside_measure();
+
+		if (state.page.height === height)
+			return ;
+
+		outside_plate();
+
+		if (state.shown && state.inside)
+			state.inside.size(state.page.width, state.page.height);
 	}
 
 	/* The window itself must stay unscrolled: the camera does the moving. */
@@ -611,6 +1384,16 @@
 
 		state.busy = true;
 
+		if (state.inside && state.shown)
+			state.inside.rest();
+
+		outside_through(null);
+		state.pressed = false;
+		outside_through_end();
+
+		if (state.host)
+			state.host.style.setProperty("pointer-events", "auto", "important");
+
 		if (state.frame)
 		{
 			state.frame.style.setProperty("pointer-events", "none", "important");
@@ -622,13 +1405,13 @@
 
 		const	view_w = window.innerWidth;
 		const	view_h = window.innerHeight;
-		const	middle_x = camera.x + view_w / 2 / camera.zoom;
-		const	middle_y = camera.y + view_h / 2 / camera.zoom;
+		const	middle_x = camera.x + view_w / 2 / camera.zoom - state.origin.x;
+		const	middle_y = camera.y + view_h / 2 / camera.zoom - state.origin.y;
 		const	most_x = Math.max(0, state.page.width - Math.min(view_w, state.page.width));
 		const	most_y = Math.max(0, state.page.height - view_h);
 		const	to = {
-			x: Math.max(0, Math.min(most_x, Math.round(middle_x - view_w / 2))),
-			y: Math.max(0, Math.min(most_y, Math.round(middle_y - view_h / 2))),
+			x: state.origin.x + Math.max(0, Math.min(most_x, Math.round(middle_x - view_w / 2))),
+			y: state.origin.y + Math.max(0, Math.min(most_y, Math.round(middle_y - view_h / 2))),
 			zoom: 1
 		};
 
@@ -657,6 +1440,16 @@
 
 		window.removeEventListener("scroll", outside_scrolled, true);
 
+		if (state.watch)
+		{
+			state.watch.disconnect();
+			state.watch = null;
+		}
+
+		outside_mask(false);
+		outside_framed(false);
+		state.sized = false;
+
 		/*
 		**	Written first even when it is to be removed: Chrome writes a
 		**	changed style back into the attribute late, and after a plain
@@ -682,7 +1475,7 @@
 			state.host.style.setProperty("display", "none", "important");
 		}
 
-		window.scrollTo({left: at.x, top: at.y, behavior: "instant"});
+		window.scrollTo({left: at.x - state.origin.x, top: at.y - state.origin.y, behavior: "instant"});
 		window.focus();
 		state.open = false;
 		state.busy = false;
@@ -725,7 +1518,7 @@
 			state.camera.x = view.x;
 			state.camera.y = view.y;
 			state.camera.zoom = view.zoom;
-			outside_transform(view.transform);
+			outside_view(view.tx, view.ty, view.zoom);
 
 			if (
 				state.dots.cell !== view.cell ||
@@ -737,6 +1530,79 @@
 				state.dots.dy = view.dy;
 				outside_canvas();
 			}
+		},
+
+		/* The inside part: the size of the page, for its object. */
+
+		size: function()
+		{
+			return ({width: state.page.width, height: state.page.height});
+		},
+
+		/*
+		**	The inside part: the page's object was moved, made wider or
+		**	narrower, or deleted from the canvas (and brought back). The
+		**	page goes where it went, is laid out at its width, and is not
+		**	shown while it is deleted.
+		*/
+
+		pose: function(pose)
+		{
+			const	root = document.documentElement;
+
+			state.origin.x = pose.x;
+			state.origin.y = pose.y;
+			state.gone = pose.gone;
+
+			if (!state.shown)
+				return ;
+
+			outside_style(root, "visibility", pose.gone ? "hidden" : "visible");
+
+			if (state.plate)
+				state.plate.style.setProperty("visibility", pose.gone ? "hidden" : "visible", "important");
+
+			if (Math.round(pose.width) !== state.page.width && pose.width >= 1)
+			{
+				state.page.width = Math.round(pose.width);
+				outside_style(root, "width", state.page.width + "px");
+				outside_measure();
+				outside_plate();
+				state.inside.size(state.page.width, state.page.height);
+			}
+
+			outside_view(state.view.tx, state.view.ty, state.view.zoom);
+		},
+
+		/*
+		**	The inside part: what the page has under a point of the window,
+		**	the topmost first, without the editor's own frame.
+		*/
+
+		under: function(x, y)
+		{
+			const	found = state.under ? state.under.call(document, x, y) : document.elementsFromPoint(x, y);
+
+			return (
+				Array.prototype.filter.call(
+					found,
+					function(node)
+					{
+						return (node !== state.plate && !(state.host && state.host.contains(node)));
+					}
+				)
+			);
+		},
+
+		/*
+		**	The inside part: a text of the page is being edited (or no
+		**	longer is). The editor works on the text's own document then,
+		**	so the mouse is let through the editor's frame to the page.
+		*/
+
+		through: function(node)
+		{
+			outside_through(node || null);
 		},
 
 		/*

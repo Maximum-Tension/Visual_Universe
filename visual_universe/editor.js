@@ -1494,8 +1494,18 @@ function
 		workspace_cull_wake(object);
 
 	const	node = object.dom;
+
+	/*
+	**	A laid-out object is measured against its parent (the model, see
+	**	workspace_measure): its own offsets are from the nearest positioned
+	**	box above it, which its parent does not have to be.
+	*/
+
+	if (node && object.flow)
+		workspace_measure(object);
+
 	const	live = (
-		node ? el_local(node) : {
+		node && !object.flow ? el_local(node) : {
 			x: object.x,
 			y: object.y,
 			width: object.width,
