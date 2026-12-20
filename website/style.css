@@ -72,10 +72,13 @@ body
 .button
 {
 	          color: var(--ink);
+	       overflow: hidden;
+	       position: relative;
 	        display: inline-block;
 	        padding: 12px 24px;
 	      font-size: 16px;
 	     background: #2A2A2A;
+	     transition: transform .18s ease, box-shadow .18s ease, background-color .18s ease;
 	    font-weight: 600;
 	  border-radius: 10px;
 	text-decoration: none;
@@ -86,6 +89,44 @@ body
 {
 	    background: var(--blue);
 	  border-color: var(--blue);
+}
+
+/* HOVER: THE BUTTON RISES A LITTLE AND A SHINE SWEEPS ACROSS IT */
+
+.button::after
+{
+	          top: 0;
+	         left: -60%;
+	        width: 40%;
+	       height: 100%;
+	      content: "";
+	     position: absolute;
+	   background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+	    transform: skewX(-20deg);
+	pointer-events: none;
+}
+
+.button:hover
+{
+	 transform: translateY(-2px);
+	box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
+.button.primary:hover
+{
+	box-shadow: 0 8px 26px rgba(13, 102, 255, 0.45);
+}
+
+.button:hover::after
+{
+	left: 130%;
+	transition: left .6s ease;
+}
+
+.button:active
+{
+	 transform: translateY(0);
+	box-shadow: none;
 }
 
 /* THE BOOKMARK PART */
@@ -105,9 +146,26 @@ body
 	font-size: 22px;
 }
 
+.bookmark_place
+{
+	position: relative;
+}
+
+/* THE NAME OF THE BOOKMARK IS HIDDEN; WHAT THE BUTTON SAYS IS DRAWN */
+
 .bookmark_link
 {
 	cursor: grab;
+}
+
+.bookmark_link::before
+{
+	content: "Bookmark me";
+}
+
+.bookmark_name
+{
+	font-size: 0;
 }
 
 .bookmark_link:active
@@ -135,6 +193,94 @@ body
 	}
 }
 
+/*
+** THE TUTORIAL: EVERYTHING DARK AND BLURRED BUT THE BUTTON, AND THE GIF
+** ABOVE IT. THE SHADE IS UNDER THEM (Z-INDEX), NO BOX AROUND THEM MAKES A
+** STACKING CONTEXT
+*/
+
+.tutorial_shade
+{
+	          inset: 0;
+	        z-index: 10;
+	       position: fixed;
+	     background: rgba(0, 0, 0, 0.62);
+	backdrop-filter: blur(6px);
+}
+
+.tutorial_shade[hidden],
+.tutorial[hidden]
+{
+	display: none;
+}
+
+.bookmark_link.lifted
+{
+	   z-index: 11;
+	box-shadow: 0 0 0 3px var(--blue), 0 0 32px rgba(13, 102, 255, 0.7);
+	background: #2F2F2F;
+}
+
+.tutorial
+{
+	        left: 50%;
+	      margin: 0;
+	     z-index: 11;
+	    position: absolute;
+	   transform: translateX(-50%);
+	      bottom: calc(100% + 18px);
+	       width: min(560px, calc(100vw - 32px));
+	  animation: tutorial_in .25s ease;
+}
+
+.tutorial_image
+{
+	       width: 100%;
+	      height: auto;
+	     display: block;
+	  background: #000;
+	border-radius: 12px;
+	  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+	      border: 1px solid var(--line);
+}
+
+.tutorial_text
+{
+	    color: var(--ink);
+	   margin: 10px 0 0;
+	font-size: 15px;
+}
+
+@keyframes tutorial_in
+{
+	from
+	{
+		  opacity: 0;
+		transform: translate(-50%, 10px);
+	}
+
+	to
+	{
+		  opacity: 1;
+		transform: translate(-50%, 0);
+	}
+}
+
+@media (prefers-reduced-motion: reduce)
+{
+	.button,
+	.tutorial
+	{
+		transition: none;
+		 animation: none;
+	}
+
+	.button::after
+	{
+		display: none;
+	}
+}
+
 .bookmark_hint,
 .bookmark_note
 {
@@ -144,9 +290,13 @@ body
 	line-height: 1.5;
 }
 
+/* LIT BY THE TUTORIAL: OVER THE SHADE WITH THE BUTTON */
+
 .bookmark_hint.lit
 {
-	color: var(--ink);
+	   color: var(--ink);
+	 z-index: 11;
+	position: relative;
 }
 
 .bookmark_note

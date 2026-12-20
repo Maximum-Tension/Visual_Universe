@@ -64,12 +64,24 @@
    <section class="bookmark" aria-labelledby="bookmark_title">
     <h3 id="bookmark_title" class="bookmark_title">Edit any page</h3>
     <p class="bookmark_text">Drag this button to your bookmarks bar. On any page, click the bookmark: the page zooms out into the workspace. Click it again to zoom back in.</p>
-    <!-- THE BOOKMARK ITSELF: DRAGGED TO THE BAR, ITS ADDRESS IS THE SCRIPT AND ITS TEXT IS THE NAME -->
-    <a id="bookmark_link" class="button bookmark_link" title="Drag me to your bookmarks bar" href="javascript:void(document.documentElement.appendChild(document.createElement('script')).src='https://visual-universe.com/website/injector.js?t='+Date.now())">Visual Universe</a>
+    <div class="bookmark_place">
+     <!-- SHOWN ABOVE THE BUTTON WHEN IT IS CLICKED INSTEAD OF DRAGGED (THE GIF LOADS ONLY THEN) -->
+     <figure id="tutorial" class="tutorial" hidden>
+      <img id="tutorial_image" class="tutorial_image" alt="Dragging the button to the bookmarks bar, then clicking the bookmark" data-src="/website/MEDIA/TUTORIAL_BOOKMARK.gif" width="1126" height="744"/>
+      <figcaption class="tutorial_text">Hold the button and drag it to your bookmarks bar.</figcaption>
+     </figure>
+     <!--
+       THE BOOKMARK ITSELF: DRAGGED TO THE BAR, ITS ADDRESS IS THE SCRIPT AND
+       ITS TEXT IS THE BOOKMARK'S NAME. THE TEXT IS "VISUAL UNIVERSE", HIDDEN;
+       "BOOKMARK ME" IS ONLY DRAWN (CSS), SO IT DOES NOT BECOME THE NAME
+     -->
+     <a id="bookmark_link" class="button bookmark_link" title="Drag me to your bookmarks bar" aria-label="Visual Universe: drag to your bookmarks bar" href="javascript:void(document.documentElement.appendChild(document.createElement('script')).src='https://visual-universe.com/website/injector.js?t='+Date.now())"><span class="bookmark_name">Visual Universe</span></a>
+    </div>
     <p id="bookmark_hint" class="bookmark_hint">No bookmarks bar? Press <kbd>CTRL</kbd> + <kbd>SHIFT</kbd> + <kbd>B</kbd> to show it.</p>
     <p class="bookmark_note">It does not start on sites that block outside scripts, and it needs a computer: phones have no bookmarks bar.</p>
    </section>
   </main>
+  <div id="tutorial_shade" class="tutorial_shade" hidden></div>
   <footer class="home_footer">© 2026 Maximum Tension. All rights reserved.</footer>
   <script src="/website/script.js"></script>
  </body>
