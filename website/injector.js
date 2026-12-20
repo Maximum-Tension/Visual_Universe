@@ -1432,6 +1432,54 @@
 
 		if (state.host)
 			state.host.style.setProperty("display", "none", "important");
+
+		outside_notice("This website does not let Visual Universe open on it.");
+	}
+
+	/*
+	**	A short message at the top of the window, gone by itself. It is in
+	**	the top layer (over everything of the page) and styled from script:
+	**	a page that forbids style="" in its HTML still allows that.
+	*/
+
+	function
+		outside_notice(text)
+	{
+		const	box = document.createElement("div");
+		const	set = function(name, value)
+		{
+			box.style.setProperty(name, value, "important");
+		};
+
+		box.setAttribute(INJECTOR.mark, "notice");
+		box.setAttribute("popover", "manual");
+		box.setAttribute("role", "status");
+		box.textContent = text;
+		set("all", "initial");
+		set("position", "fixed");
+		set("top", "16px");
+		set("left", "50%");
+		set("transform", "translateX(-50%)");
+		set("margin", "0");
+		set("padding", "10px 16px");
+		set("border", "1px solid rgba(255, 255, 255, 0.14)");
+		set("border-radius", "10px");
+		set("background", "#1E1E1E");
+		set("color", "#ECECEC");
+		set("font", "14px/1.4 Arial, sans-serif");
+		set("box-shadow", "0 6px 24px rgba(0, 0, 0, 0.35)");
+		set("z-index", "2147483647");
+		set("transition", "opacity .3s ease");
+		document.documentElement.appendChild(box);
+
+		try
+		{
+			box.showPopover();
+		}
+		catch (error) {}
+
+		setTimeout(function(){set("opacity", "0");}, 3500);
+		setTimeout(function(){box.remove();}, 3900);
 	}
 
 	/* The editor comes on screen: once it is loaded and the zoom is over. */

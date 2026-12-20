@@ -80,6 +80,15 @@ PHASE 2 - SAVE / LOAD + WEB EXPORT (the current focus)
     [ ] Optional small script layer (event bindings, state) - decide scope
 [ ] Import: HTML / CSS back into the editor (round trip)
 [ ] Styles: classes panel, editing a .css file live, specificity view
+    [ ] (!) Style / CSS system (Teoman + designer still planning): styles
+        as classes with their rules, like components. Taking an element
+        out of a page or into another one carries the rules that match
+        it and what is inside it (:hover, :focus, ::before / ::after,
+        @media, :nth-child inside the taken part) as VU classes, not as
+        style="" - order of specificity kept, names from the page's own
+        classes, shared by elements with the same rules. Sheets of other
+        sites cannot be read by scripts: inline computed styles there.
+        For now taken elements lose the page's styles.
 [ ] Scripts: attach .js to pages / components, safe preview run
 [ ] Fonts: load .ttf / .otf / .woff2, font picker, export subsetting
 

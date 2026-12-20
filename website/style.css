@@ -1,0 +1,173 @@
+/******************************************************************************\
+# CSS - style                                    #       Maximum Tension       #
+################################################################################
+#                                                #      -__            __-     #
+# Teoman Deniz                                   #  :    :!1!-_    _-!1!:    : #
+# maximum-tension.com                            #  ::                      :: #
+#                                                #  :!:    : :: : :  :  ::::!: #
+# +.....................++.....................+ #   :!:: :!:!1:!:!::1:::!!!:  #
+# : C - Maximum Tension :: Create - 2026/12/20 : #   ::!::!!1001010!:!11!!::   #
+# :---------------------::---------------------: #   :!1!!11000000000011!!:    #
+# : License - All rights:: Update - 2026/12/20 : #    ::::!!!1!!1!!!1!!!::     #
+# +.....................++.....................+ #       ::::!::!:::!::::      #
+\******************************************************************************/
+
+:root
+{
+	  --ink: #ECECEC;
+	  --dim: #9A9A9A;
+	 --blue: #0D66FF;
+	--space: #161616;	/* THE WORKSPACE */
+	 --line: rgba(255, 255, 255, 0.12);
+}
+
+h1.seo_h1
+{
+	display: none;
+}
+
+/* THE PAGE: THE WORKSPACE'S DOTS UNDER EVERYTHING */
+
+body
+{
+	           margin: 0;
+	            color: var(--ink);
+	          display: flex;
+	       min-height: 100vh;
+	      font-family: Arial, sans-serif;
+	   flex-direction: column;
+	 background-color: var(--space);
+	 background-image: radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1px);
+	  background-size: 20px 20px;
+}
+
+.home
+{
+	         flex: 1;
+	       margin: 0 auto;
+	      padding: 96px 16px 48px;
+	    max-width: 560px;
+	   text-align: center;
+	   box-sizing: border-box;
+}
+
+.home_title
+{
+	     margin: 0 0 12px;
+	  font-size: 44px;
+	font-weight: 700;
+}
+
+.home_text,
+.bookmark_text
+{
+	     color: var(--dim);
+	    margin: 0 0 28px;
+	 font-size: 17px;
+	line-height: 1.5;
+}
+
+/* BUTTONS */
+
+.button
+{
+	          color: var(--ink);
+	        display: inline-block;
+	        padding: 12px 24px;
+	      font-size: 16px;
+	     background: #2A2A2A;
+	    font-weight: 600;
+	  border-radius: 10px;
+	text-decoration: none;
+	         border: 1px solid var(--line);
+}
+
+.button.primary
+{
+	    background: var(--blue);
+	  border-color: var(--blue);
+}
+
+/* THE BOOKMARK PART */
+
+.bookmark
+{
+	    margin: 72px 0 0;
+	   padding: 28px 24px;
+	background: rgba(22, 22, 22, 0.92);
+	    border: 1px solid var(--line);
+	border-radius: 14px;
+}
+
+.bookmark_title
+{
+	   margin: 0 0 10px;
+	font-size: 22px;
+}
+
+.bookmark_link
+{
+	cursor: grab;
+}
+
+.bookmark_link:active
+{
+	cursor: grabbing;
+}
+
+/* A CLICK INSTEAD OF A DRAG: THE BUTTON SHAKES AND THE HINT LIGHTS UP */
+
+.bookmark_link.shake
+{
+	animation: shake .4s ease;
+}
+
+@keyframes shake
+{
+	20%, 60%
+	{
+		transform: translateX(-6px);
+	}
+
+	40%, 80%
+	{
+		transform: translateX(6px);
+	}
+}
+
+.bookmark_hint,
+.bookmark_note
+{
+	     color: var(--dim);
+	    margin: 18px 0 0;
+	 font-size: 14px;
+	line-height: 1.5;
+}
+
+.bookmark_hint.lit
+{
+	color: var(--ink);
+}
+
+.bookmark_note
+{
+	font-size: 13px;
+}
+
+kbd
+{
+	      padding: 1px 6px;
+	    font-size: 12px;
+	   background: #2A2A2A;
+	font-family: inherit;
+	border-radius: 4px;
+	       border: 1px solid var(--line);
+}
+
+.home_footer
+{
+	    color: var(--dim);
+	  padding: 24px 16px;
+	font-size: 13px;
+	text-align: center;
+}
